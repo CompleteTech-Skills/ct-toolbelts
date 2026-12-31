@@ -140,8 +140,14 @@ function exampleNodes(example: FilterRecoveryExample): ViewNode[] {
     );
   }
   if (example.tasks.length > 0 && example.taskOrigin !== null) {
+    const origin = originLabel(example.taskOrigin);
     parts.push(
-      ` — tasks: ${example.tasks.join(", ")} (${originLabel(example.taskOrigin)})`,
+      " — tasks:",
+      el(
+        "ul",
+        {},
+        ...example.tasks.map((task) => el("li", {}, `${task} (${origin})`)),
+      ),
     );
   } else {
     parts.push(" — tasks: none listed");
@@ -173,16 +179,19 @@ export function buildFilterRecoveryExamples(
   }
 
   const ranked = suggestRemoval(snapshot, activeFilters);
-  const suggestions: FilterRecoverySuggestion[] = ranked.map(
-    ({ filter, found }) => {
-      const preservedFilters = omitFilter(activeFilters, filter);
-      const matches = applyIndexFilters(snapshot, preservedFilters);
-      const nameCounts = new Map<string, number>();
-      for (const entry of matches) {
-        const key = normalizeName(entry.name);
-        nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
-      }
+  const nameCounts = new Map<string, number>();
+  const groups = ranked.map(({ filter, found }) => {
+    const preservedFilters = omitFilter(activeFilters, filter);
+    const matches = applyIndexFilters(snapshot, preservedFilters);
+    for (const entry of matches) {
+      const key = normalizeName(entry.name);
+      nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+    }
+    return { filter, found, preservedFilters, matches };
+  });
 
+  const suggestions: FilterRecoverySuggestion[] = groups.map(
+    ({ filter, found, preservedFilters, matches }) => {
       const sampled = matches.slice(0, sampleSize);
       const examples: FilterRecoveryExample[] = sampled.map((entry) => {
         const tasks = entry.tasks?.value.map(taskText) ?? [];

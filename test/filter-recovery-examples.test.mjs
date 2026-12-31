@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { checkIndexEntry } from "../packages/core/src/index-entry.ts";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import {
   buildFilterRecoveryExamples,
@@ -197,7 +198,12 @@ test("composes suggestRemoval and applyIndexFilters, preserves other filters, ca
   const html = renderNodes([section]);
 
   assert.match(html, /Scan Alpha/);
-  assert.match(html, /find secrets, audit tokens/);
+  assert.match(html, /<li>find secrets \(stated by the source\)<\/li>/);
+  assert.match(html, /<li>audit tokens \(stated by the source\)<\/li>/);
+  assert.match(
+    html,
+    /<li>find secrets \(inferred \(worked out by Tool Belts\)\)<\/li>/,
+  );
   assert.match(html, /Scan Beta/);
   assert.match(html, /inferred \(worked out by Tool Belts\)/);
   assert.match(html, /stated by the source/);
@@ -288,6 +294,86 @@ test("distinguishes identical names including matches beyond the sample", () => 
     announcement: null,
   });
   assert.deepEqual(problems, []);
+});
+
+test("shows IDs for names shared across different filter removals before sampling", () => {
+  const entries = [
+    makeEntry("logs", "Audit", {
+      category: { value: "security", origin: "stated" },
+      tasks: { value: [{ verb: "review", object: "logs" }], origin: "stated" },
+    }),
+    makeEntry("links", "AUDIT", {
+      category: { value: "other", origin: "stated" },
+      tasks: { value: [{ verb: "check", object: "links" }], origin: "stated" },
+    }),
+  ].map(checkIndexEntry);
+  const filters = { task: "check links", category: "security" };
+  const { suggestions } = buildFilterRecoveryExamples(entries, filters);
+  assert.deepEqual(
+    suggestions.flatMap(({ filter, examples }) =>
+      examples.map(({ id, duplicateName }) => [filter, id, duplicateName]),
+    ),
+    [
+      ["task", "logs", true],
+      ["category", "links", true],
+    ],
+  );
+  const html = renderNodes([filterRecoveryExamplesSection(entries, filters)]);
+  assert.match(html, /Audit \[id: logs\]/);
+  assert.match(html, /AUDIT \[id: links\]/);
+
+  // Move the second namesake beyond the category sample.
+  const first = { ...entries[1], id: "other", name: "Link checker" };
+  const capped = filterRecoveryExamplesSection([first, ...entries], filters, {
+    sampleSize: 1,
+  });
+  const cappedHtml = renderNodes([capped]);
+  assert.match(cappedHtml, /Audit \[id: logs\]/);
+  assert.match(cappedHtml, /Link checker/);
+  assert.doesNotMatch(cappedHtml, /AUDIT|\[id: other\]/);
+});
+
+test("keeps a task containing a comma distinct from two separate tasks", () => {
+  const entries = [
+    makeEntry("one", "Combined", {
+      tasks: {
+        value: [{ verb: "review", object: "logs, check links" }],
+        origin: "stated",
+      },
+    }),
+    makeEntry("two", "Separate", {
+      tasks: {
+        value: [
+          { verb: "review", object: "logs" },
+          { verb: "check", object: "links" },
+        ],
+        origin: "stated",
+      },
+    }),
+  ].map(checkIndexEntry);
+  assert.deepEqual(applyIndexFilters(entries, { task: "check links" }), [
+    entries[1],
+  ]);
+  const section = filterRecoveryExamplesSection(entries, {
+    task: "check files",
+  });
+  const examples = findElements([section], (node) =>
+    node.attrs.id?.startsWith("filter-recovery-examples-item-"),
+  );
+  assert.deepEqual(
+    examples.map((example) =>
+      findElements(example.children, (node) => node.tag === "li").map((item) =>
+        renderNodes(item.children),
+      ),
+    ),
+    [
+      ["review logs, check links (stated by the source)"],
+      [
+        "review logs (stated by the source)",
+        "check links (stated by the source)",
+      ],
+    ],
+  );
 });
 
 test("handles entries without tasks or category cleanly", () => {
