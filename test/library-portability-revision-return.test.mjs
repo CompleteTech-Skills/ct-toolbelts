@@ -1,0 +1,304 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { openBeltLibrary } from "../packages/core/src/belt-library.ts";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
+import { EXPORT_CLEARANCE_NOTICE } from "../packages/core/src/library-portability-review.ts";
+import { reviewLibraryPortabilityRevisionReturn } from "../packages/picker/src/library-portability-revision-return.ts";
+import { renderUpdate } from "../packages/picker/src/picker-view.ts";
+
+function server(name, portable = false) {
+  return {
+    kind: "tool",
+    server: name,
+    ...(portable ? { url: "https://tools.example.org/mcp" } : {}),
+    tools: [{ name: "inspect", fingerprint: `sha256:${"a".repeat(64)}` }],
+  };
+}
+
+function entry(items, origin = "saved", version = "1.0.0") {
+  const name = "site-review";
+  return {
+    id: `${origin}-copy`,
+    origin,
+    name,
+    version,
+    storedAt: "2026-12-30T12:00:00.000Z",
+    text: JSON.stringify({ format_version: 1, name, version, items }, null, 2),
+  };
+}
+
+async function files(root) {
+  const contents = new Map();
+  for (const file of await readdir(root)) {
+    contents.set(file, await readFile(join(root, file)));
+  }
+  return contents;
+}
+
+async function review(selected, list) {
+  let calls = 0;
+  const result = await reviewLibraryPortabilityRevisionReturn(selected, {
+    list() {
+      calls++;
+      return list();
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.exportCleared, false);
+  assert.ok(renderUpdate(result.view).main.includes(EXPORT_CLEARANCE_NOTICE));
+  return result;
+}
+
+test("a second handle reorders servers, supplies an address and adds a local server at the same version", async (t) => {
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), "portability-return-")),
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const options = {
+    root,
+    read: (text, origin) =>
+      readBelt(text, origin === "saved" ? "local" : "portable"),
+    now: () => new Date("2026-12-30T12:00:00.000Z"),
+  };
+  const library = openBeltLibrary(options);
+  const editor = openBeltLibrary(options);
+  const original = entry([server("alpha"), server("beta")]);
+  const saved = await library.put(original.text, "saved");
+  const twin = await library.put(
+    entry([server("other", true)]).text,
+    "imported",
+  );
+  assert.equal(saved.status, "stored");
+  assert.equal(twin.status, "stored");
+
+  const revised = entry([
+    server("beta"),
+    server("alpha", true),
+    server("gamma"),
+  ]);
+  const write = await editor.replaceIfUnchanged(
+    saved.entry.id,
+    original.text,
+    revised.text.replaceAll("\n", "\r\n"),
+    "saved",
+  );
+  assert.equal(write.status, "stored");
+  const before = await files(root);
+  const result = await review(saved.entry, () => library.list());
+  assert.equal(result.status, "revised");
+  assert.deepEqual(result.differences, {
+    text: true,
+    version: false,
+    origin: false,
+  });
+  assert.equal(result.current.id, saved.entry.id);
+  assert.equal(result.previous.needsEditing, true);
+  assert.equal(result.current.needsEditing, true);
+  const changes = result.changes;
+  assert.deepEqual(
+    changes.resolved.map((issue) => issue.server),
+    ["alpha"],
+  );
+  assert.deepEqual(
+    changes.new.map((issue) => issue.server),
+    ["gamma"],
+  );
+  assert.equal(changes.new[0].scope, "portable-only");
+  assert.equal(changes.new[0].field, "items[2]");
+  assert.equal(changes.continuing.length, 1);
+  const moved = changes.continuing[0];
+  assert.equal(moved.previous.server, "beta");
+  assert.equal(moved.current.server, "beta");
+  assert.equal(moved.previous.field, "items[1]");
+  assert.equal(moved.current.field, "items[0]");
+  assert.notEqual(moved.previous.line, moved.current.line);
+  const html = renderUpdate(result.view).main;
+  assert.match(html, /text changed/i);
+  assert.match(html, /Resolved.*alpha.*Continuing.*beta.*New.*gamma/s);
+  assert.match(html, /alpha.*Previously at items\[0\]/s);
+  assert.match(html, /beta.*Now at items\[0\].*Previously at items\[1\]/s);
+  assert.ok(html.includes(changes.new[0].fix));
+  assert.doesNotMatch(html, /other|https:|sha256:/);
+
+  const imported = await review(twin.entry, () => library.list());
+  assert.equal(imported.status, "unchanged");
+  assert.equal(imported.current.origin, "imported");
+  assert.equal(imported.current.formatPortable, true);
+  assert.deepEqual(imported.changes, { resolved: [], continuing: [], new: [] });
+  assert.deepEqual(await files(root), before);
+});
+
+test("same-version YAML correction uses the retained text even when the caller changes it during listing", async () => {
+  const selected = entry([]);
+  selected.text = [
+    "format_version: 1",
+    "name: site-review",
+    "version: 1.0.0",
+    "items:",
+    "  - kind: tool",
+    "    server: preview",
+    "    tools:",
+    "      - name: inspect",
+    `        fingerprint: sha256:${"b".repeat(64)}`,
+    "",
+  ].join("\r\n");
+  const corrected = selected.text.replace(
+    "    tools:",
+    "    package: npm:preview@1.2.3\r\n    tools:",
+  );
+  const result = await review(selected, async () => {
+    selected.text = corrected;
+    return { entries: [selected], unreadable: [] };
+  });
+  assert.equal(result.status, "revised");
+  assert.equal(result.current.formatPortable, true);
+  assert.equal(result.current.exportCleared, false);
+  assert.deepEqual(
+    result.changes.resolved.map((p) => p.server),
+    ["preview"],
+  );
+  assert.deepEqual(result.changes.new, []);
+  assert.deepEqual(result.changes.continuing, []);
+});
+
+test("the imported copy keeps its own history across a version change", async () => {
+  const selected = entry([server("preview", true)], "imported");
+  const current = entry([server("preview", true)], "imported", "2.0.0");
+  const saved = entry([server("preview")]);
+  const result = await review(selected, async () => ({
+    entries: [saved, current],
+    unreadable: [],
+  }));
+  assert.equal(result.status, "revised");
+  assert.equal(result.differences.version, true);
+  assert.equal(result.previous.version, "1.0.0");
+  assert.equal(result.current.version, "2.0.0");
+  assert.deepEqual(result.changes, { resolved: [], continuing: [], new: [] });
+  const unchanged = await review(saved, async () => ({
+    entries: [current, saved],
+    unreadable: [],
+  }));
+  assert.equal(unchanged.status, "unchanged");
+  assert.equal(unchanged.changes.continuing[0].current.server, "preview");
+});
+
+test("a same-name alternative, including a changed origin under the old id, never resolves the selected problems", async () => {
+  const selected = entry([server("preview")]);
+  const imported = entry([server("preview", true)], "imported");
+  for (const candidate of [imported, { ...imported, id: selected.id }]) {
+    const result = await review(selected, async () => ({
+      entries: [candidate],
+      unreadable: [],
+    }));
+    assert.equal(result.status, "alternative");
+    assert.equal(result.alternative.origin, "imported");
+    assert.equal(result.changes, null);
+    assert.match(renderUpdate(result.view).main, /alternative.*imported/i);
+  }
+  const missing = await review(selected, async () => ({
+    entries: [],
+    unreadable: [],
+  }));
+  assert.equal(missing.status, "missing");
+  assert.equal(missing.changes, null);
+  assert.match(renderUpdate(missing.view).main, /missing/i);
+});
+
+test("failed or partial reads give no comparison even when the selected id is present", async () => {
+  const selected = entry([server("preview")]);
+  const failed = await review(selected, async () => {
+    throw new Error("synthetic failure");
+  });
+  assert.equal(failed.status, "incomplete");
+  assert.equal(failed.reason, "read-failed");
+  assert.equal(failed.changes, null);
+  assert.match(renderUpdate(failed.view).main, /incomplete/i);
+  assert.doesNotMatch(JSON.stringify(failed), /synthetic failure/);
+
+  const partial = await review(selected, async () => ({
+    entries: [selected],
+    unreadable: ["broken.json"],
+  }));
+  assert.equal(partial.status, "incomplete");
+  assert.equal(partial.reason, "unreadable-records");
+  assert.deepEqual(partial.unreadable, ["broken.json"]);
+  assert.equal(partial.changes, null);
+  assert.match(renderUpdate(partial.view).main, /incomplete/i);
+});
+
+test("shared diagnostics keep their own field and scope when server positions change", async () => {
+  const broken = { ...server("preview"), tools: [] };
+  const selected = entry([broken, server("other", true)]);
+  const current = entry([
+    server("other", true),
+    { ...broken, url: "https://tools.example.org/mcp" },
+  ]);
+  const result = await review(selected, async () => ({
+    entries: [current],
+    unreadable: [],
+  }));
+  assert.deepEqual(
+    result.changes.resolved.map((p) => p.scope),
+    ["portable-only"],
+  );
+  assert.deepEqual(result.changes.new, []);
+  const [pair] = result.changes.continuing;
+  assert.equal(pair.current.scope, "shared");
+  assert.equal(pair.current.server, "preview");
+  assert.equal(pair.previous.field, "items[0].tools");
+  assert.equal(pair.current.field, "items[1].tools");
+});
+
+test("selection and diagnostics read the same snapshot of the current text", async () => {
+  const selected = entry([server("preview", true)]);
+  const changed = entry([server("preview")]);
+  let reads = 0;
+  const current = {
+    ...changed,
+    get text() {
+      return ++reads === 1 ? changed.text : selected.text;
+    },
+  };
+  const result = await review(selected, async () => ({
+    entries: [current],
+    unreadable: [],
+  }));
+  assert.equal(reads, 1);
+  assert.equal(result.status, "revised");
+  assert.equal(result.changes.new[0].server, "preview");
+});
+
+test("duplicate ids and entries rejected by the portability review cannot yield a comparison", async () => {
+  const selected = entry([server("preview")]);
+  for (const entries of [
+    [selected, entry([server("preview", true)])],
+    [{ ...selected, text: undefined }],
+  ]) {
+    const result = await review(selected, async () => ({
+      entries,
+      unreadable: [],
+    }));
+    assert.equal(result.status, "incomplete");
+    assert.equal(result.changes, null);
+    assert.deepEqual(result.unreadable, [selected.id]);
+  }
+});
+
+test("document problems survive line shifts without an invented server", async () => {
+  const selected = entry([server("preview", true)]);
+  selected.text = selected.text.replace(
+    '"items":',
+    '"description": "", "items":',
+  );
+  const result = await review(selected, async () => ({
+    entries: [{ ...selected, text: "\n" + selected.text }],
+    unreadable: [],
+  }));
+  const [pair] = result.changes.continuing;
+  assert.equal(pair.current.field, "description");
+  assert.equal(pair.current.server, null);
+  assert.equal(pair.current.line, pair.previous.line + 1);
+});
