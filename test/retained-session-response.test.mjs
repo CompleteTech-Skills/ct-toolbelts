@@ -390,6 +390,58 @@ test("unconfirmed click does not start a session or block a confirmed click", as
   assert.equal(startCalls, 1);
 });
 
+for (const [field, invalidValue, expected] of [
+  ["confirm", "no", "missing-confirmation"],
+  ["action", "unload", "invalid-action"],
+]) {
+  test(`correcting ${field} on a reused form only starts the second submission`, async () => {
+    const state = Promise.withResolvers();
+    let startCalls = 0;
+    const deps = {
+      readState: () => state.promise,
+      startNewSession: async () => {
+        startCalls += 1;
+        return {
+          status: "started",
+          snapshot: { sessionId: "session-2", items: [] },
+        };
+      },
+    };
+
+    const form = confirmedForm();
+    const validValue = form[field][0];
+    form[field][0] = invalidValue;
+    const first = handleNewSessionResponse(form, deps);
+    form[field][0] = validValue;
+    const second = handleNewSessionResponse(form, deps);
+    state.resolve(mixedState());
+
+    const [original, corrected] = await Promise.all([first, second]);
+    assert.equal(original.outcome, expected);
+    assert.equal(original.requestSent, false);
+    assert.equal(corrected.outcome, "started");
+    assert.equal(startCalls, 1);
+  });
+}
+
+test("editing a confirmed form during the state read leaves the shared request confirmed", async () => {
+  const form = confirmedForm();
+  const deps = {
+    readState: async () => mixedState(),
+    startNewSession: async () => ({
+      status: "started",
+      snapshot: { sessionId: "session-2", items: [] },
+    }),
+  };
+
+  const first = handleNewSessionResponse(form, deps);
+  form.confirm[0] = "no";
+  form.action[0] = "unload";
+  const second = handleNewSessionResponse(confirmedForm(), deps);
+  assert.equal(first, second);
+  assert.equal((await first).outcome, "started");
+});
+
 test("simulated caller: a failed refresh leaves the displayed session and retained costs in place", async () => {
   let offline = false;
   let startCalls = 0;

@@ -132,6 +132,13 @@ function hasValidAction(values: ActionValues): boolean {
   );
 }
 
+type FormDecision = "invalid-action" | "missing-confirmation" | "confirmed";
+
+function validateForm(values: ActionValues): FormDecision {
+  if (!hasValidAction(values)) return "invalid-action";
+  return isNewSessionRequest(values) ? "confirmed" : "missing-confirmation";
+}
+
 function buildView(
   title: string,
   explanation: string,
@@ -160,11 +167,19 @@ export function respondToNewSessionForm(
   fresh: RetainedSessionState,
   title: string = DEFAULT_TITLE,
 ): RetainedSessionResponse {
+  return evaluateSubmission(validateForm(values), fresh, title);
+}
+
+function evaluateSubmission(
+  decision: FormDecision,
+  fresh: RetainedSessionState,
+  title: string,
+): RetainedSessionResponse {
   const snapshot = cloneSnapshot(fresh.snapshot);
   const newSession = cloneSupport(fresh.newSession);
   const retained = findRetained(snapshot.items);
 
-  if (!hasValidAction(values)) {
+  if (decision === "invalid-action") {
     const explanation =
       "The form did not submit a new-session request. Retained items were not changed.";
     return {
@@ -178,7 +193,7 @@ export function respondToNewSessionForm(
     };
   }
 
-  if (!isNewSessionRequest(values)) {
+  if (decision === "missing-confirmation") {
     const explanation =
       retained.length === 0
         ? "Confirmation is required to start a new session, and no unloaded items remain in the conversation."
@@ -241,7 +256,7 @@ export function respondToNewSessionForm(
 }
 
 async function runNewSessionResponse(
-  values: ActionValues,
+  decision: FormDecision,
   deps: NewSessionResponseDeps,
 ): Promise<RetainedSessionTransitionResult> {
   const title = deps.title ?? DEFAULT_TITLE;
@@ -258,7 +273,7 @@ async function runNewSessionResponse(
     };
   }
 
-  const response = respondToNewSessionForm(values, fresh, title);
+  const response = evaluateSubmission(decision, fresh, title);
   if (response.request === null) {
     return {
       outcome: response.outcome,
@@ -361,8 +376,9 @@ async function runNewSessionResponse(
 
 /**
  * Coordinate a new-session form submission with fresh state lookup and a
- * caller-supplied session starter. Repeated concurrent clicks for the same
- * deps object coalesce onto a single in-flight request.
+ * caller-supplied session starter. Capture the decision before reading state
+ * because the caller may reuse the form. Only confirmed clicks for the same
+ * deps object share an in-flight request.
  * On "unavailable", show the explanation alongside the existing view and
  * keep the current snapshot until a fresh read succeeds.
  */
@@ -370,8 +386,9 @@ export function handleNewSessionResponse(
   values: ActionValues,
   deps: NewSessionResponseDeps,
 ): Promise<RetainedSessionTransitionResult> {
-  if (!hasValidAction(values) || !isNewSessionRequest(values)) {
-    return runNewSessionResponse(values, deps);
+  const decision = validateForm(values);
+  if (decision !== "confirmed") {
+    return runNewSessionResponse(decision, deps);
   }
 
   const existing = pendingRequests.get(deps);
@@ -379,7 +396,7 @@ export function handleNewSessionResponse(
     return existing;
   }
 
-  const pending = runNewSessionResponse(values, deps);
+  const pending = runNewSessionResponse(decision, deps);
   pendingRequests.set(deps, pending);
   const clear = () => {
     if (pendingRequests.get(deps) === pending) {
