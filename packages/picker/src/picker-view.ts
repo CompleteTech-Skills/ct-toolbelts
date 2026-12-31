@@ -127,8 +127,8 @@ function escapeHtml(value: string): string {
   });
 }
 
+// HTML normalizes literal CR and CRLF to LF before decoding references.
 function escapeAttribute(value: string): string {
-  // HTML parsers normalize literal CR and CRLF to LF before decoding references.
   return escapeHtml(value).replaceAll("\r", "&#13;");
 }
 
