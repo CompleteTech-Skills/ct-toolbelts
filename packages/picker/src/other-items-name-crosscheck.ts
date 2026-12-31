@@ -454,6 +454,9 @@ export function loadedItemsWithNameCrosscheckView(
   otherReport?: OtherItemsReport,
   notice?: string,
 ): PickerView {
+  // Keep this candidate view unwired while OtherItemsReport has no stable
+  // attribution for Tool Belts' own entries. A matching name alone cannot
+  // distinguish one of those entries from a separate outside item.
   const base = loadedItemsView(snapshot, notice);
   if (otherReport === undefined) {
     return base;

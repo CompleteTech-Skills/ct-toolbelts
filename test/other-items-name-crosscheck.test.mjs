@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { calculateLoadScore } from "../packages/core/src/load-score.ts";
 import { loadedItemsView } from "../packages/picker/src/loaded-items.ts";
 import {
@@ -413,4 +413,18 @@ test("uses no load-score module or extra agent calls", async () => {
   assert.doesNotMatch(source, /LoadItem/);
   assert.doesNotMatch(source, /\bawait\b/);
   assert.doesNotMatch(source, /\bPromise\b/);
+});
+
+test("keeps the ambiguous outside-name view unwired from production picker code", async () => {
+  const pickerSource = new URL("../packages/picker/src/", import.meta.url);
+  const files = await readdir(pickerSource);
+  const consumers = [];
+  for (const file of files) {
+    if (!file.endsWith(".ts") || file === "other-items-name-crosscheck.ts") {
+      continue;
+    }
+    const source = await readFile(new URL(file, pickerSource), "utf8");
+    if (/other-items-name-crosscheck/.test(source)) consumers.push(file);
+  }
+  assert.deepEqual(consumers, []);
 });
