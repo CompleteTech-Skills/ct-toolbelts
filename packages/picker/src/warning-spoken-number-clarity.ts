@@ -11,10 +11,14 @@ export function spokenScoreWarning(
   settings: unknown,
   options: DescribeScoreOptions,
 ): string {
-  const warning = describeScore(score, options);
+  const checked = checkScoreSettings(settings);
+  const level =
+    checked.ok && score.level !== null
+      ? levelForDisplayedScore(score.display, checked.settings)
+      : score.level;
+  const warning = describeScore({ ...score, level }, options);
   const parts = [`Load score ${warning.score}. Level: ${warning.label}.`];
 
-  const checked = checkScoreSettings(settings);
   if (!checked.ok) {
     parts.push(
       "The applicable threshold is unavailable because score settings are invalid.",
@@ -39,6 +43,20 @@ export function spokenScoreWarning(
   }
 
   return parts.join(" ");
+}
+
+function levelForDisplayedScore(
+  display: string,
+  settings: ScoreSettings,
+): NonNullable<ReturnType<typeof describeScore>["level"]> {
+  const shown = Number(display);
+  return shown >= settings.strongWarning
+    ? "strong-warning"
+    : shown >= settings.slowDown
+      ? "slow-down"
+      : shown >= settings.warning
+        ? "warning"
+        : "good";
 }
 
 function thresholdFor(

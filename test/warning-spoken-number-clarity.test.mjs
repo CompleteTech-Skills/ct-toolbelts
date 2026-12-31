@@ -146,6 +146,30 @@ test("custom cutoffs are validated and estimate notes distinguish item sizes fro
   assert.doesNotMatch(estimatedSpace, /item sizes are estimated/);
 });
 
+test("custom cutoffs determine the spoken level and warning message", () => {
+  const score = scoreFor({
+    count: 20,
+    tokens: 340,
+    context: { totalContext: 100_000 },
+  });
+  assert.equal(score.display, "27");
+  assert.equal(score.level, "warning");
+
+  const text = spokenScoreWarning(
+    score,
+    {
+      warning: 30,
+      slowDown: 55,
+      strongWarning: 80,
+      multiplier: 5,
+    },
+    { estimate: false, personPresent: true },
+  );
+  assert.match(text, /Load score 27\. Level: Good\./);
+  assert.match(text, /Warning starts at 30\./);
+  assert.doesNotMatch(text, /Results may suffer/);
+});
+
 test("unknown capacity stays unknown and is never spoken as zero", () => {
   const unknown = calculateLoadScore({
     items: [{ kind: "tool", tokens: 300, loaded: true }],
