@@ -116,6 +116,7 @@ function tagOf(node) {
   return node?.tag?.toLowerCase();
 }
 
+const ITEM_LABEL = "Tool: Sample Tool 1.0.0 (tool-1)";
 const REVIEW_HEADINGS = [
   ["h2", "Load score review"],
   ["h3", "Proposed items (1)"],
@@ -161,8 +162,8 @@ function readReview(snapshot, isHidden) {
   if (isHidden === isHiddenFromAssistiveTechnology) {
     assertTextNames(elements);
   }
-  function normalizedText(node) {
-    return textOf(node).replace(/\s+/g, " ").trim();
+  function normalizeWhitespace(text) {
+    return text.replace(/\s+/g, " ").trim();
   }
 
   return {
@@ -170,11 +171,13 @@ function readReview(snapshot, isHidden) {
     actions: actionsInView(snapshot, all, elements, textOf),
     headings: elements
       .filter(({ node }) => isHeading(node))
-      .map(({ node }) => [tagOf(node), normalizedText(node)]),
+      .map(({ node }) => [tagOf(node), normalizeWhitespace(textOf(node))]),
     paragraphs: elements
       .filter(({ node }) => tagOf(node) === "p")
-      .map(({ node }) => normalizedText(node)),
-    otherText: body.map((node) => textOf(node, true)).join(""),
+      .map(({ node }) => normalizeWhitespace(textOf(node))),
+    otherText: normalizeWhitespace(
+      body.map((node) => textOf(node, true)).join(""),
+    ),
   };
 }
 
@@ -220,7 +223,7 @@ function isInertOrAriaDisabled({ attrs }) {
   );
 }
 
-// These warnings and buttons rely on their text content for accessible names.
+// This fixture uses text content for all accessible names.
 function assertTextNames(elements) {
   for (const { node, ancestors } of elements) {
     const path = [...ancestors, node];
@@ -228,7 +231,6 @@ function assertTextNames(elements) {
       .toLowerCase()
       .split(/\s+/)
       .includes("img");
-    if (!image && !path.some(isCheckedText)) continue;
     const button = path.some((element) => tagOf(element) === "button");
     for (const attribute of ["aria-label", "aria-labelledby"]) {
       assert.ok(
@@ -360,11 +362,8 @@ function visibleStatus({ actions, paragraphs, otherText }) {
     prompt ? [SLOW_DOWN_MESSAGE, prompt] : [SLOW_DOWN_MESSAGE],
   );
 
-  // No separate warning or instruction belongs in the rest of this fixture.
-  assert.doesNotMatch(
-    otherText,
-    /\b(?:score|level|strong\s+warning|slow\s+down|confirm\w*|wait\w*)\b/i,
-  );
+  // Only the proposed item remains after checking the rest of the review.
+  assert.equal(otherText, ITEM_LABEL);
   return status;
 }
 
@@ -601,15 +600,48 @@ test("the proposed items heading cannot announce a different warning", () => {
   });
 });
 
-test("a separate block cannot contradict the announced score and level", () => {
-  const { snapshot, expected } = strongWarningReview(false);
-  const block = el("div", { popover: "manual" }, "Score 74.9, > Slow down.");
-  snapshot.view.body.push(block);
+for (const [personPresent, message] of [
+  [false, "Score 74.9, > Slow down."],
+  [false, "25, ! Warning. Results may suffer with this much loaded."],
+  [true, "No click required. Proceed automatically."],
+]) {
+  test(`a separate block cannot contradict the review with “${message}”`, () => {
+    const { snapshot, expected } = strongWarningReview(personPresent);
+    const block = el("div", { popover: "manual" }, message);
+    snapshot.view.body.push(block);
+    assertViewMatchesWarning(snapshot, expected);
+
+    delete block.attrs.popover;
+    for (const isHidden of [isHtmlHidden, isHiddenFromAssistiveTechnology]) {
+      assert.throws(() => assertReviewContent(snapshot, expected, isHidden), {
+        actual: `${ITEM_LABEL} ${message}`,
+        expected: ITEM_LABEL,
+      });
+    }
+  });
+}
+
+test("the complete item label must be available to assistive technology", () => {
+  const { snapshot, expected } = raisedThresholdReview();
+  const list = snapshot.view.body.find((node) => tagOf(node) === "ul");
+  const name = el("strong", {}, "Sample  Tool");
+  list.children[0].children = ["Tool: ", name, "  1.0.0 (tool-1)"];
   assertViewMatchesWarning(snapshot, expected);
 
-  delete block.attrs.popover;
+  name.attrs["aria-hidden"] = "true";
   assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
-    operator: "doesNotMatch",
+    actual: "Tool: 1.0.0 (tool-1)",
+    expected: ITEM_LABEL,
+  });
+});
+
+test("a separate block cannot give assistive technology a conflicting instruction", () => {
+  const { snapshot, expected } = strongWarningReview(true);
+  snapshot.view.body.push(
+    el("div", { role: "group", "aria-label": "No click required." }),
+  );
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    message: "Review text must not be overridden by aria-label",
   });
 });
 
@@ -917,7 +949,11 @@ for (const tag of ["p", "div"]) {
       el(tag, {}, "Con", el("em", {}, "firmation"), " required."),
     );
     assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
-      operator: tag === "p" ? "deepStrictEqual" : "doesNotMatch",
+      expected: tag === "p" ? [SLOW_DOWN_MESSAGE] : ITEM_LABEL,
+      actual:
+        tag === "p"
+          ? [SLOW_DOWN_MESSAGE, "Confirmation required."]
+          : `Confirmation required. ${ITEM_LABEL}`,
     });
   });
 }
