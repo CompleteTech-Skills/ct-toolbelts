@@ -88,7 +88,8 @@ export async function comparePublisherListings(
   comparisons.sort(
     (left, right) =>
       compareText(left.source, right.source) ||
-      compareText(left.listingUrl ?? "", right.listingUrl ?? ""),
+      compareText(left.listingUrl ?? "", right.listingUrl ?? "") ||
+      compareText(JSON.stringify(left), JSON.stringify(right)),
   );
   return { verifiedOwner, listings: comparisons };
 }

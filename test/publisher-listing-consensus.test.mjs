@@ -93,6 +93,35 @@ test("compares each original listing with verified owner evidence, independent o
   );
 });
 
+test("orders same-source listings without URLs independently of input order", async () => {
+  const listings = [
+    listing("alpha", "openai/skills", { listingUrl: undefined }),
+    listing("alpha", "anthropics/skills", { listingUrl: undefined }),
+  ];
+  const lookup = lookUp({
+    [verifiedRepo]: verified,
+    "github.com/openai/skills": owner("openai", 14957082, "openai/skills"),
+  });
+  const forward = await comparePublisherListings(
+    verifiedRepo,
+    listings,
+    lookup,
+    providers,
+  );
+  const reverse = await comparePublisherListings(
+    verifiedRepo,
+    [...listings].reverse(),
+    lookup,
+    providers,
+  );
+
+  assert.deepEqual(forward, reverse);
+  assert.deepEqual(
+    forward.listings.map(({ verdict }) => verdict.repository),
+    ["github.com/anthropics/skills", "github.com/openai/skills"],
+  );
+});
+
 test("reports conflicting provider claims as disagreement and does not transfer an official marker", async () => {
   const result = await comparePublisherListings(
     verifiedRepo,
