@@ -134,3 +134,32 @@ test("keeps listings with no source attribution out of the removal count", () =>
   assert.match(html, /Surviving copy/);
   assert.doesNotMatch(html, /No surviving copy/);
 });
+
+test("strips bidi and control characters from listing identities and source labels", () => {
+  const selectedWithControls = "sk\u202eillsmp\u2066";
+  const unsafeProposal = {
+    ...proposal,
+    subjectId: selectedWithControls,
+    subjectName: selectedWithControls,
+  };
+  const unsafeListing = listing({
+    skillName: "Lint\u202e helper\u2066",
+    repo: "github.com/acme\u202etools",
+    path: "skills/\u2066lint",
+    sources: [selectedWithControls, "other\u200fsource"],
+  });
+
+  const view = trustMergedSourceWalkthroughView(unsafeProposal, [
+    unsafeListing,
+  ]);
+  const html = renderNodes(view.body);
+
+  assert.doesNotMatch(html, /[\u202e\u2066\u200f]/u);
+  assert.doesNotMatch(view.announcement, /[\u202e\u2066\u200f]/u);
+  assert.match(html, /Lint helper/);
+  assert.match(html, /github\.com\/acmetools/);
+  assert.match(html, /skills\/lint/);
+  assert.match(html, /skillsmp/);
+  assert.match(html, /othersource/);
+  assert.match(view.announcement, /skillsmp/);
+});

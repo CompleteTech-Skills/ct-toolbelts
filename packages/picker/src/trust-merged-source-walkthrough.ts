@@ -40,6 +40,12 @@ export type TrustMergedSourceWalkthrough = {
 };
 
 const SOURCE_SCOPE = "source";
+const unsafeTextPattern =
+  /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+
+function cleanText(value: string): string {
+  return value.replace(unsafeTextPattern, "");
+}
 
 function assertSourceProposal(
   proposal: ProposedTrustSelection,
@@ -123,7 +129,7 @@ export function trustMergedSourceWalkthrough(
 }
 
 function sourceList(sources: readonly string[]): string {
-  return sources.length === 0 ? "none" : sources.join(", ");
+  return sources.length === 0 ? "none" : sources.map(cleanText).join(", ");
 }
 
 function renderItem(item: TrustMergedSourceWalkthroughItem): ViewNode {
@@ -150,9 +156,16 @@ function renderItem(item: TrustMergedSourceWalkthroughItem): ViewNode {
   return el(
     "li",
     {},
-    el("strong", {}, item.listing.skillName),
+    el("strong", {}, cleanText(item.listing.skillName)),
     ` [${badges.join(" · ")}]`,
-    el("p", {}, "Identity: ", item.listing.repo, " / ", item.listing.path),
+    el(
+      "p",
+      {},
+      "Identity: ",
+      cleanText(item.listing.repo),
+      " / ",
+      cleanText(item.listing.path),
+    ),
     el("p", {}, "Current source set: ", sourceList(item.currentSources)),
     el(
       "p",
@@ -176,11 +189,15 @@ export function trustMergedSourceWalkthroughView(
   const result = trustMergedSourceWalkthrough(proposal, listings);
   return {
     title: "Merged source trust walkthrough",
-    announcement: `Hypothetical review of removing ${result.selectedSource}. No trust has been saved.`,
+    announcement: `Hypothetical review of removing ${cleanText(result.selectedSource)}. No trust has been saved.`,
     body: [
       el("h2", {}, "Merged source trust walkthrough"),
       el("p", {}, result.readOnlyNote),
-      el("p", { class: "error" }, el("strong", {}, result.warning.text ?? "")),
+      el(
+        "p",
+        { class: "error" },
+        el("strong", {}, cleanText(result.warning.text ?? "")),
+      ),
       el(
         "p",
         {},
