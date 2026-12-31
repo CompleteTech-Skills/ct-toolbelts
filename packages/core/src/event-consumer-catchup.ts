@@ -30,20 +30,53 @@ function sameEvent(left: SessionEvent, right: SessionEvent): boolean {
   );
 }
 
+function copyEvent(event: SessionEvent): SessionEvent {
+  if (event.type === "round-end")
+    return {
+      type: "round-end",
+      time: event.time,
+      round: event.round,
+    };
+  const item = { kind: event.item.kind, id: event.item.id };
+  if (event.type === "load")
+    return {
+      type: "load",
+      item,
+      cause: event.cause,
+      time: event.time,
+      round: event.round,
+    };
+  return {
+    type: event.type,
+    item,
+    time: event.time,
+    round: event.round,
+  };
+}
+
+function snapshotEvent(event: SessionEvent): SessionEvent {
+  const copy = copyEvent(event);
+  if (copy.type === "round-end") return Object.freeze(copy);
+  Object.freeze(copy.item);
+  return Object.freeze(copy);
+}
+
 /** Refresh the event log and resume only when the full prior history is intact. */
 export async function catchUpSessionEvents(o: {
   events: SessionEventReader;
   checkpoint?: readonly SessionEvent[];
 }): Promise<SessionEventCatchup> {
-  const current = await o.events.refresh();
+  const current = (await o.events.refresh()).map(snapshotEvent);
   const prior = o.checkpoint ?? [];
   const prefixMatches =
     prior.length <= current.length &&
     prior.every((event, index) => sameEvent(event, current[index]!));
-  const checkpoint = Object.freeze([...current]);
+  const checkpoint = Object.freeze(current);
   return Object.freeze({
     checkpoint,
-    newEvents: Object.freeze(prefixMatches ? current.slice(prior.length) : []),
+    newEvents: Object.freeze(
+      prefixMatches ? current.slice(prior.length).map(copyEvent) : [],
+    ),
     rebuildRequired: !prefixMatches,
   });
 }

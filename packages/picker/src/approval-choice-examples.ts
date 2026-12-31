@@ -12,6 +12,7 @@ import { approvalChoices } from "./approval-choices.ts";
 import { el, type ViewElement } from "./picker-view.ts";
 
 export type ApprovalChoiceExampleTarget = {
+  readonly reviewId?: string;
   readonly scope: ApprovalScope;
   readonly subjectId: string;
   readonly subjectName: string;

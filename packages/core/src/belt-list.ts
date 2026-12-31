@@ -21,7 +21,12 @@ export type BeltListResult =
   | { ok: true; list: BeltList; text: string }
   | { ok: false; problems: { file: string; message: string }[] };
 
-const IGNORED_FILES = new Set([".gitkeep", "LICENSING.md", "index.json"]);
+const IGNORED_FILES = new Set([
+  ".gitkeep",
+  "LICENSING.md",
+  "README.md",
+  "index.json",
+]);
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
 function compareCodeUnits(a: string, b: string): number {

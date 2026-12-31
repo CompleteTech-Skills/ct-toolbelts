@@ -64,6 +64,8 @@ type EstimatedItem = {
   represented: Set<string>;
   parts: Map<string, Set<string>>;
   codeMode: boolean;
+  currentText?: string;
+  currentOnly: boolean;
 };
 
 function countCodePoints(text: string): number {
@@ -159,6 +161,7 @@ export function contextUsage(input: {
         represented: new Set(),
         parts: new Map(),
         codeMode: event.codeMode ?? false,
+        currentOnly: false,
       };
       byServer.set(event.name, estimate);
       items.push(estimate);
@@ -193,22 +196,38 @@ export function contextUsage(input: {
       const text = event.text;
       if (event.textMode === "current") {
         contentEffect = "replaced";
-        estimate.codePoints = countCodePoints(text);
-        estimate.lastCodeUnit =
-          text.length === 0 ? undefined : text.charCodeAt(text.length - 1);
-        estimate.represented = new Set(
-          [...estimate.represented].filter((fragment) =>
-            text.includes(fragment),
-          ),
-        );
-        for (const [part, fragments] of estimate.parts) {
-          const retained = new Set(
-            [...fragments].filter((fragment) => text.includes(fragment)),
+        const previous = estimate.currentText;
+        if (
+          estimate.currentOnly &&
+          previous !== undefined &&
+          text.length >= previous.length &&
+          text.startsWith(previous)
+        ) {
+          if (text.length > previous.length) {
+            appendText(estimate, text.slice(previous.length));
+            estimate.represented.add(text);
+            estimate.currentText = text;
+          }
+        } else {
+          estimate.codePoints = countCodePoints(text);
+          estimate.lastCodeUnit =
+            text.length === 0 ? undefined : text.charCodeAt(text.length - 1);
+          estimate.represented = new Set(
+            [...estimate.represented].filter((fragment) =>
+              text.includes(fragment),
+            ),
           );
-          if (retained.size === 0) estimate.parts.delete(part);
-          else estimate.parts.set(part, retained);
+          for (const [part, fragments] of estimate.parts) {
+            const retained = new Set(
+              [...fragments].filter((fragment) => text.includes(fragment)),
+            );
+            if (retained.size === 0) estimate.parts.delete(part);
+            else estimate.parts.set(part, retained);
+          }
+          estimate.represented.add(text);
+          estimate.currentText = text;
+          estimate.currentOnly = true;
         }
-        estimate.represented.add(text);
         estimate.item.inContext = text.length > 0;
         if (event.kind === "tool" && text.length === 0) {
           estimate.item.definitionInContext = false;
@@ -224,11 +243,13 @@ export function contextUsage(input: {
           appendText(estimate, text);
           fragments.add(text);
           estimate.represented.add(text);
+          estimate.currentOnly = false;
         } else contentEffect = "repeated";
       } else if (!estimate.represented.has(text)) {
         contentEffect = "added";
         appendText(estimate, text);
         estimate.represented.add(text);
+        estimate.currentOnly = false;
       } else contentEffect = "repeated";
       estimate.item.tokens = Math.ceil(estimate.codePoints / 4);
     }
