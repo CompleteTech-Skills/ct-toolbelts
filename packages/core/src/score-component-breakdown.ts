@@ -24,7 +24,7 @@ export function explainLoadScore(input: LoadScoreInput): LoadScoreExplanation {
     contextContribution:
       score.percentUsed === null
         ? null
-        : ((input.multiplier ?? 5) * score.percentUsed) / 2,
+        : (input.multiplier ?? 5) * (score.percentUsed / 2),
     tokensUsed: score.tokensUsed,
     contextCapacity: score.contextCapacity,
     percentUsed: score.percentUsed,

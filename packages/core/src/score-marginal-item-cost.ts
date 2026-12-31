@@ -43,7 +43,7 @@ export function breakdownLoadScore(
     const contextContribution =
       score.contextCapacity === null || score.contextCapacity === 0
         ? null
-        : (multiplier * 50 * item.tokens) / score.contextCapacity;
+        : (item.tokens / score.contextCapacity) * multiplier * 50;
     rows.push({
       position,
       tokens: item.tokens,
@@ -61,7 +61,7 @@ export function breakdownLoadScore(
     const contextContribution =
       score.contextCapacity === null || score.contextCapacity === 0
         ? null
-        : (multiplier * 50 * tokens) / score.contextCapacity;
+        : (tokens / score.contextCapacity) * multiplier * 50;
     rows.push({
       position: null,
       tokens,
