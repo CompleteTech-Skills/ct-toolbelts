@@ -156,9 +156,9 @@ const textBoundaries = new Set([
 
 const flag = /\u{1f3f4}[\u{e0020}-\u{e007e}]+\u{e007f}/u;
 const keycap = /[0-9#*]\ufe0f?\u20e3/u;
-// Dot menus count as icons only in isolation. Keep punctuation in "Open…".
+// Dot menus and chevrons count as icons only in isolation. Keep "Open…" and "A›B".
 const icon =
-  /\.{3}|···|[…•\p{Symbol}\p{Extended_Pictographic}\p{Default_Ignorable_Code_Point}]/u;
+  /\.{3}|···|[…•‹›«»❬❭❮❯❰❱\p{Symbol}\p{Extended_Pictographic}\p{Default_Ignorable_Code_Point}]/u;
 const iconOnly = new RegExp(
   String.raw`^(?:${keycap.source}|${icon.source}|\s)+$`,
   "u",
@@ -185,13 +185,24 @@ type TextRange = { start: number; end: number };
 // like the pictograms we filter, but qualify the number on their left.
 const unitSymbol = /^[°℃℉℥℧℮\u3371-\u337a\u3380-\u33df]/u;
 const comparison = /^[<=>~∼\u2241-\u227f\u2a66-\u2aba]/u;
+const currencyPrefix = /^\p{Sc}\s*/u;
+const signPrefix = /^[+−±∓﹢＋﹣－-]\s*/u;
+
+// A sign may precede or follow a currency symbol. Consume at most one of each.
+function startsWithAmount(text: string): boolean {
+  const amount = text.trimStart();
+  const digits = currencyPrefix.test(amount)
+    ? amount.replace(currencyPrefix, "").replace(signPrefix, "")
+    : amount.replace(signPrefix, "").replace(currencyPrefix, "");
+  return /^\p{Nd}/u.test(digits);
+}
 
 function isNumericSymbol(
   text: string,
   position: number,
   symbol: string,
 ): boolean {
-  const currency = /^\p{Sc}/u.test(symbol);
+  const currency = currencyPrefix.test(symbol);
   const unit = unitSymbol.test(symbol);
   // Arrows are often math symbols too, but decorate labels like "Page → 2".
   if (!currency && !unit && !/^(?![\u2190-\u21ff])\p{Sm}/u.test(symbol))
@@ -200,13 +211,15 @@ function isNumericSymbol(
   // Check the full label since spaces can separate a sign from its operands.
   const left = /\p{Nd}$/u.test(text.slice(0, position).trimEnd());
   if (unit) return left;
+  if (currency && left) return true;
+  if (currency || signPrefix.test(symbol))
+    return startsWithAmount(text.slice(position));
+
   const after = text.slice(position + symbol.length);
-  // A threshold can include an ASCII comparison pair, sign or currency.
+  // The first character of a comparison pair such as ">=" sees the "=" too.
   if (comparison.test(symbol.normalize("NFKC")))
-    return /^=?\s*(?:[+−±∓-]\s*)?(?:\p{Sc}\s*)?\p{Nd}/u.test(after);
-  const right = /^\s*\p{Nd}/u.test(after);
-  if (currency) return left || right;
-  return right && (left || /^[+−±∓]/u.test(symbol));
+    return startsWithAmount(after.replace(/^=/, ""));
+  return left && startsWithAmount(after);
 }
 
 function withoutDecorations(
@@ -255,7 +268,8 @@ const otherRoles = new Set(
 
 function textRole(node: ViewElement): "image" | "value" | "text" {
   const tag = node.tag.toLowerCase();
-  if (tag === "select" || tag === "input") return "value";
+  // Even a direct option reference depends on native selection and labelling.
+  if (tag === "select" || tag === "option" || tag === "input") return "value";
   const roles = attribute(node, "role")
     ?.toLowerCase()
     .split(/[ \t\n\f\r]+/);

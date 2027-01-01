@@ -790,6 +790,27 @@ test("skips names that depend on a selection instead of reading every option", (
   assert.deepEqual(audit, { controls: [], problems: [] });
 });
 
+test("direct option references cannot establish a native label or visibility", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "select",
+      { "aria-label": "Action" },
+      el("option", { id: "verb", label: "Delete", selected: true }, "Save"),
+      el("OPTION", { id: "other" }, "Archive"),
+    ),
+    el("button", { "aria-labelledby": "verb" }, "Save"),
+    el("button", { "aria-labelledby": "verb" }, "Delete"),
+    el("span", { id: "item" }, "file"),
+    el(
+      "a",
+      { href: "https://example.com", "aria-labelledby": "other item" },
+      "Archive file",
+    ),
+  ]);
+
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
 test("embedded values cannot supply partial names or visible labels", () => {
   const audit = pickerLabelInNameAudit([
     el(
@@ -1394,6 +1415,11 @@ test("numeric operators, comparisons, units and currency survive aria-hidden bou
     ["Size 2", "×", "4", "Size 2×4", "Size 24"],
     ["Sum ٢\u00a0", "+", " ٤", "Sum ٢ + ٤", "Sum ٢ ٤"],
     ["Change ", "−", " 2", "Change − 2", "Change 2"],
+    ["Change ", "−", " $5", "Change − $5", "Change $5"],
+    ["Change ", "+", "\u00a0€\u00a0٥", "Change + € ٥", "Change € ٥"],
+    ["Change ", "±£", " 5", "Change ±£ 5", "Change £ 5"],
+    ["Change ", "€", " −5", "Change € −5", "Change −5"],
+    ["Change ", "＋", " ￥ ５", "Change ＋ ￥ ５", "Change ￥ ５"],
     ["Score ", "≥", " 75", "Score ≥ 75", "Score 75"],
     ["Score ", "≤", "\u00a0٧٥", "Score ≤ ٧٥", "Score ٧٥"],
     ["Score ", ">", " 10", "Score > 10", "Score 10"],
@@ -1401,6 +1427,8 @@ test("numeric operators, comparisons, units and currency survive aria-hidden bou
     ["Score ", ">=", " −5", "Score >= −5", "Score −5"],
     ["Score ", "＜", " 10", "Score ＜ 10", "Score 10"],
     ["Price ", "≤", " $5", "Price ≤ $5", "Price $5"],
+    ["Price ", "≤ − $", " 5", "Price ≤ − $ 5", "Price ≤ $ 5"],
+    ["Price ", "≤ $ −", " 5", "Price ≤ $ − 5", "Price $ − 5"],
     ["Set 20", "°", "C", "Set 20°C", "Set 20C"],
     ["Set 32 ", "℉", "", "Set 32 ℉", "Set 32"],
     ["Weight 3", "㎏", "", "Weight 3㎏", "Weight 3"],
@@ -1431,8 +1459,8 @@ test("numeric operators, comparisons, units and currency survive aria-hidden bou
   }
 });
 
-test("dot menu icons alone do not supply visible labels", () => {
-  for (const icon of ["…", "•••", "...", "···"]) {
+test("menu icons and navigation chevrons alone do not supply visible labels", () => {
+  for (const icon of ["…", "•••", "...", "···", ..."‹›«»❬❭❮❯❰❱"]) {
     const audit = pickerLabelInNameAudit([
       el(
         "button",
@@ -1447,6 +1475,30 @@ test("dot menu icons alone do not supply visible labels", () => {
     ]);
     assert.deepEqual(audit, { controls: [], problems: [] });
   }
+});
+
+test("hidden chevrons beside words are decorative but punctuation within text remains", () => {
+  const hidden = (text) => el("span", { "aria-hidden": "true" }, text);
+  const audit = pickerLabelInNameAudit([
+    el("button", { "aria-label": "Next page" }, "Next page ", hidden("❯")),
+    el("button", { "aria-label": "Next page" }, "Next page ", hidden("›")),
+    el(
+      "a",
+      { href: "https://example.com", "aria-label": "Previous page" },
+      hidden("«"),
+      " Previous page",
+    ),
+    el("button", { "aria-label": "AB" }, "A", hidden("›"), "B"),
+    el("button", { "aria-label": "Go" }, hidden("«Go»")),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["Next page", "Next page", "Previous page", "A›B", "«Go»"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["A›B", "«Go»"],
+  );
 });
 
 test("only standalone hidden menu glyphs are removed from mixed labels", () => {
