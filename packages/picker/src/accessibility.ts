@@ -1,3 +1,4 @@
+import { resolveFormControlOwnership } from "./picker-external-form-controls.ts";
 import {
   PICKER_ANNOUNCEMENT_ID,
   PICKER_MAIN_ID,
@@ -198,7 +199,8 @@ export function accessibilityProblems(
     }),
   );
   const seenIds = new Set([PICKER_MAIN_ID, PICKER_ANNOUNCEMENT_ID]);
-  const radios = new Map<ElementNode | undefined, Map<string, ElementNode[]>>();
+  const formOwnership = resolveFormControlOwnership(view);
+  const radios = new Map<ElementNode | null, Map<string, ElementNode[]>>();
   for (const node of elements) {
     if (
       node.tag.toLowerCase() === "input" &&
@@ -206,16 +208,14 @@ export function accessibilityProblems(
     ) {
       const name = attribute(node, "name");
       if (name !== undefined) {
-        const form = (paths.get(node) ?? []).find(
-          (ancestor) => ancestor.tag.toLowerCase() === "form",
-        );
+        const form = formOwnership.owners.get(node) ?? null;
         const groups = radios.get(form) ?? new Map<string, ElementNode[]>();
         groups.set(name, [...(groups.get(name) ?? []), node]);
         radios.set(form, groups);
       }
     }
   }
-  const checkedRadioGroups = new Map<ElementNode | undefined, Set<string>>();
+  const checkedRadioGroups = new Map<ElementNode | null, Set<string>>();
   let firstHeadingSeen = false;
   let previousHeading = 2;
 
@@ -421,9 +421,7 @@ export function accessibilityProblems(
       (attribute(node, "type") ?? "").toLowerCase() === "radio"
     ) {
       const name = attribute(node, "name");
-      const form = ancestors.find(
-        (ancestor) => ancestor.tag.toLowerCase() === "form",
-      );
+      const form = formOwnership.owners.get(node) ?? null;
       const checkedNames = checkedRadioGroups.get(form) ?? new Set<string>();
       if (name !== undefined && !checkedNames.has(name)) {
         checkedNames.add(name);
@@ -441,6 +439,13 @@ export function accessibilityProblems(
         }
       }
     }
+  }
+
+  for (const formProblem of formOwnership.problems) {
+    problems.push({
+      rule: "reference",
+      message: formProblem.message,
+    });
   }
 
   return problems;

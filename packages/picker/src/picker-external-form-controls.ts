@@ -28,6 +28,10 @@ export type ExternalFormControlAudit = {
   readonly problems: readonly ExternalFormControlProblem[];
 };
 
+export type FormControlOwnership = ExternalFormControlAudit & {
+  readonly owners: ReadonlyMap<ViewElement, ViewElement | null>;
+};
+
 type IndexedElement = {
   readonly node: ViewElement;
   readonly tag: string;
@@ -75,18 +79,7 @@ function collectElements(nodes: readonly ViewNode[]): IndexedElement[] {
   return collected;
 }
 
-/**
- * Inspects explicit `form` attribute references across a picker ViewNode tree
- * without a browser or running server. Reports missing target IDs, duplicate
- * target IDs, and target IDs that resolve to non-form elements.
- *
- * This checker stays intentionally separate from the shared accessibility
- * checker and does not evaluate live DOM state or browser-specific form
- * ownership edge cases.
- */
-export function inspectExternalFormControls(
-  view: PickerView,
-): ExternalFormControlAudit {
+function analyzeFormControls(view: PickerView): FormControlOwnership {
   const elements = collectElements(view.body);
   const elementsById = new Map<string, IndexedElement[]>();
 
@@ -103,10 +96,14 @@ export function inspectExternalFormControls(
 
   const associations: ExternalFormControlAssociation[] = [];
   const problems: ExternalFormControlProblem[] = [];
+  const owners = new Map<ViewElement, ViewElement | null>();
 
   for (const item of elements) {
     const formAttr = findAttribute(item.node, "form");
-    if (!formAttr) continue;
+    if (!formAttr) {
+      owners.set(item.node, item.enclosingForm);
+      continue;
+    }
 
     const targetId = typeof formAttr[1] === "string" ? formAttr[1] : "";
     const controlId = stringAttribute(item.node, "id");
@@ -121,6 +118,8 @@ export function inspectExternalFormControls(
       targets.length === 1 && targets[0]!.tag === "form"
         ? targets[0]!.node
         : null;
+
+    owners.set(item.node, singleFormTarget);
 
     associations.push({
       controlTag: item.tag,
@@ -170,6 +169,38 @@ export function inspectExternalFormControls(
     }
   }
 
+  return { associations, problems, owners };
+}
+
+/**
+ * Resolves effective form ownership for every element in a picker ViewNode tree
+ * using the same explicit `form` attribute checks as
+ * {@link inspectExternalFormControls}.
+ *
+ * Elements without a `form` attribute inherit their nearest enclosing `<form>`
+ * ancestor (or `null`). Elements with an explicit `form` attribute resolve to
+ * that unique `<form>` target, or `null` when the target is missing, duplicate,
+ * or not a `<form>`.
+ */
+export function resolveFormControlOwnership(
+  view: PickerView,
+): FormControlOwnership {
+  return analyzeFormControls(view);
+}
+
+/**
+ * Inspects explicit `form` attribute references across a picker ViewNode tree
+ * without a browser or running server. Reports missing target IDs, duplicate
+ * target IDs, and target IDs that resolve to non-form elements.
+ *
+ * This checker stays intentionally separate from the shared accessibility
+ * checker and does not evaluate live DOM state or browser-specific form
+ * ownership edge cases.
+ */
+export function inspectExternalFormControls(
+  view: PickerView,
+): ExternalFormControlAudit {
+  const { associations, problems } = analyzeFormControls(view);
   return { associations, problems };
 }
 
