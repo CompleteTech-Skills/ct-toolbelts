@@ -79,6 +79,12 @@ function makeBindingEntry(
 }
 
 function extractSections(html, tag) {
+  if (tag === "li") {
+    const headings = [...html.matchAll(/<h3>[\s\S]*?<\/h3>/g)];
+    return headings.map((heading, index) =>
+      html.slice(heading.index, headings[index + 1]?.index ?? html.length),
+    );
+  }
   return html.match(new RegExp(`<${tag}>[\\s\\S]*?</${tag}>`, "g")) ?? [];
 }
 
@@ -257,7 +263,7 @@ test("associates each tool notice and picker row with its own versions and chang
   assert.ok(describeLi.includes(`describe_tool on server ${SERVER}`));
   assert.ok(describeLi.includes(DESCRIBE_OLD_FP));
   assert.ok(describeLi.includes(DESCRIBE_NEW_FP));
-  assert.ok(describeLi.includes("Changed fields: description."));
+  assert.ok(describeLi.includes("<li><code>description</code></li>"));
   assert.doesNotMatch(
     describeLi,
     new RegExp(
@@ -268,7 +274,8 @@ test("associates each tool notice and picker row with its own versions and chang
   assert.ok(schemaLi.includes(`schema_tool on server ${SERVER}`));
   assert.ok(schemaLi.includes(SCHEMA_OLD_FP));
   assert.ok(schemaLi.includes(SCHEMA_NEW_FP));
-  assert.ok(schemaLi.includes("Changed fields: inputSchema, annotations."));
+  assert.ok(schemaLi.includes("<li><code>inputSchema</code></li>"));
+  assert.ok(schemaLi.includes("<li><code>annotations</code></li>"));
   assert.doesNotMatch(
     schemaLi,
     new RegExp(
@@ -376,7 +383,8 @@ test("reversing tool order and removing one changed tool keeps comparisons bound
   assert.ok(listItems[0].includes(`schema_tool on server ${SERVER}`));
   assert.ok(listItems[0].includes(SCHEMA_OLD_FP));
   assert.ok(listItems[0].includes(SCHEMA_NEW_FP));
-  assert.ok(listItems[0].includes("Changed fields: inputSchema, annotations."));
+  assert.ok(listItems[0].includes("<li><code>inputSchema</code></li>"));
+  assert.ok(listItems[0].includes("<li><code>annotations</code></li>"));
   assert.doesNotMatch(
     sectionHtml,
     new RegExp(

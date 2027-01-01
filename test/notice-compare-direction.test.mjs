@@ -80,13 +80,25 @@ function render(notices) {
 }
 
 function renderedRows(html) {
-  return [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((match) => ({
-    content: match[1],
-    versions: [...match[1].matchAll(/<code>([^<]+)<\/code>/g)].map(
-      (code) => code[1],
-    ),
-    href: match[1].match(/<a [^>]*href="([^"]+)"/)?.[1] ?? null,
-  }));
+  const headings = [...html.matchAll(/<h3>[\s\S]*?<\/h3>/g)];
+  return headings.map((heading, index) => {
+    const nextRow = headings[index + 1]
+      ? html.lastIndexOf("<li>", headings[index + 1].index)
+      : html.indexOf("</ul></section>", heading.index);
+    const content = html.slice(
+      heading.index,
+      nextRow < 0 ? undefined : nextRow,
+    );
+    return {
+      content,
+      versions: [
+        ...(
+          content.match(/<p>Previous version:[\s\S]*?<\/p>/)?.[0] ?? ""
+        ).matchAll(/<code>([^<]+)<\/code>/g),
+      ].map((code) => code[1]),
+      href: content.match(/<a [^>]*href="([^"]+)"/)?.[1] ?? null,
+    };
+  });
 }
 
 test("interleaved belt renders keep each synthetic history's comparison direction", () => {
