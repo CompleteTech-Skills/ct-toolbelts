@@ -58,6 +58,11 @@ function addUnique(list: string[], seen: Set<string>, label: string): void {
   }
 }
 
+type ServerEntry = {
+  item: ToolServerItem;
+  toolsByName: Map<string, BeltTool>;
+};
+
 export function mergeBeltItems(
   existing: readonly BeltItem[],
   added: readonly BeltItem[],
@@ -69,7 +74,7 @@ export function mergeBeltItems(
   const gainedSet = new Set<string>();
   const conflictSet = new Set<string>();
   const skillByKey = new Map<string, SkillItem>();
-  const serverByName = new Map<string, ToolServerItem>();
+  const serverByName = new Map<string, ServerEntry>();
 
   const apply = (source: BeltItem, trackGained: boolean): void => {
     if (source.kind === "skill") {
@@ -91,71 +96,52 @@ export function mergeBeltItems(
       return;
     }
 
-    const currentServer = serverByName.get(source.server);
-    if (!currentServer) {
+    let entry = serverByName.get(source.server);
+    if (!entry) {
       const copy = cloneToolServer({
         ...source,
         tools: [],
       });
-      serverByName.set(copy.server, copy);
+      entry = { item: copy, toolsByName: new Map<string, BeltTool>() };
+      serverByName.set(copy.server, entry);
       items.push(copy);
-      for (const tool of source.tools) {
-        const existingTool = copy.tools.find((t) => t.name === tool.name);
-        if (!existingTool) {
-          copy.tools.push(cloneTool(tool));
-          if (trackGained) {
-            addUnique(gained, gainedSet, toolLabel(copy.server, tool.name));
-            gainedItems.push({
-              kind: "tool",
-              server: copy.server,
-              tools: [cloneTool(tool)],
-            });
-          }
-        } else if (existingTool.fingerprint !== tool.fingerprint) {
-          addUnique(conflicts, conflictSet, toolLabel(copy.server, tool.name));
-        }
-      }
-      return;
-    }
-
-    if (!sameOrigin(currentServer, source)) {
+    } else if (!sameOrigin(entry.item, source)) {
       if (source.tools.length === 0) {
-        addUnique(conflicts, conflictSet, currentServer.server);
+        addUnique(conflicts, conflictSet, entry.item.server);
       } else {
         for (const tool of source.tools) {
           addUnique(
             conflicts,
             conflictSet,
-            toolLabel(currentServer.server, tool.name),
+            toolLabel(entry.item.server, tool.name),
           );
         }
       }
       return;
     }
 
+    const { item: currentServer, toolsByName } = entry;
     for (const tool of source.tools) {
-      const existingTool = currentServer.tools.find(
-        (t) => t.name === tool.name,
-      );
+      const name = tool.name;
+      const fingerprint = tool.fingerprint;
+      const existingTool = toolsByName.get(name);
       if (!existingTool) {
-        currentServer.tools.push(cloneTool(tool));
+        const copy: BeltTool = { name, fingerprint };
+        toolsByName.set(name, copy);
+        currentServer.tools.push(copy);
         if (trackGained) {
-          addUnique(
-            gained,
-            gainedSet,
-            toolLabel(currentServer.server, tool.name),
-          );
+          addUnique(gained, gainedSet, toolLabel(currentServer.server, name));
           gainedItems.push({
             kind: "tool",
             server: currentServer.server,
-            tools: [cloneTool(tool)],
+            tools: [{ name, fingerprint }],
           });
         }
-      } else if (existingTool.fingerprint !== tool.fingerprint) {
+      } else if (existingTool.fingerprint !== fingerprint) {
         addUnique(
           conflicts,
           conflictSet,
-          toolLabel(currentServer.server, tool.name),
+          toolLabel(currentServer.server, name),
         );
       }
     }
