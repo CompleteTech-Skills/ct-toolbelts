@@ -95,23 +95,42 @@ function checked(value: unknown): SettingsCheck {
   };
 }
 
+function decimalToTenths(value: number): bigint {
+  const [mantissa, exponentText = "0"] = value
+    .toString()
+    .toLowerCase()
+    .split("e");
+  const [whole, decimals = ""] = mantissa.split(".");
+  const shift = 1 + Number(exponentText) - decimals.length;
+  return BigInt(whole + decimals) * 10n ** BigInt(shift);
+}
+
+function displayToTenths(display: string): bigint {
+  const dot = display.indexOf(".");
+  if (dot === -1) {
+    return BigInt(display) * 10n;
+  }
+  return BigInt(display.slice(0, dot) + display.slice(dot + 1));
+}
+
 function nearest(
-  examples: ScoredExample[],
-  boundary: number,
+  examples: { item: ScoredExample; tenths: bigint }[],
+  boundary: bigint,
   side: "below" | "above",
-) {
-  const eligible = examples.filter(({ score }) =>
-    side === "below"
-      ? Number(score.display) < boundary
-      : Number(score.display) > boundary,
+): ScoredExample[] {
+  const eligible = examples.filter(({ tenths }) =>
+    side === "below" ? tenths < boundary : tenths > boundary,
   );
   if (eligible.length === 0) return [];
-  const distance = Math.min(
-    ...eligible.map(({ score }) => Math.abs(Number(score.display) - boundary)),
-  );
-  return eligible.filter(
-    ({ score }) => Math.abs(Number(score.display) - boundary) === distance,
-  );
+  let target = eligible[0].tenths;
+  for (const { tenths } of eligible) {
+    if (side === "below" ? tenths > target : tenths < target) {
+      target = tenths;
+    }
+  }
+  return eligible
+    .filter(({ tenths }) => tenths === target)
+    .map(({ item }) => item);
 }
 
 export function scoreSettingsNearestExamples(
@@ -133,13 +152,18 @@ export function scoreSettingsNearestExamples(
     context: CONTEXT_LABEL,
     score: scoreWithSettings(input, proposedCheck.settings),
   }));
+  const scored = examples.map((item) => ({
+    item,
+    tenths: displayToTenths(item.score.display),
+  }));
   const boundaries = LIMITS.map(({ key, label }) => {
     const limit = proposedCheck.settings[key];
-    const below = nearest(examples, limit, "below");
-    const equal = examples.filter(
-      ({ score }) => Number(score.display) === limit,
-    );
-    const above = nearest(examples, limit, "above");
+    const limitTenths = decimalToTenths(limit);
+    const below = nearest(scored, limitTenths, "below");
+    const equal = scored
+      .filter(({ tenths }) => tenths === limitTenths)
+      .map(({ item }) => item);
+    const above = nearest(scored, limitTenths, "above");
     return {
       key,
       label,
