@@ -32,6 +32,28 @@ export type RemovalSubstitutesResult =
       substitutes: RemovalSubstitute[];
     };
 
+type DecimalFraction = { num: bigint; den: bigint };
+
+// Interpret a finite non-negative number using its decimal string, including exponents.
+function decimalFraction(value: number): DecimalFraction {
+  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
+  const [whole, decimal = ""] = mantissa.split(".");
+  const exponent = Number(exponentText ?? 0) - decimal.length;
+  const digits = BigInt(whole + decimal);
+  return exponent >= 0
+    ? { num: digits * 10n ** BigInt(exponent), den: 1n }
+    : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function isDisplayBelowBoundary(
+  display: string,
+  boundary: DecimalFraction,
+): boolean {
+  const [whole, fractional = ""] = display.split(".");
+  const tenths = BigInt(whole) * 10n + (fractional ? BigInt(fractional) : 0n);
+  return tenths * boundary.den < boundary.num * 10n;
+}
+
 function scoreWithRemoved(
   input: LoadScoreInput,
   removed: ReadonlySet<number>,
@@ -46,10 +68,10 @@ function scoreWithRemoved(
 
 function isBelowBoundary(
   input: LoadScoreInput,
-  displayedBoundary: number,
+  boundary: DecimalFraction,
   removed: ReadonlySet<number>,
 ): boolean {
-  return Number(scoreWithRemoved(input, removed)) < displayedBoundary;
+  return isDisplayBelowBoundary(scoreWithRemoved(input, removed), boundary);
 }
 
 function filterEligible(
@@ -123,6 +145,7 @@ export function calculateRemovalSubstitutes(
   if (!Number.isFinite(displayedBoundary) || displayedBoundary < 0) {
     throw new RangeError("displayedBoundary must be finite and non-negative");
   }
+  const boundary = decimalFraction(displayedBoundary);
 
   const eligible = filterEligible(input, eligibleItemIndexes);
   const eligibleSet = new Set(eligible);
@@ -182,7 +205,7 @@ export function calculateRemovalSubstitutes(
   }
 
   const projectedScore = scoreWithRemoved(input, removedSet);
-  if (Number(projectedScore) >= displayedBoundary) {
+  if (!isDisplayBelowBoundary(projectedScore, boundary)) {
     throw new RangeError(
       "removedItemIndexes does not put the displayed score strictly below displayedBoundary",
     );
@@ -210,7 +233,7 @@ export function calculateRemovalSubstitutes(
         const swapped = new Set(removedSet);
         swapped.delete(removedIndex);
         swapped.add(keptByTokensDesc[mid]);
-        if (isBelowBoundary(input, displayedBoundary, swapped)) {
+        if (isBelowBoundary(input, boundary, swapped)) {
           lo = mid + 1;
         } else {
           hi = mid;
