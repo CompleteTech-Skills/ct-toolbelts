@@ -7,6 +7,56 @@ import {
   type MixedSkillFact,
   type MixedToolFact,
 } from "./mixed-belt-decisions.ts";
+import type { ApprovalEvidence } from "./approval-decisions.ts";
+
+function detachArray<T>(
+  values: readonly T[],
+  cloneItem: (item: T) => T = (item) => item,
+): readonly T[] {
+  const copy = new Array<T>(values.length);
+  for (let index = 0; index < values.length; index += 1) {
+    if (Object.hasOwn(values, index)) {
+      copy[index] = cloneItem(values[index]!);
+    }
+  }
+  return Object.freeze(copy);
+}
+
+function detachEvidence(evidence: ApprovalEvidence): ApprovalEvidence {
+  if (!evidence || typeof evidence !== "object") {
+    return evidence;
+  }
+  const clone: Record<string, unknown> = { ...evidence };
+  if (
+    Object.hasOwn(evidence, "operations") &&
+    Array.isArray(evidence.operations)
+  ) {
+    clone.operations = detachArray(evidence.operations);
+  }
+  if (
+    Object.hasOwn(evidence, "observedVersions") &&
+    Array.isArray(evidence.observedVersions)
+  ) {
+    clone.observedVersions = detachArray(evidence.observedVersions, (entry) =>
+      entry && typeof entry === "object" ? Object.freeze({ ...entry }) : entry,
+    );
+  }
+  return Object.freeze(clone) as unknown as ApprovalEvidence;
+}
+
+/** Return a frozen, detached snapshot of a caller-supplied approval fact. */
+export function detachApprovalFact<T extends MixedSkillFact | MixedToolFact>(
+  fact: T,
+): T {
+  if (!fact || typeof fact !== "object") {
+    return fact;
+  }
+  const clone: Record<string, unknown> = { ...fact };
+  if (Object.hasOwn(fact, "evidence") && fact.evidence !== undefined) {
+    clone.evidence = detachEvidence(fact.evidence);
+  }
+  return Object.freeze(clone) as T;
+}
 
 export interface OrphanSkillFact {
   readonly kind: "skill";
@@ -39,7 +89,17 @@ export interface MixedBeltFactReconciliation {
 export function reconcileMixedBeltFacts(
   input: MixedBeltDecisionInput,
 ): MixedBeltFactReconciliation {
-  const decisions = decideMixedBelt(input);
+  const skillFacts = Array.isArray(input.skillFacts)
+    ? input.skillFacts.map((fact) => detachApprovalFact(fact))
+    : input.skillFacts;
+  const toolFacts = Array.isArray(input.toolFacts)
+    ? input.toolFacts.map((fact) => detachApprovalFact(fact))
+    : input.toolFacts;
+  const decisions = decideMixedBelt({
+    ...input,
+    skillFacts,
+    toolFacts,
+  });
   const skillMembers = new Map<string, Set<string>>();
   const toolMembers = new Map<string, Set<string>>();
 
@@ -63,13 +123,13 @@ export function reconcileMixedBeltFacts(
 
   const orphanFacts: OrphanApprovalFact[] = [];
   const versionMismatches: OrphanApprovalFact[] = [];
-  input.skillFacts.forEach((fact, index) => {
+  skillFacts.forEach((fact, index) => {
     const entry = Object.freeze({ kind: "skill" as const, index, fact });
     const versions = skillMembers.get(`${fact.repo}\0${fact.path}`);
     if (!versions) orphanFacts.push(entry);
     else if (!versions.has(fact.commit)) versionMismatches.push(entry);
   });
-  input.toolFacts.forEach((fact, index) => {
+  toolFacts.forEach((fact, index) => {
     const entry = Object.freeze({ kind: "tool" as const, index, fact });
     const versions = toolMembers.get(`${fact.server}\0${fact.name}`);
     if (!versions) orphanFacts.push(entry);

@@ -1,6 +1,7 @@
 /** Compare how the same supplied approval facts relate to two belt revisions. */
 
 import {
+  detachApprovalFact,
   reconcileMixedBeltFacts,
   type MixedBeltFactReconciliation,
   type OrphanApprovalFact,
@@ -95,17 +96,28 @@ function changeBetween(
 export function reviewApprovalFactReassignment(
   input: ApprovalFactReassignmentReviewInput,
 ): ApprovalFactReassignmentReview {
-  const previous = reconcileMixedBeltFacts({
+  const skillFacts = Array.isArray(input.skillFacts)
+    ? input.skillFacts.map((fact) => detachApprovalFact(fact))
+    : input.skillFacts;
+  const toolFacts = Array.isArray(input.toolFacts)
+    ? input.toolFacts.map((fact) => detachApprovalFact(fact))
+    : input.toolFacts;
+  const snapshot = {
     ...input,
+    skillFacts,
+    toolFacts,
+  };
+  const previous = reconcileMixedBeltFacts({
+    ...snapshot,
     belt: input.previousBelt,
   });
   const current = reconcileMixedBeltFacts({
-    ...input,
+    ...snapshot,
     belt: input.currentBelt,
   });
   const facts: ApprovalFactReassignment[] = [];
 
-  input.skillFacts.forEach((fact, index) => {
+  skillFacts.forEach((fact, index) => {
     const before = classificationAt(previous, "skill", index);
     const after = classificationAt(current, "skill", index);
     facts.push(
@@ -118,7 +130,7 @@ export function reviewApprovalFactReassignment(
       }),
     );
   });
-  input.toolFacts.forEach((fact, index) => {
+  toolFacts.forEach((fact, index) => {
     const before = classificationAt(previous, "tool", index);
     const after = classificationAt(current, "tool", index);
     facts.push(
