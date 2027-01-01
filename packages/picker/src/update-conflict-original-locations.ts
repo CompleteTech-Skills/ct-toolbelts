@@ -161,13 +161,26 @@ export function updateConflictOriginalLocations(
     if (labels.has(qualifiedSkillLabel(item))) qualifiedNames.add(item.name);
   }
 
+  // Distinct offers give each gained item a label. They also qualify a
+  // single gain sharing another skill's name unless that name conflicts.
+  const plainOnlyGains =
+    offer.gainedItems.length > offer.gained.length ||
+    offer.gained.some(
+      (label) =>
+        (skillCounts.get(label) ?? 0) > 1 && !indicesByLabel.has(label),
+    );
   const identities = offer.conflictIdentities;
-  const mode =
+  let mode = offerMode;
+  if (
     identities !== undefined ||
     qualifiedNames.size > 0 ||
     indicesByLabel.size < offer.conflicts.length
-      ? "distinct"
-      : offerMode;
+  ) {
+    mode = "distinct";
+  } else if (mode === undefined && plainOnlyGains) {
+    mode = "plain";
+  }
+
   const gains = new Set(offer.gained);
   const rows: UpdateConflictLocation[] = [];
   for (const [label, indices] of indicesByLabel) {

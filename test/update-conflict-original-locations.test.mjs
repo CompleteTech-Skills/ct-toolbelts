@@ -507,6 +507,65 @@ test("distinct mode rules out the server even when the only gain and conflict ar
   }
 });
 
+test("two gained skills with one bare label identify a plain server conflict", () => {
+  const items = [skill("guide"), server("guide", [tool("read")])];
+  const origin = server("guide", [], "2.0.0");
+  const gains = [skill("guide", "beta"), skill("guide", "gamma")];
+  const additions = [origin, ...gains];
+  const offer = proposal(items, additions);
+  assert.deepEqual(offer.gainedItems, gains);
+  assert.deepEqual(offer.gained, ["guide"]);
+  assert.equal(
+    proposal(items, additions, offerDistinctBeltUpdate).gained.length,
+    2,
+  );
+
+  for (const supplied of [additions, [origin]]) {
+    const rows = updateConflictOriginalLocations(offer, supplied);
+    assert.deepEqual(rows.map(resolvedItemPositions), [[2, 1]]);
+    assert.equal(rows[0].matches[0].kind, "tool-server");
+    const html = renderPage(
+      updateConflictOriginalLocationsView(offer, supplied),
+    );
+    assert.match(html, /Original item 2.*Addition 1/s);
+    assert.doesNotMatch(html, /Possible originals|unresolved|alpha|beta|gamma/);
+  }
+});
+
+test("a bare gain sharing a nonconflicting skill name identifies plain groups on other rows", () => {
+  const items = [
+    skill("guide"),
+    server("guide", [tool("read")]),
+    skill("docs"),
+  ];
+  const additions = [
+    server("guide", [], "2.0.0"),
+    skill("guide", "alpha", "b"),
+    skill("guide", "beta"),
+    skill("docs", "beta"),
+  ];
+  const offer = proposal(items, additions);
+  assert.deepEqual(offer.gained, ["guide", "docs"]);
+  assert.deepEqual(offer.conflicts, ["guide"]);
+  const [row] = updateConflictOriginalLocations(offer, additions);
+  assert.equal(row.ambiguous, undefined);
+  assert.deepEqual(
+    row.matches.map(({ original, incoming }) => [original, incoming]),
+    [
+      [position(1), [position(2)]],
+      [position(2), [position(1)]],
+    ],
+  );
+  const html = renderPage(
+    updateConflictOriginalLocationsView(offer, additions),
+  );
+  assert.match(
+    html,
+    /Original item 1.*Addition 2.*Original item 2.*Addition 1/s,
+  );
+  assert.doesNotMatch(html, /Possible originals|unresolved|beta/);
+});
+
 test("a server match alone cannot settle a bare gain and conflict of unknown mode", () => {
   const items = [skill("guide"), server("guide", [tool("read")])];
   const supplied = [server("guide", [], "2.0.0"), skill("guide", "beta")];
