@@ -1,4 +1,4 @@
-import type { BeltItem, SkillItem } from "./belt-reader.ts";
+import type { BeltItem } from "./belt-reader.ts";
 import type { CommitMembership } from "./commit-membership.ts";
 
 export type CommitMembershipCheck = (
@@ -39,8 +39,11 @@ export type BeltCommitEvidence = {
 
 type PlannedSkill = {
   index: number;
-  item: SkillItem;
+  name: string;
+  repo: string;
   repository: string;
+  path: string;
+  commit: string;
   fullCommit: string;
   key: string;
 };
@@ -153,10 +156,20 @@ export async function collectBeltCommitEvidence(
   for (let index = 0; index < items.length; index++) {
     const item = items[index];
     if (!item || item.kind !== "skill") continue;
-    const repository = parseRepository(item.repo);
-    const fullCommit = parseCommit(item.commit);
+    const { name, repo, path, commit } = item;
+    const repository = parseRepository(repo);
+    const fullCommit = parseCommit(commit);
     const key = `${repository}@${fullCommit}`;
-    plannedSkills.push({ index, item, repository, fullCommit, key });
+    plannedSkills.push({
+      index,
+      name,
+      repo,
+      repository,
+      path,
+      commit,
+      fullCommit,
+      key,
+    });
     const existing = plannedGroups.get(key);
     if (existing) {
       existing.skillCount += 1;
@@ -213,11 +226,11 @@ export async function collectBeltCommitEvidence(
     else unknownCount += 1;
     return {
       index: planned.index,
-      name: planned.item.name,
-      repo: planned.item.repo,
+      name: planned.name,
+      repo: planned.repo,
       repository: planned.repository,
-      path: planned.item.path,
-      commit: planned.item.commit,
+      path: planned.path,
+      commit: planned.commit,
       fullCommit: planned.fullCommit,
       membership,
     };
