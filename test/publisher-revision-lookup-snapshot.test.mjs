@@ -145,3 +145,45 @@ test("publisher and membership facts stay bound to each lookup revision", async 
     firstBaseline,
   );
 });
+
+test("malformed evidence keeps failing closed before and after repository lookup", async () => {
+  const invalidEvidenceValues = ["x", 5, [], {}];
+
+  for (const evidence of invalidEvidenceValues) {
+    const facts = await resolvePublisherCommitFacts(
+      { repo: ORIGINAL_REPO, commit: COMMIT_A },
+      async () => found("anthropics/skills"),
+      evidence,
+    );
+    assert.equal(facts.membership.status, "unknown");
+    assert.equal(facts.membership.cause, "invalid-evidence");
+    assert.equal(facts.trustedItemFacts.commitOnDefaultBranch, false);
+    assert.equal(facts.grantsTrust, false);
+  }
+
+  for (const membership of [undefined, null, [], "member", 5]) {
+    const facts = await resolvePublisherCommitFacts(
+      { repo: ORIGINAL_REPO, commit: COMMIT_A },
+      async () => found("anthropics/skills"),
+      { repository: ORIGINAL_REPO, commit: COMMIT_A, membership },
+    );
+    assert.equal(facts.membership.status, "unknown");
+    assert.equal(facts.membership.cause, "invalid-evidence");
+    assert.equal(facts.trustedItemFacts.commitOnDefaultBranch, false);
+    assert.equal(facts.grantsTrust, false);
+  }
+
+  const badCommit = await resolvePublisherCommitFacts(
+    { repo: ORIGINAL_REPO, commit: "bad" },
+    async () => found("anthropics/skills"),
+    "x",
+  );
+  assert.equal(badCommit.membership.cause, "invalid-commit");
+
+  const unresolved = await resolvePublisherCommitFacts(
+    { repo: ORIGINAL_REPO, commit: COMMIT_A },
+    async () => ({ status: "unavailable" }),
+    "x",
+  );
+  assert.equal(unresolved.membership.cause, "unresolved-repository");
+});

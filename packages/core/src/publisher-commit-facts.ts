@@ -81,6 +81,14 @@ const UNKNOWN_REASONS = new Set<
   Extract<CommitMembership, { status: "unknown" }>["reason"]
 >(["offline", "rate-limited", "not-found", "moved", "invalid-response"]);
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 function asciiLower(value: string): string | null {
   let result = "";
   for (let i = 0; i < value.length; i += 1) {
@@ -402,27 +410,14 @@ export async function resolvePublisherCommitFacts(
       : { official: { basis: skill.official.basis } }),
   };
   const evidenceSnapshot: DefaultBranchEvidence | null | undefined =
-    evidence == null
-      ? evidence
-      : {
-          repository: evidence.repository,
-          commit: evidence.commit,
-          membership:
-            evidence.membership.status === "member" ||
-            evidence.membership.status === "not-member"
-              ? {
-                  status: evidence.membership.status,
-                  branch: evidence.membership.branch,
-                  tip: evidence.membership.tip,
-                }
-              : {
-                  status: evidence.membership.status,
-                  reason: evidence.membership.reason,
-                  ...(evidence.membership.retryAt === undefined
-                    ? {}
-                    : { retryAt: evidence.membership.retryAt }),
-                },
-        };
+    isPlainRecord(evidence)
+      ? ({
+          ...evidence,
+          membership: isPlainRecord(evidence.membership)
+            ? { ...evidence.membership }
+            : evidence.membership,
+        } as DefaultBranchEvidence)
+      : evidence;
   const providerSnapshot = providers.map((provider) => ({
     id: provider.id,
     name: provider.name,
