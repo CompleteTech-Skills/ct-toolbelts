@@ -334,7 +334,7 @@ export function nodeEventFiles(
     if (platform !== "win32" && platform !== "darwin")
       return symlink(owner, path);
     const pending = join(dirname(path), `${randomUUID()}.tmp`);
-    const handle = await openFile(pending, "wx", 0o600);
+    const handle = await retry(() => openFile(pending, "wx", 0o600));
     try {
       try {
         await handle.writeFile(owner);
@@ -350,7 +350,7 @@ export function nodeEventFiles(
       await unlinkFile(pending);
     } catch (error) {
       // A failed acquisition must not leave a live owner blocking retries.
-      await releaseLock(path, owner);
+      await releaseLock(path, owner).catch(() => undefined);
       throw error;
     }
   }
@@ -523,12 +523,21 @@ export function nodeEventFiles(
               if ((error as NodeJS.ErrnoException).code !== "EEXIST")
                 throw error;
               const holder = await currentOwner(lock);
-              if (holder === undefined) continue;
-              if (pidIsAlive(holder)) liveOwner = true;
-              else await removeStaleLock(lock, holder);
+              if (holder !== undefined) {
+                liveOwner = pidIsAlive(holder);
+                if (!liveOwner) await removeStaleLock(lock, holder);
+              }
             }
-          } finally {
+          } catch (error) {
+            await releaseLock(recovery, recoveryOwner).catch(() => undefined);
+            throw error;
+          }
+          try {
             await releaseLock(recovery, recoveryOwner);
+          } catch (error) {
+            // The action's finally block cannot release a lock if setup fails.
+            if (acquired) await releaseLock(lock, owner).catch(() => undefined);
+            throw error;
           }
           if (liveOwner)
             await new Promise((resolve) => setTimeout(resolve, 10));
