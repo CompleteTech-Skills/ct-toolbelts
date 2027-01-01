@@ -19,6 +19,12 @@ import {
   type ViewNode,
 } from "./picker-view.ts";
 import type { PickerHandlers } from "./picker-server.ts";
+import {
+  createLibraryOriginInspectionView,
+  LIBRARY_ORIGIN_INSPECT_ACTION,
+  LIBRARY_ORIGIN_INSPECTION_RETURN_ACTION,
+  libraryOriginInspectionRoute,
+} from "./library-origin-inspection.ts";
 
 export const LIBRARY_ORIGIN_SELECT_ACTION = "library-origin-select";
 export const LIBRARY_ORIGIN_CANCEL_ACTION = "library-origin-cancel";
@@ -72,6 +78,7 @@ function viewFor(
   selected: LibraryEntry,
   result: LibraryRevisionSelection,
   message: string | null = null,
+  choices: readonly LibraryEntry[] = [],
 ): PickerView {
   const body: ViewNode[] = [
     el(
@@ -91,6 +98,8 @@ function viewFor(
     body.push(
       el("h2", {}, "Available copy"),
       entryDetails(candidate),
+      libraryOriginInspectionRoute(selected),
+      libraryOriginInspectionRoute(candidate),
       actionForm(
         LIBRARY_ORIGIN_SELECT_ACTION,
         {
@@ -114,6 +123,7 @@ function viewFor(
           : "The original copy is available again.",
       ),
       entryDetails(result.entry),
+      libraryOriginInspectionRoute(result.entry),
     );
   } else if (result.status === "incomplete") {
     body.push(
@@ -129,6 +139,31 @@ function viewFor(
     body.push(
       el("p", { class: "error" }, "Neither copy is currently available."),
     );
+  }
+  if (choices.length > 0 && result.status !== "incomplete") {
+    body.push(el("h2", {}, "Same-name choices"));
+    for (const choice of choices) {
+      body.push(
+        entryDetails(choice),
+        libraryOriginInspectionRoute(choice),
+        actionForm(
+          LIBRARY_ORIGIN_SELECT_ACTION,
+          {
+            candidateId: choice.id,
+            candidateOrigin: choice.origin,
+            candidateStoredAt: choice.storedAt,
+            candidateName: choice.name,
+            candidateVersion: choice.version,
+            candidateTextSha256: textDigest(choice.text),
+          },
+          el(
+            "button",
+            { type: "submit" },
+            `Choose ${originName(choice.origin)}`,
+          ),
+        ),
+      );
+    }
   }
   body.push(
     actionForm(
@@ -161,12 +196,23 @@ export function createLibraryOriginSelectionScreen(
   async function currentView(
     message: string | null = null,
   ): Promise<PickerView> {
+    let choices: readonly LibraryEntry[] = [];
+    try {
+      choices = (await library.list()).entries.filter(
+        (entry) => entry.name === selected.name,
+      );
+    } catch {
+      // The revision reconciliation below supplies the readable failure state.
+    }
     return viewFor(
       selected,
       await reconcileLibraryRevisionSelection(selected, library),
       message,
+      choices,
     );
   }
+
+  let inspectionSnapshot: readonly LibraryEntry[] | null = null;
 
   async function submit(
     values: ActionValues,
@@ -191,18 +237,24 @@ export function createLibraryOriginSelectionScreen(
       version: one(values, "candidateVersion") ?? "",
       textSha256: one(values, "candidateTextSha256") ?? "",
     };
+    const checkedChoice =
+      latest.status === "incomplete"
+        ? undefined
+        : (await library.list()).entries.find(
+            (entry) =>
+              entry.id === displayed.id && entry.name === selected.name,
+          );
     if (
       action === LIBRARY_ORIGIN_SELECT_ACTION &&
-      latest.status === "alternative" &&
-      one(values, "candidateOrigin") === displayed.origin &&
-      matchesDisplayedEntry(latest.alternative, displayed)
+      checkedChoice &&
+      matchesDisplayedEntry(checkedChoice, displayed)
     ) {
       const view: PickerView = {
         title: "Library copy selected",
-        body: [entryDetails(latest.alternative)],
-        announcement: `Selected ${originName(latest.alternative.origin)}.`,
+        body: [entryDetails(checkedChoice)],
+        announcement: `Selected ${originName(checkedChoice.origin)}.`,
       };
-      return { status: "selected", entry: latest.alternative, view };
+      return { status: "selected", entry: checkedChoice, view };
     }
     const message =
       latest.status === "incomplete"
@@ -211,16 +263,63 @@ export function createLibraryOriginSelectionScreen(
     return { status: "review", view: viewFor(selected, latest, message) };
   }
 
+  async function action(values: ActionValues) {
+    const name = one(values, "name") ?? selected.name;
+    if (one(values, "action") === LIBRARY_ORIGIN_INSPECT_ACTION) {
+      try {
+        const listing = await library.list();
+        inspectionSnapshot = listing.entries.filter(
+          (entry) => entry.name === name,
+        );
+      } catch {
+        inspectionSnapshot = [];
+      }
+      return update(await createLibraryOriginInspectionView(library, name));
+    }
+    if (one(values, "action") === LIBRARY_ORIGIN_INSPECTION_RETURN_ACTION) {
+      let message: string | null = null;
+      try {
+        const listing = await library.list();
+        const now = listing.entries.filter((entry) => entry.name === name);
+        const changed =
+          inspectionSnapshot === null ||
+          listing.unreadable.length > 0 ||
+          now.length !== inspectionSnapshot.length ||
+          inspectionSnapshot.some((before) => {
+            const after = now.find((entry) => entry.origin === before.origin);
+            return (
+              !after ||
+              after.id !== before.id ||
+              after.storedAt !== before.storedAt ||
+              after.version !== before.version ||
+              after.text !== before.text
+            );
+          });
+        if (changed) {
+          message = listing.unreadable.length
+            ? "A library copy became unreadable during inspection. Choices were refreshed."
+            : "A library copy was replaced or changed during inspection. Choices were refreshed.";
+        }
+      } catch {
+        message =
+          "The library became unreadable during inspection. Refresh the choices.";
+      }
+      inspectionSnapshot = null;
+      return update(await currentView(message));
+    }
+    return update((await submit(values)).view);
+  }
+
   return {
     page: async () => renderPage(await currentView()),
     script: PICKER_SCRIPT,
     style: PICKER_STYLE,
     submit,
     actions: {
-      [LIBRARY_ORIGIN_SELECT_ACTION]: async (values) =>
-        update((await submit(values)).view),
-      [LIBRARY_ORIGIN_CANCEL_ACTION]: async (values) =>
-        update((await submit(values)).view),
+      [LIBRARY_ORIGIN_SELECT_ACTION]: action,
+      [LIBRARY_ORIGIN_CANCEL_ACTION]: action,
+      [LIBRARY_ORIGIN_INSPECT_ACTION]: action,
+      [LIBRARY_ORIGIN_INSPECTION_RETURN_ACTION]: action,
     },
   };
 }
