@@ -277,9 +277,10 @@ async function runNewSessionResponse(
   deps: NewSessionResponseDeps,
 ): Promise<RetainedSessionTransitionResult> {
   const title = deps.title ?? DEFAULT_TITLE;
-  let fresh: RetainedSessionState;
+  let response: RetainedSessionResponse;
   try {
-    fresh = await deps.readState();
+    const fresh = await deps.readState();
+    response = evaluateSubmission(decision, fresh, title);
   } catch {
     return {
       outcome: "unavailable",
@@ -290,7 +291,6 @@ async function runNewSessionResponse(
     };
   }
 
-  const response = evaluateSubmission(decision, fresh, title);
   if (response.request === null) {
     return {
       outcome: response.outcome,
@@ -304,14 +304,12 @@ async function runNewSessionResponse(
     };
   }
 
-  let outcome: NewSessionOutcome;
-  try {
-    outcome = await deps.startNewSession(response.request);
-  } catch {
-    const explanation =
-      "Could not start a new session. Retained items still use context and count in the load score.";
+  function keepPrevious(
+    outcome: "failed" | "not-transitioned",
+    explanation: string,
+  ): RetainedSessionTransitionResult {
     return {
-      outcome: "failed",
+      outcome,
       requestSent: true,
       request: response.request,
       view: buildView(
@@ -325,6 +323,13 @@ async function runNewSessionResponse(
       newSession: response.newSession,
       explanation,
     };
+  }
+
+  let outcome: NewSessionOutcome;
+  try {
+    outcome = await deps.startNewSession(response.request);
+  } catch {
+    outcome = { status: "failed" };
   }
 
   if (outcome.status === "failed") {
@@ -332,48 +337,33 @@ async function runNewSessionResponse(
     const explanation = detail
       ? `Could not start a new session: ${detail} Retained items still use context and count in the load score.`
       : "Could not start a new session. Retained items still use context and count in the load score.";
-    return {
-      outcome: "failed",
-      requestSent: true,
-      request: response.request,
-      view: buildView(
-        title,
-        explanation,
-        response.retained,
-        response.newSession,
-      ),
-      snapshot: response.snapshot,
-      retained: response.retained,
-      newSession: response.newSession,
-      explanation,
-    };
+    return keepPrevious("failed", explanation);
   }
 
-  const nextSnapshot = cloneSnapshot(outcome.snapshot);
-  const canCompare =
-    hasSessionId(response.snapshot) && hasSessionId(nextSnapshot);
-  if (!canCompare || nextSnapshot.sessionId === response.snapshot.sessionId) {
-    const explanation = canCompare
-      ? "The session did not change. Retained items still use context and count in the load score."
-      : "Could not verify the session change because a session ID was missing. The previous retained items and token estimates are still shown.";
-    return {
-      outcome: "not-transitioned",
-      requestSent: true,
-      request: response.request,
-      view: buildView(
-        title,
-        explanation,
-        response.retained,
-        response.newSession,
-      ),
-      snapshot: response.snapshot,
-      retained: response.retained,
-      newSession: response.newSession,
-      explanation,
-    };
+  let nextSnapshot: SessionSnapshot;
+  let nextRetained: RetainedItem[];
+  try {
+    nextSnapshot = cloneSnapshot(outcome.snapshot);
+    if (!hasSessionId(response.snapshot) || !hasSessionId(nextSnapshot)) {
+      return keepPrevious(
+        "not-transitioned",
+        "Could not verify the session change because a session ID was missing. The previous retained items and token estimates are still shown.",
+      );
+    }
+    if (nextSnapshot.sessionId === response.snapshot.sessionId) {
+      return keepPrevious(
+        "not-transitioned",
+        "The session did not change. Retained items still use context and count in the load score.",
+      );
+    }
+    nextRetained = findRetained(nextSnapshot.items);
+  } catch {
+    return keepPrevious(
+      "not-transitioned",
+      "A new session was reported, but we could not verify which unloaded items remain in context. The previous retained items and token estimates are still shown.",
+    );
   }
 
-  const nextRetained = findRetained(nextSnapshot.items);
   const explanation =
     nextRetained.length === 0
       ? "Started a new session. No unloaded items remain in the conversation."
