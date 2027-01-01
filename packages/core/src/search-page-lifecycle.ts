@@ -162,7 +162,7 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
 
       const startTimer = nextOptions?.startTimer ?? options.startTimer;
       let joined = false;
-      const run = continueSourcePages(
+      const continuation = continueSourcePages(
         sourceList,
         baseInput,
         cloneState(current),
@@ -173,34 +173,21 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
             ? {}
             : { signal: nextOptions.signal }),
         },
-      ).then(
-        (result) => {
-          current = {
-            progress: result.progress.map((entry) => ({
-              source: entry.source,
-              page: entry.page,
-              results: cloneResults(entry.results),
-              more: entry.more,
-            })),
-            skipped: result.skipped.map((entry) => ({ ...entry })),
-            ...(result.lastSuccessfulMoreBySource === undefined
-              ? {}
-              : {
-                  lastSuccessfulMoreBySource: {
-                    ...result.lastSuccessfulMoreBySource,
-                  },
-                }),
-          };
-          round += 1;
-          joinInFlight = undefined;
-          return buildSnapshot(current, round, joined);
-        },
-        (error) => {
-          joinInFlight = undefined;
-          throw error;
-        },
       );
 
+      async function finishRound(): Promise<SearchPageSnapshot<R>> {
+        try {
+          const candidate = cloneState(await continuation);
+          const snapshot = buildSnapshot(candidate, round + 1, joined);
+          current = candidate;
+          round = snapshot.round;
+          return snapshot;
+        } finally {
+          joinInFlight = undefined;
+        }
+      }
+
+      const run = finishRound();
       joinInFlight = () => {
         joined = true;
         return run;
