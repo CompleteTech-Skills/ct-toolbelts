@@ -461,8 +461,11 @@ export function reviewApprovalOperationRecordCoverage(
       if (expectedMatchesNoEvidence) {
         indistinguishableSteps.push(step.operation);
       }
+      const frozenIndistinguishableFromNoEvidence = Object.freeze(
+        indistinguishableFromNoEvidencePositions,
+      );
       perOperationIndistinguishableMutable[step.operation] =
-        step.indistinguishableFromNoEvidence;
+        frozenIndistinguishableFromNoEvidence;
 
       perOperation.push(
         Object.freeze({
@@ -471,9 +474,8 @@ export function reviewApprovalOperationRecordCoverage(
           matchingPositions: Object.freeze(matchingPositions),
           matchCount: matchingPositions.length,
           partialOnlyPositions: frozenPartialOnly,
-          indistinguishableFromNoEvidencePositions: Object.freeze(
-            indistinguishableFromNoEvidencePositions,
-          ),
+          indistinguishableFromNoEvidencePositions:
+            frozenIndistinguishableFromNoEvidence,
           expectedMatchesNoEvidence,
         }),
       );

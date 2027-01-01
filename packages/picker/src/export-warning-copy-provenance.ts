@@ -4,7 +4,9 @@ import {
   reviewExportPortability,
   type ExportPortabilityReview,
   type ExportPortabilityWarning,
+  type RepositoryVisibility,
   type RepositoryVisibilityFacts,
+  type SelectedLibraryEntry,
 } from "./export-portability-preflight.ts";
 
 export type CopyWarningProvenance = {
@@ -67,9 +69,75 @@ function entryForOrigin(
   };
 }
 
+function isVisibilityMap(
+  facts: RepositoryVisibilityFacts,
+): facts is ReadonlyMap<string, RepositoryVisibility> {
+  return (
+    facts instanceof Map ||
+    (typeof facts.has === "function" &&
+      typeof facts.get === "function" &&
+      typeof facts.entries === "function")
+  );
+}
+
+function snapshotVisibility(
+  facts: RepositoryVisibilityFacts,
+  entries: readonly SelectedLibraryEntry[],
+): ReadonlyMap<string, RepositoryVisibility> {
+  const repos = new Set<string>();
+  for (const entry of entries) {
+    for (const item of entry.belt.items) {
+      if (item.kind === "skill") repos.add(item.repo);
+    }
+  }
+
+  const snapshot = new Map<string, RepositoryVisibility>();
+  if (!repos.size) return snapshot;
+
+  const isMap = isVisibilityMap(facts);
+  const missing = new Set<string>();
+  const capture = (key: string) => {
+    if (snapshot.has(key) || missing.has(key)) return true;
+    const exists = isMap ? facts.has(key) : Object.hasOwn(facts, key);
+    if (!exists) return false;
+    const value = isMap ? facts.get(key) : facts[key];
+    snapshot.set(key, value ?? "unknown");
+    return true;
+  };
+
+  // Match preflight's exact, normalized, then first enumerable alias order.
+  for (const repo of repos) {
+    if (capture(repo)) continue;
+    const normalized = repo.trim().toLowerCase();
+    if (normalized !== repo && capture(normalized)) continue;
+    missing.add(normalized);
+  }
+
+  if (!missing.size) return snapshot;
+  if (isMap) {
+    for (const [key, value] of facts.entries()) {
+      if (typeof key !== "string") continue;
+      const target = key.trim().toLowerCase();
+      if (!missing.delete(target)) continue;
+      snapshot.set(target, snapshot.get(key) ?? value);
+      if (!missing.size) break;
+    }
+  } else {
+    for (const key of Object.keys(facts)) {
+      const target = key.trim().toLowerCase();
+      if (!missing.delete(target)) continue;
+      snapshot.set(target, snapshot.get(key) ?? facts[key]);
+      if (!missing.size) break;
+    }
+  }
+  // An exact non-enumerable record key must never become a fallback alias.
+  for (const key of missing) snapshot.set(key, "unknown");
+  return snapshot;
+}
+
 /**
  * Compare export portability warnings for the saved and imported copies in a
- * read-only library comparison. Visibility facts are applied to both copies.
+ * read-only library comparison. Both reviews share one visibility snapshot.
  */
 export function compareCopyExportWarnings(
   comparison: LibraryOriginCopyComparison,
@@ -77,10 +145,16 @@ export function compareCopyExportWarnings(
 ): ExportWarningCopyProvenanceResult {
   const savedEntry = entryForOrigin(comparison, "saved");
   const importedEntry = entryForOrigin(comparison, "imported");
-  const review = (entry: NonNullable<typeof savedEntry>) => {
+  const facts =
+    savedEntry || importedEntry ? options.repositoryVisibility : undefined;
+  const repositoryVisibility =
+    facts && savedEntry && importedEntry
+      ? snapshotVisibility(facts, [savedEntry, importedEntry])
+      : facts;
+  const review = (entry: SelectedLibraryEntry) => {
     const result = reviewExportPortability({
       entry,
-      repositoryVisibility: options.repositoryVisibility,
+      repositoryVisibility,
     });
     return result.status === "cancelled" ? undefined : result;
   };

@@ -55,11 +55,16 @@ export function estimatePairedAgentSpread(
       id: string;
       stage: string;
       textKind: string;
-      rows: PairedAgentObservation[];
+      byAgent: Map<string, PairedAgentObservation>;
       contexts: Set<string>;
+      hasDuplicates: boolean;
+      hasMissingMeasurement: boolean;
+      firstEstimatedTokens: number | null;
+      measuredCount: number;
+      minMeasured: number;
+      maxMeasured: number;
     }
   >();
-  const identityKeys: string[] = [];
 
   observations.forEach((observation, index) => {
     if (
@@ -92,76 +97,91 @@ export function estimatePairedAgentSpread(
         id: observation.id,
         stage: observation.stage,
         textKind: observation.textKind,
-        rows: [],
+        byAgent: new Map(),
         contexts: new Set(),
+        hasDuplicates: false,
+        hasMissingMeasurement: false,
+        firstEstimatedTokens: null,
+        measuredCount: 0,
+        minMeasured: Infinity,
+        maxMeasured: -Infinity,
       };
       groups.set(key, group);
-      identityKeys.push(key);
     }
     group.contexts.add(observation.context);
     const comparison = comparisons.items[index];
-    group.rows.push({
-      agent: observation.agent,
-      status:
-        comparison.status === "unknown" ? "missing-measurement" : "measured",
-      observationCount: 1,
-      estimatedTokens: comparison.estimatedTokens,
-      measuredTokens: comparison.measuredTokens,
-      signedError: comparison.signedError,
-    });
+    if (group.firstEstimatedTokens === null) {
+      group.firstEstimatedTokens = comparison.estimatedTokens;
+    }
+
+    const existing = group.byAgent.get(observation.agent);
+    if (!existing) {
+      if (comparison.status === "unknown") {
+        group.hasMissingMeasurement = true;
+        group.byAgent.set(observation.agent, {
+          agent: observation.agent,
+          status: "missing-measurement",
+          observationCount: 1,
+          estimatedTokens: comparison.estimatedTokens,
+          measuredTokens: null,
+          signedError: null,
+        });
+      } else {
+        const measured = comparison.measuredTokens;
+        if (group.measuredCount === 0) {
+          group.minMeasured = measured;
+          group.maxMeasured = measured;
+        } else {
+          if (measured < group.minMeasured) {
+            group.minMeasured = measured;
+          }
+          if (measured > group.maxMeasured) {
+            group.maxMeasured = measured;
+          }
+        }
+        group.measuredCount += 1;
+        group.byAgent.set(observation.agent, {
+          agent: observation.agent,
+          status: "measured",
+          observationCount: 1,
+          estimatedTokens: comparison.estimatedTokens,
+          measuredTokens: measured,
+          signedError: comparison.signedError,
+        });
+      }
+      return;
+    }
+
+    group.hasDuplicates = true;
+    if (existing.status === "ambiguous-duplicate") {
+      existing.observationCount += 1;
+    } else {
+      existing.status = "ambiguous-duplicate";
+      existing.observationCount = 2;
+      existing.estimatedTokens = null;
+      existing.measuredTokens = null;
+      existing.signedError = null;
+    }
   });
 
-  return identityKeys
-    .sort((left, right) => {
-      const a = groups.get(left)!;
-      const b = groups.get(right)!;
-      return (
+  return [...groups.values()]
+    .sort(
+      (a, b) =>
         compareText(a.id, b.id) ||
         compareText(a.stage, b.stage) ||
-        compareText(a.textKind, b.textKind)
-      );
-    })
-    .map((key) => {
-      const group = groups.get(key)!;
-      const duplicates = group.rows.some(
-        (row) =>
-          group.rows.filter((other) => other.agent === row.agent).length > 1,
-      );
+        compareText(a.textKind, b.textKind),
+    )
+    .map((group) => {
       const unmatchedText = group.contexts.size > 1;
-      const shared = !duplicates && !unmatchedText;
-      const byAgent = new Map<string, PairedAgentObservation[]>();
-      for (const row of group.rows) {
-        const rows = byAgent.get(row.agent) ?? [];
-        rows.push(row);
-        byAgent.set(row.agent, rows);
-      }
-
-      const agents = [...byAgent.entries()]
-        .sort(([left], [right]) => compareText(left, right))
-        .map(([agent, rows]) => {
-          if (rows.length > 1) {
-            return {
-              agent,
-              status: "ambiguous-duplicate" as const,
-              observationCount: rows.length,
-              estimatedTokens: null,
-              measuredTokens: null,
-              signedError: null,
-            };
-          }
-          return rows[0];
-        });
-
-      const comparableCounts = shared
-        ? agents.flatMap((agent) =>
-            agent.status === "measured" ? [agent.measuredTokens!] : [],
-          )
-        : [];
-      const status = duplicates
+      const shared = !group.hasDuplicates && !unmatchedText;
+      const agents = [...group.byAgent.values()].sort((left, right) =>
+        compareText(left.agent, right.agent),
+      );
+      const status = group.hasDuplicates
         ? "ambiguous-duplicate"
         : unmatchedText
           ? "unmatched-text"
-          : agents.some((agent) => agent.status === "missing-measurement")
+          : group.hasMissingMeasurement
             ? "missing-measurement"
             : "comparable";
 
@@ -170,17 +190,12 @@ export function estimatePairedAgentSpread(
         stage: group.stage,
         textKind: group.textKind,
         status,
-        sharedEstimatedTokens: shared
-          ? (group.rows[0]?.estimatedTokens ?? null)
-          : null,
+        sharedEstimatedTokens: shared ? group.firstEstimatedTokens : null,
         agents,
         observedRange:
-          comparableCounts.length < 2
-            ? null
-            : {
-                min: Math.min(...comparableCounts),
-                max: Math.max(...comparableCounts),
-              },
+          shared && group.measuredCount >= 2
+            ? { min: group.minMeasured, max: group.maxMeasured }
+            : null,
       };
     });
 }
