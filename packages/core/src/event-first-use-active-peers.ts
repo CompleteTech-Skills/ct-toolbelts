@@ -32,6 +32,7 @@ export function queryFirstUseActivePeers(
   const used = new Set<string>();
   const active = new Map<string, ActiveItemOverlapEntry>();
   const output: FirstUseActivePeers[] = [];
+  let spanIndex = 0;
 
   for (let position = 0; position < events.length; position += 1) {
     const event = events[position]!;
@@ -61,13 +62,21 @@ export function queryFirstUseActivePeers(
 
     const targetKey = itemKey(event.item);
     if (!used.has(targetKey)) {
-      const span = spans.find(
-        (candidate) =>
-          candidate.startPosition <= position &&
-          position < candidate.endPosition &&
-          candidate.active.some((entry) => itemKey(entry.item) === targetKey),
-      );
-      if (!span) throw new TypeError("Inconsistent session event projections");
+      while (
+        spanIndex < spans.length &&
+        spans[spanIndex]!.endPosition <= position
+      ) {
+        spanIndex += 1;
+      }
+      const span = spans[spanIndex];
+      if (
+        !span ||
+        span.startPosition > position ||
+        position >= span.endPosition ||
+        !span.active.some((entry) => itemKey(entry.item) === targetKey)
+      ) {
+        throw new TypeError("Inconsistent session event projections");
+      }
       const peers = span.active.filter(
         (entry) => itemKey(entry.item) !== targetKey,
       );
