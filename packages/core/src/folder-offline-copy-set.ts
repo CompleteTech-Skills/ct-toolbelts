@@ -25,6 +25,8 @@ export type CopyOfflineSkillFilesOptions = {
   requests: readonly OfflineFolderCopyRequest[];
   cacheRoot: string;
   readSnapshotOnMiss: Reader;
+  /** Local seam for counting cached payload reads in tests. */
+  readCachedFile?: (path: string) => Promise<Uint8Array>;
 };
 
 export type OfflineFolderFileResult = {
@@ -63,6 +65,8 @@ export async function copyOfflineSkillFolderFiles(
 ): Promise<OfflineSkillFolderCopySet> {
   const cacheRoot = options.cacheRoot;
   const readSnapshotOnMiss = options.readSnapshotOnMiss;
+  const readCachedFile = options.readCachedFile ?? readFile;
+  const successfulReads = new Map<string, Uint8Array>();
   const requests = options.requests.map((request) => ({
     repository: request.repository,
     folder: request.folder,
@@ -127,7 +131,17 @@ export async function copyOfflineSkillFolderFiles(
         });
         continue;
       }
-      const bytes = await readFile(join(cached.path, ...path.split("/")));
+      const readKey = JSON.stringify([
+        request.repository,
+        request.folder,
+        request.commit,
+        path,
+      ]);
+      let bytes = successfulReads.get(readKey);
+      if (!bytes) {
+        bytes = await readCachedFile(join(cached.path, ...path.split("/")));
+        successfulReads.set(readKey, bytes);
+      }
       results.push({
         requestIndex,
         fileIndex,
