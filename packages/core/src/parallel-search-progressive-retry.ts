@@ -45,10 +45,11 @@ export async function retrySkippedSources<I, R>(
       throw new RangeError("selected sources must be unique");
     }
     selected.add(name);
-    if (!sourceNameSet.has(name)) {
+    const outcome = outcomes.get(name);
+    if (!outcome) {
       throw new RangeError("selected source must match an original source");
     }
-    if (!previous.skipped.some((entry) => entry.source === name)) {
+    if ("results" in outcome) {
       throw new RangeError(
         "selected source must be skipped in previous result",
       );
