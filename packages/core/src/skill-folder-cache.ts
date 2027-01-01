@@ -318,8 +318,16 @@ function verifyGitFolder(
 }
 
 function validatePortablePaths(files: string[], directories: string[]): void {
-  const portablePaths = new Map<string, string>();
-  function validatePath(path: string): void {
+  type PortableDirectory = {
+    original: string;
+    children: Map<string, PortableDirectory>;
+  };
+  const root: PortableDirectory = { original: "", children: new Map() };
+  const segmentKeys = new Map<string, string>();
+  const portablePaths = new Set<string>();
+  const portableFiles = new Set<string>();
+  const portableDirectories = new Set<string>();
+  function validatePath(path: string, isFile: boolean): void {
     if (
       !path ||
       path.startsWith("/") ||
@@ -342,22 +350,36 @@ function validatePortablePaths(files: string[], directories: string[]): void {
     ) {
       throw new Error(`Invalid snapshot entry path: ${path}`);
     }
-    for (let i = 1; i <= segments.length; i++) {
-      const prefix = segments.slice(0, i).join("/");
-      const key = portablePathKey(prefix);
-      const previous = portablePaths.get(key);
-      if (previous && previous !== prefix)
+    let parent = root;
+    const portableSegments: string[] = [];
+    for (const segment of segments) {
+      let key = segmentKeys.get(segment);
+      if (key === undefined) {
+        key = portablePathKey(segment);
+        segmentKeys.set(segment, key);
+      }
+      portableSegments.push(key);
+      const previous = parent.children.get(key);
+      if (previous && previous.original !== segment) {
+        const prefix = segments.slice(0, portableSegments.length).join("/");
         throw new Error(`Duplicate portable snapshot path: ${prefix}`);
-      portablePaths.set(key, prefix);
+      }
+      if (previous) {
+        parent = previous;
+      } else {
+        const child = { original: segment, children: new Map() };
+        parent.children.set(key, child);
+        parent = child;
+      }
     }
+    const key = portableSegments.join("/");
+    portablePaths.add(key);
+    if (isFile) portableFiles.add(key);
+    else portableDirectories.add(key);
   }
-  for (const path of directories) validatePath(path);
-  for (const path of files) validatePath(path);
-  const portableFiles = new Set(files.map((path) => portablePathKey(path)));
-  const portableDirectories = new Set(
-    directories.map((path) => portablePathKey(path)),
-  );
-  for (const path of portablePaths.keys()) {
+  for (const path of directories) validatePath(path, false);
+  for (const path of files) validatePath(path, true);
+  for (const path of portablePaths) {
     if (portableFiles.has(path) && portableDirectories.has(path))
       throw new Error(`File and directory conflict in snapshot: ${path}`);
     const parts = path.split("/");
