@@ -270,10 +270,68 @@ export function saveQuestionView(
   return renderSaveForm(question, state);
 }
 
+const SAVE_NAME_ERROR_ID = "save-belt-name-error";
+const SAVE_ITEMS_ERROR_ID = "save-belt-items-error";
+const VALID_BELT_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+
+type SaveFieldErrors = {
+  name?: string;
+  items?: string;
+};
+
+function problemPath(problem: unknown): string | null {
+  if (!problem || typeof problem !== "object") return null;
+  const record = problem as Record<string, unknown>;
+  if (typeof record.field === "string") return record.field;
+  return typeof record.path === "string" ? record.path : null;
+}
+
+function classifySaveProblems(result: SaveAnswerResult): SaveFieldErrors {
+  if (result.status === "name-taken") {
+    return { name: NAME_TAKEN_MESSAGE };
+  }
+  if (result.status !== "invalid") return {};
+  const nameErrors: string[] = [];
+  const itemErrors: string[] = [];
+  for (const problem of result.problems) {
+    const text = problemText(problem);
+    if (!text) continue;
+    const path = problemPath(problem);
+    if (
+      text === "Invalid belt name." ||
+      text === MULTIPLE_NAMES_MESSAGE ||
+      text === NAME_TAKEN_MESSAGE ||
+      path === "name" ||
+      path?.startsWith("name.") ||
+      path?.startsWith("name[")
+    ) {
+      nameErrors.push(text);
+    } else if (
+      text === INVALID_SELECTION_MESSAGE ||
+      text === "Select at least one item to save." ||
+      text === "Invalid selected item reference." ||
+      text.startsWith("Unknown selected item:") ||
+      (text.startsWith("Selected item ") &&
+        text.includes("matches conflicting candidates")) ||
+      text.startsWith("Conflict:") ||
+      path === "items" ||
+      path?.startsWith("items.") ||
+      path?.startsWith("items[")
+    ) {
+      itemErrors.push(text);
+    }
+  }
+  return {
+    ...(nameErrors.length > 0 ? { name: nameErrors.join(" ") } : {}),
+    ...(itemErrors.length > 0 ? { items: itemErrors.join(" ") } : {}),
+  };
+}
+
 function renderSaveForm(
   question: SaveQuestion,
   state: SaveQuestionViewState,
   posted?: ReadonlySet<string>,
+  fieldErrors?: SaveFieldErrors,
 ): PickerView {
   const name = state.name ?? question.suggestedName;
   const selected = new Set(
@@ -321,12 +379,35 @@ function renderSaveForm(
         value: name,
         maxlength: "64",
         required: true,
+        ...(fieldErrors?.name
+          ? {
+              "aria-invalid": "true",
+              "aria-describedby": SAVE_NAME_ERROR_ID,
+            }
+          : {}),
       }),
     ),
+    ...(fieldErrors?.name
+      ? [el("p", { id: SAVE_NAME_ERROR_ID, class: "error" }, fieldErrors.name)]
+      : []),
     el(
       "fieldset",
-      {},
+      fieldErrors?.items
+        ? {
+            "aria-invalid": "true",
+            "aria-describedby": SAVE_ITEMS_ERROR_ID,
+          }
+        : {},
       el("legend", {}, "Items to include"),
+      ...(fieldErrors?.items
+        ? [
+            el(
+              "p",
+              { id: SAVE_ITEMS_ERROR_ID, class: "error" },
+              fieldErrors.items,
+            ),
+          ]
+        : []),
       ...question.items.map(({ item, label, ref, checked }, index) => {
         const displayLabel =
           item.kind === "tool" && multipleOrigins.has(item.server)
@@ -447,9 +528,16 @@ export async function submitSaveQuestion(
   });
   let result: SaveAnswerResult;
   if (rejectInvalidSelection) {
-    const problems = hasMultipleNames
-      ? [MULTIPLE_NAMES_MESSAGE, INVALID_SELECTION_MESSAGE]
-      : [INVALID_SELECTION_MESSAGE];
+    const problems: string[] = [];
+    if (hasMultipleNames) {
+      problems.push(MULTIPLE_NAMES_MESSAGE);
+    } else if (
+      typeof (answer as Record<string, unknown>).name !== "string" ||
+      !VALID_BELT_NAME.test((answer as Record<string, unknown>).name as string)
+    ) {
+      problems.push("Invalid belt name.");
+    }
+    problems.push(INVALID_SELECTION_MESSAGE);
     result = { status: "invalid", problems };
   } else {
     try {
@@ -473,6 +561,7 @@ export async function submitSaveQuestion(
     }
   }
   const shouldKeepForm = choice === "save" && result.status !== "saved";
+  const fieldErrors = shouldKeepForm ? classifySaveProblems(result) : undefined;
   return {
     result,
     view: renderSaveForm(
@@ -483,6 +572,7 @@ export async function submitSaveQuestion(
         message: messageFor(result),
       },
       shouldKeepForm ? new Set(selectedEntries) : undefined,
+      fieldErrors,
     ),
   };
 }
