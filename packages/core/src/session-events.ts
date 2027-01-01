@@ -136,16 +136,37 @@ export async function openSessionEvents(o: {
   let loaded = new Set<string>();
   let used = new Set<string>();
   let round = 1;
+  let validatedText: string | null = null;
 
   async function replay() {
     let fileText = await files.read(path);
-    const restored: SessionEvent[] = [];
-    if (fileText !== null && fileText.length > 0) {
-      const lines = fileText.split("\n");
-      const hasTornLastLine = !fileText.endsWith("\n");
-      const completeCount = hasTornLastLine
-        ? lines.length - 1
-        : lines.length - 1;
+    const canReusePrefix =
+      validatedText !== null &&
+      validatedText.length > 0 &&
+      validatedText.endsWith("\n") &&
+      fileText !== null &&
+      fileText.length >= validatedText.length &&
+      fileText.startsWith(validatedText);
+
+    if (canReusePrefix && fileText!.length === validatedText!.length) {
+      return {
+        fileText,
+        validatedText,
+        events,
+        loaded,
+        used,
+        round,
+      };
+    }
+
+    const sourceText = canReusePrefix
+      ? fileText!.slice(validatedText!.length)
+      : fileText;
+    const suffixEvents: SessionEvent[] = [];
+    if (sourceText !== null && sourceText.length > 0) {
+      const lines = sourceText.split("\n");
+      const hasTornLastLine = !sourceText.endsWith("\n");
+      const completeCount = lines.length - 1;
       for (let index = 0; index < completeCount; index++) {
         if (!lines[index]) invalid();
         let parsed: unknown;
@@ -154,27 +175,30 @@ export async function openSessionEvents(o: {
         } catch {
           invalid();
         }
-        restored.push(readStored(parsed));
+        suffixEvents.push(readStored(parsed));
       }
       let truncatedPrefix: string | null = null;
       if (hasTornLastLine) {
         const last = lines.at(-1)!;
         try {
-          restored.push(readStored(JSON.parse(last)));
+          suffixEvents.push(readStored(JSON.parse(last)));
         } catch (error) {
           if (error instanceof SyntaxError) {
             // Defer truncation until complete records pass state checks.
-            truncatedPrefix = fileText.slice(0, fileText.lastIndexOf("\n") + 1);
+            truncatedPrefix = fileText!.slice(
+              0,
+              fileText!.lastIndexOf("\n") + 1,
+            );
           } else {
             throw error;
           }
         }
       }
 
-      const nextLoaded = new Set<string>();
-      const nextUsed = new Set<string>();
-      let nextRound = 1;
-      for (const event of restored) {
+      const nextLoaded = canReusePrefix ? new Set(loaded) : new Set<string>();
+      const nextUsed = canReusePrefix ? new Set(used) : new Set<string>();
+      let nextRound = canReusePrefix ? round : 1;
+      for (const event of suffixEvents) {
         if (event.round !== nextRound) invalid();
         if (event.type === "load") nextLoaded.add(itemKey(event.item));
         if (event.type === "unload") nextLoaded.delete(itemKey(event.item));
@@ -191,9 +215,14 @@ export async function openSessionEvents(o: {
         fileText = truncatedPrefix;
       }
 
+      const nextValidatedText =
+        fileText !== null && fileText.length > 0 && fileText.endsWith("\n")
+          ? fileText
+          : null;
       return {
         fileText,
-        events: restored,
+        validatedText: nextValidatedText,
+        events: canReusePrefix ? [...events, ...suffixEvents] : suffixEvents,
         loaded: nextLoaded,
         used: nextUsed,
         round: nextRound,
@@ -202,7 +231,8 @@ export async function openSessionEvents(o: {
 
     return {
       fileText,
-      events: restored,
+      validatedText: null,
+      events: [],
       loaded: new Set<string>(),
       used: new Set<string>(),
       round: 1,
@@ -213,6 +243,7 @@ export async function openSessionEvents(o: {
   loaded = initial.loaded;
   used = initial.used;
   round = initial.round;
+  validatedText = initial.validatedText;
 
   let queue: Promise<void> = Promise.resolve();
   return {
@@ -233,6 +264,7 @@ export async function openSessionEvents(o: {
               loaded = state.loaded;
               used = state.used;
               round = state.round;
+              validatedText = state.validatedText;
               return null;
             }
           }
@@ -274,6 +306,7 @@ export async function openSessionEvents(o: {
           loaded = nextLoaded;
           used = nextUsed;
           round = state.round + (event.type === "round-end" ? 1 : 0);
+          validatedText = `${fileText ?? ""}${serialized}`;
           return stored;
         }),
       );
@@ -291,6 +324,7 @@ export async function openSessionEvents(o: {
           loaded = state.loaded;
           used = state.used;
           round = state.round;
+          validatedText = state.validatedText;
           return Object.freeze([...events]);
         }),
       );
