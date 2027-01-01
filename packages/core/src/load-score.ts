@@ -149,12 +149,7 @@ function measuredResidentTokens(input: LoadScoreInput): Fraction {
 export function calculateResidentTokenTotal(input: LoadScoreInput): number {
   const unlistedCount = safeResidentCount(input.residentCount ?? 0);
   const listedResidentCount = input.items.reduce(
-    (count, item) =>
-      count +
-      (item.resident &&
-      (itemIsPresent(item) || item.residentTokens !== undefined)
-        ? 1n
-        : 0n),
+    (count, item) => count + (item.resident && itemIsPresent(item) ? 1n : 0n),
     0n,
   );
   validateCombinedCount(unlistedCount, listedResidentCount);

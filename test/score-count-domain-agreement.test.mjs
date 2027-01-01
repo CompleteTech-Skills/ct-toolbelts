@@ -91,6 +91,76 @@ test("all score entry points agree at and around the safe count limit", async (t
   }
 });
 
+test("released measured residents do not count but still restore capacity", () => {
+  for (const released of [
+    {
+      kind: "skill",
+      tokens: 0,
+      loaded: false,
+      resident: true,
+      inContext: false,
+      residentTokens: 5,
+    },
+    {
+      kind: "tool",
+      tokens: 0,
+      loaded: true,
+      resident: true,
+      definitionInContext: false,
+      residentTokens: 5,
+    },
+  ]) {
+    for (const capacity of [{}, { freeContext: 1000 }]) {
+      const value = input(MAX, [released], capacity);
+      assert.equal(calculateLoadScore(value).itemCount, MAX);
+      assert.equal(calculateResidentTokenTotal(value), 5);
+      const exact = exactLoadScoreRaw(value);
+      if (capacity.freeContext === undefined) assert.equal(exact, null);
+      else {
+        assert.equal(calculateLoadScore(value).contextCapacity, 1005);
+        assert.deepEqual(exact, {
+          numerator: 9052235251014695955n,
+          denominator: 2010n,
+        });
+      }
+    }
+  }
+});
+
+test("ordinary loads count present new and resident items once", () => {
+  const value = {
+    items: [
+      { kind: "skill", tokens: 20, loaded: true },
+      {
+        kind: "skill",
+        tokens: 30,
+        loaded: false,
+        resident: true,
+        residentTokens: 25,
+      },
+      {
+        kind: "skill",
+        tokens: 0,
+        loaded: false,
+        resident: true,
+        inContext: false,
+        residentTokens: 5,
+      },
+    ],
+    residentCount: 1,
+    residentTokens: 10,
+    freeContext: 960,
+  };
+  const score = calculateLoadScore(value);
+  assert.equal(score.itemCount, 3);
+  assert.equal(score.tokensUsed, 60);
+  assert.equal(calculateResidentTokenTotal(value), 40);
+  assert.equal(score.contextCapacity, 1000);
+  assert.equal(score.display, "16.5");
+  const exact = exactLoadScoreRaw(value);
+  assert.equal(exact.numerator * 2n, 33n * exact.denominator);
+});
+
 test("display adjustment is applied before the shared safe-count check", () => {
   const value = input(
     MAX,
