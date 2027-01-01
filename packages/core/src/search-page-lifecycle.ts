@@ -2,6 +2,7 @@ import {
   searchAllSources,
   type SearchAllResult,
   type SearchSource,
+  type SourceAnswer,
   type StartTimer,
 } from "./parallel-search.ts";
 import {
@@ -107,6 +108,35 @@ function buildSnapshot<R>(
   return shared ? Object.freeze(snapshot) : { ...snapshot };
 }
 
+function captureSources<I, R>(
+  sources: readonly SearchSource<I, R>[],
+): SearchSource<I, R>[] {
+  const names = new Set<string>();
+  return sources.map((source) => {
+    const name = source.source;
+    if (names.has(name)) {
+      throw new RangeError("source names must be unique");
+    }
+    names.add(name);
+    let search: SearchSource<I, R>["search"] | undefined;
+    let captureFailed = false;
+    try {
+      search = source.search;
+    } catch {
+      captureFailed = true;
+    }
+    return {
+      source: name,
+      search(sourceInput: I, signal?: AbortSignal): Promise<SourceAnswer<R>> {
+        if (captureFailed) {
+          throw new Error("Source search failed.");
+        }
+        return Reflect.apply(search!, source, [sourceInput, signal]);
+      },
+    };
+  });
+}
+
 /**
  * Run page 1 across all sources with searchAllSources, initialize continuation
  * progress from the successful first pages while preserving named failures, and
@@ -117,9 +147,19 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
   input: I,
   options: SearchPageLifecycleOptions,
 ): Promise<SearchPageLifecycle<R>> {
+  const defaultTimeLimitMs = options.timeLimitMs;
+  assertValidTimeLimit(defaultTimeLimitMs);
+  const defaultStartTimer = options.startTimer;
+  const initialSignal = options.signal;
   const baseInput = { ...input, page: 1 } as I;
-  const sourceList = [...sources];
-  const initial = await searchAllSources(sourceList, baseInput, options);
+  const sourceList = captureSources(sources);
+  const initial = await searchAllSources(sourceList, baseInput, {
+    timeLimitMs: defaultTimeLimitMs,
+    ...(defaultStartTimer === undefined
+      ? {}
+      : { startTimer: defaultStartTimer }),
+    ...(initialSignal === undefined ? {} : { signal: initialSignal }),
+  });
 
   let current: SourcePageState<R> = {
     progress: initial.found.map((entry) => ({
@@ -147,7 +187,7 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
       return hasContinuingSources(current);
     },
     next(nextOptions?: SearchPageNextOptions): Promise<SearchPageSnapshot<R>> {
-      const timeLimitMs = nextOptions?.timeLimitMs ?? options.timeLimitMs;
+      const timeLimitMs = nextOptions?.timeLimitMs ?? defaultTimeLimitMs;
       assertValidTimeLimit(timeLimitMs);
 
       if (nextOptions?.signal?.aborted) {
@@ -160,7 +200,7 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
         return Promise.resolve(buildSnapshot(current, round));
       }
 
-      const startTimer = nextOptions?.startTimer ?? options.startTimer;
+      const startTimer = nextOptions?.startTimer ?? defaultStartTimer;
       let joined = false;
       const continuation = continueSourcePages(
         sourceList,
