@@ -456,7 +456,18 @@ export function createSearchCache(options: {
     if (!pending.diskAllowed) return;
     await withState(async (state) => {
       if (inFlight.get(key) !== pending) return;
-      state.results[key] = result;
+      const now = options.now();
+      const stored = state.results[key];
+      if (
+        stored &&
+        (stored.fetchedAt > now || stored.fetchedAt + stored.keepMs <= now)
+      )
+        delete state.results[key];
+      const current = state.results[key];
+      if (!current || current.fetchedAt <= result.fetchedAt) {
+        if (result.fetchedAt + result.keepMs > now) state.results[key] = result;
+        else delete state.results[key];
+      }
       if (await persist(state)) memory.delete(key);
     }).catch(() => undefined);
   }
