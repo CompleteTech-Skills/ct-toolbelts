@@ -103,20 +103,10 @@ for (const launchOrder of ["short-first", "long-first"]) {
     assert.equal(calls.get("held/short").signal.aborted, false);
     assert.equal(calls.get("held/long").signal.aborted, false);
 
-    // The longer query finishes on the held site while the shorter query waits.
-    longHeld.resolve({ ok: true, results: ["long:held-row"], more: true });
-    const longResult = await longPromise;
-    const longSnapshot = structuredClone(longResult);
-    assert.deepEqual(longResult, {
-      found: [
-        { source: "quick", results: ["long:quick-row"], more: true },
-        { source: "held", results: ["long:held-row"], more: true },
-        { source: "fallible", results: ["long:fallible-row"], more: false },
-      ],
-      skipped: [],
+    let longSettled = false;
+    longPromise.then(() => {
+      longSettled = true;
     });
-    assert.equal(calls.get("held/long").signal.aborted, false);
-    assert.equal(calls.get("held/short").signal.aborted, false);
 
     timer.fire(shortTimer);
     const shortResult = await shortPromise;
@@ -139,6 +129,23 @@ for (const launchOrder of ["short-first", "long-first"]) {
     assert.equal(calls.get("held/short").signal.aborted, true);
     assert.equal(calls.get("held/long").signal.aborted, false);
     assert.equal(shortTimer.cleared, 1);
+    assert.equal(longTimer.cleared, 0);
+    assert.equal(longSettled, false);
+
+    // The long query is still active when the short query times out.
+    longHeld.resolve({ ok: true, results: ["long:held-row"], more: true });
+    const longResult = await longPromise;
+    const longSnapshot = structuredClone(longResult);
+    assert.deepEqual(longResult, {
+      found: [
+        { source: "quick", results: ["long:quick-row"], more: true },
+        { source: "held", results: ["long:held-row"], more: true },
+        { source: "fallible", results: ["long:fallible-row"], more: false },
+      ],
+      skipped: [],
+    });
+    assert.equal(longSettled, true);
+    assert.equal(calls.get("held/long").signal.aborted, false);
     assert.equal(longTimer.cleared, 1);
 
     const shortEventsSnapshot = structuredClone(events.get("short"));
