@@ -174,17 +174,13 @@ function renderRow(
     descriptionIds.push(id);
   }
 
-  const describedBy = descriptionIds.join(" ");
   if (row.kind === "belt") {
     if (row.beltMatch !== undefined && !row.beltMatch.covers) {
+      const id = `result-missing-needs-${index}`;
       children.push(
-        el(
-          "p",
-          { id: `result-missing-needs-${index}` },
-          "Does not cover: ",
-          row.beltMatch.missing.join(", "),
-        ),
+        el("p", { id }, "Does not cover: ", row.beltMatch.missing.join(", ")),
       );
+      descriptionIds.push(id);
     }
     children.push(
       actionForm(
@@ -195,7 +191,7 @@ function renderRow(
           {
             type: "submit",
             id: `view-belt-${index}`,
-            "aria-describedby": describedBy,
+            "aria-describedby": descriptionIds.join(" "),
           },
           "View belt: ",
           row.name,
@@ -214,7 +210,7 @@ function renderRow(
           name: "item",
           value: row.id,
           form: PICK_ITEMS_FORM_ID,
-          "aria-describedby": describedBy,
+          "aria-describedby": descriptionIds.join(" "),
           ...(selectedIds.has(row.id) ? { checked: true } : {}),
         }),
         el("label", { for: checkboxId }, "Select ", row.name),
