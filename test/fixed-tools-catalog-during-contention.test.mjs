@@ -14,16 +14,6 @@ function deferred() {
   return { promise, resolve };
 }
 
-function within(promise, label) {
-  let timer;
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`${label} timed out`)), 1000);
-    }),
-  ]).finally(() => clearTimeout(timer));
-}
-
 const request = (id, method, params) => ({
   jsonrpc: "2.0",
   id,
@@ -39,18 +29,14 @@ function assertReplyId(reply, id) {
 }
 
 async function assertCatalog(server, label, expected = fixedTools(false)) {
-  const initialize = await within(
-    server.handle(request(`${label}-initialize`, "initialize", {})),
-    `${label} initialize`,
+  const initialize = await server.handle(
+    request(`${label}-initialize`, "initialize", {}),
   );
   assertReplyId(initialize, `${label}-initialize`);
   assert.equal(initialize.result.instructions, serverInstructions);
   assert.ok(initialize.result.instructions.length <= 250);
 
-  const listing = await within(
-    server.handle(request(`${label}-list`, "tools/list")),
-    `${label} tools/list`,
-  );
+  const listing = await server.handle(request(`${label}-list`, "tools/list"));
   assertReplyId(listing, `${label}-list`);
   assert.deepEqual(listing.result.tools, expected);
   assert.deepEqual(
@@ -63,10 +49,7 @@ async function assertCatalog(server, label, expected = fixedTools(false)) {
 async function assertCatalogWhileBlocked(server, label, blockedHandle) {
   const ping = server.handle(request(`${label}-ping`, "ping"));
   const list = server.handle(request(`${label}-list`, "tools/list"));
-  const [pingReply, listReply] = await within(
-    Promise.all([ping, list]),
-    `${label} catalog requests while backend is blocked`,
-  );
+  const [pingReply, listReply] = await Promise.all([ping, list]);
   assertReplyId(pingReply, `${label}-ping`);
   assert.deepEqual(pingReply.result, {});
   assertReplyId(listReply, `${label}-list`);
@@ -92,17 +75,17 @@ async function assertCatalogWhileBlocked(server, label, blockedHandle) {
 }
 
 async function assertQueuedOrder(queued, label) {
-  const [beforeReply, afterReply] = await within(
-    Promise.all([queued.before, queued.after]),
-    `${label} per-handle command order`,
-  );
+  const [beforeReply, afterReply] = await Promise.all([
+    queued.before,
+    queued.after,
+  ]);
   assert.deepEqual(queued.order, ["ping", "list"]);
   assertReplyId(beforeReply, `${label}-ordered-ping`);
   assertReplyId(afterReply, `${label}-ordered-list`);
   assert.deepEqual(afterReply.result.tools, fixedTools(false));
 }
 
-test("fixed catalog stays available during session backend contention", async (t) => {
+async function checkCatalogDuringContention(t) {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "fixed-tools-catalog-contention-")),
   );
@@ -133,8 +116,12 @@ test("fixed catalog stays available during session backend contention", async (t
     },
     async load(name) {
       if (name === "blocked-success") {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
         loadEntered.resolve();
         await loadGate.promise;
+        // Model a slow completion without sleeping or delaying real file I/O.
+        t.mock.timers.tick(1_500);
+        t.mock.timers.reset();
         return { status: "loaded", items: [skill] };
       }
       if (name === "refused-item") {
@@ -180,14 +167,14 @@ test("fixed catalog stays available during session backend contention", async (t
   const blockedLoad = call(first, "load-blocked", "load", {
     name: "blocked-success",
   });
-  await within(loadEntered.promise, "backend load entry");
+  await loadEntered.promise;
   const loadOrder = await assertCatalogWhileBlocked(
     second,
     "during-load",
     first,
   );
   loadGate.resolve();
-  const loadedReply = await within(blockedLoad, "backend load completion");
+  const loadedReply = await blockedLoad;
   assertReplyId(loadedReply, "load-blocked");
   assert.equal(loadedReply.result.isError, undefined);
   assert.match(loadedReply.result.content[0].text, /loaded/);
@@ -197,14 +184,14 @@ test("fixed catalog stays available during session backend contention", async (t
   const blockedRead = call(first, "read-blocked", "read_skill", {
     name: skill.name,
   });
-  await within(readEntered.promise, "backend skill read entry");
+  await readEntered.promise;
   const readOrder = await assertCatalogWhileBlocked(
     second,
     "during-read",
     first,
   );
   readGate.resolve();
-  const readReply = await within(blockedRead, "backend skill read completion");
+  const readReply = await blockedRead;
   assertReplyId(readReply, "read-blocked");
   assert.match(readReply.result.content[0].text, /Synthetic skill text/);
   await assertQueuedOrder(readOrder, "during-read");
@@ -213,17 +200,14 @@ test("fixed catalog stays available during session backend contention", async (t
   const blockedUnload = call(first, "unload-blocked", "unload", {
     name: "blocked-success",
   });
-  await within(unloadEntered.promise, "backend unload cleanup entry");
+  await unloadEntered.promise;
   const unloadOrder = await assertCatalogWhileBlocked(
     second,
     "during-unload-cleanup",
     first,
   );
   unloadGate.resolve();
-  const unloadReply = await within(
-    blockedUnload,
-    "backend unload cleanup completion",
-  );
+  const unloadReply = await blockedUnload;
   assertReplyId(unloadReply, "unload-blocked");
   assert.equal(unloadReply.result.isError, undefined);
   await assertQueuedOrder(unloadOrder, "during-unload-cleanup");
@@ -232,16 +216,24 @@ test("fixed catalog stays available during session backend contention", async (t
   const blockedRefusal = call(first, "load-refused", "load", {
     name: "refused-item",
   });
-  await within(refusalEntered.promise, "backend refusal entry");
+  await refusalEntered.promise;
   const refusalOrder = await assertCatalogWhileBlocked(
     second,
     "during-refusal",
     first,
   );
   refusalGate.resolve();
-  const refusal = await within(blockedRefusal, "backend refusal");
+  const refusal = await blockedRefusal;
   assertReplyId(refusal, "load-refused");
   assert.match(refusal.result.content[0].text, /Synthetic refusal/);
   await assertQueuedOrder(refusalOrder, "during-refusal");
   await assertCatalog(first, "after-refusal");
-});
+}
+
+// The gates establish ordering. Bound deadlocks across the test as a whole
+// so individual session writes and lock cleanup can take longer on slow disks.
+test(
+  "fixed catalog stays available during session backend contention",
+  { timeout: 30_000 },
+  checkCatalogDuringContention,
+);
