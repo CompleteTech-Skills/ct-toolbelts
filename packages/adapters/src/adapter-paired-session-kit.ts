@@ -28,6 +28,10 @@ function sameContext(actual: unknown, expected: ContextReport): boolean {
   );
 }
 
+function cloneContext(report: ContextReport): ContextReport {
+  return { totalWindow: report.totalWindow, freeSpace: report.freeSpace };
+}
+
 function supported<T>(value: Support<T>): value is { supported: true; use: T } {
   return (
     typeof value === "object" &&
@@ -170,35 +174,33 @@ export async function checkPairedAdapterSessions(
       problems.push(`${fixture.label}: contextSize missing or malformed`);
   }
   if (contextFixtures.length > 0) {
-    const initial = new Map([
-      [left.label, { totalWindow: 101, freeSpace: 71 }],
-      [right.label, { totalWindow: 202, freeSpace: 142 }],
+    const initial = new Map<PairedSessionFixture, ContextReport>([
+      [left, { totalWindow: 101, freeSpace: 71 }],
+      [right, { totalWindow: 202, freeSpace: 142 }],
     ]);
-    const updated = new Map([
-      [left.label, { totalWindow: 103, freeSpace: 69 }],
-      [right.label, { totalWindow: 206, freeSpace: 138 }],
+    const updated = new Map<PairedSessionFixture, ContextReport>([
+      [left, { totalWindow: 103, freeSpace: 69 }],
+      [right, { totalWindow: 206, freeSpace: 138 }],
     ]);
     try {
       for (const fixture of contextFixtures)
-        await fixture.observeContext(initial.get(fixture.label)!);
+        await fixture.observeContext(cloneContext(initial.get(fixture)!));
       for (const fixture of contextFixtures) {
         const contextSize = fixture.adapter.contextSize as Extract<
           typeof fixture.adapter.contextSize,
           { supported: true }
         >;
         const report = await contextSize.use();
-        if (!sameContext(report, initial.get(fixture.label)!))
+        if (!sameContext(report, initial.get(fixture)!))
           problems.push(
             `${fixture.label}: contextSize did not return its own initial observation`,
           );
       }
       if (contextFixtures.length === 2) {
-        await left.observeContext(updated.get(left.label)!);
+        await left.observeContext(cloneContext(updated.get(left)!));
         for (const fixture of contextFixtures) {
           const expected =
-            fixture === left
-              ? updated.get(left.label)!
-              : initial.get(right.label)!;
+            fixture === left ? updated.get(left)! : initial.get(right)!;
           const contextSize = fixture.adapter.contextSize as Extract<
             typeof fixture.adapter.contextSize,
             { supported: true }
@@ -209,15 +211,13 @@ export async function checkPairedAdapterSessions(
             );
           }
         }
-        await right.observeContext(updated.get(right.label)!);
+        await right.observeContext(cloneContext(updated.get(right)!));
         for (const fixture of contextFixtures) {
           const contextSize = fixture.adapter.contextSize as Extract<
             typeof fixture.adapter.contextSize,
             { supported: true }
           >;
-          if (
-            !sameContext(await contextSize.use(), updated.get(fixture.label)!)
-          ) {
+          if (!sameContext(await contextSize.use(), updated.get(fixture)!)) {
             problems.push(
               `${fixture.label}: contextSize lost its observation after interleaved updates`,
             );
@@ -225,12 +225,12 @@ export async function checkPairedAdapterSessions(
         }
       } else {
         const only = contextFixtures[0];
-        await only.observeContext(updated.get(only.label)!);
+        await only.observeContext(cloneContext(updated.get(only)!));
         const contextSize = only.adapter.contextSize as Extract<
           typeof only.adapter.contextSize,
           { supported: true }
         >;
-        if (!sameContext(await contextSize.use(), updated.get(only.label)!)) {
+        if (!sameContext(await contextSize.use(), updated.get(only)!)) {
           problems.push(
             `${only.label}: contextSize did not return its updated observation`,
           );
