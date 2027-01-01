@@ -24,6 +24,21 @@ export type ParallelRetryUsefulSiteGain = {
 const compare = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
+function listingEvidenceKey(listing: SourceListing): string {
+  const canonicalize = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(canonicalize);
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value)
+          .sort(([left], [right]) => compare(left, right))
+          .map(([name, item]) => [name, canonicalize(item)]),
+      );
+    }
+    return value;
+  };
+  return JSON.stringify(canonicalize(listing));
+}
+
 /**
  * Reports whether retried skipped sources added distinct merged skills or
  * another source listing for a skill already supplied by a deadline peer.
@@ -35,7 +50,11 @@ export function explainParallelRetryUsefulSiteGain(
   recoveries:
     SearchAllResult<SourceListing> | readonly SearchAllResult<SourceListing>[],
 ): ParallelRetryUsefulSiteGain {
-  const attempts = Array.isArray(recoveries) ? recoveries : [recoveries];
+  const attempts: readonly SearchAllResult<SourceListing>[] = Array.isArray(
+    recoveries,
+  )
+    ? (recoveries as readonly SearchAllResult<SourceListing>[])
+    : [recoveries as SearchAllResult<SourceListing>];
   const originalSkipped = new Map<string, SkippedSource>();
   for (const skipped of atDeadline.skipped) {
     if (originalSkipped.has(skipped.source)) {
@@ -47,11 +66,19 @@ export function explainParallelRetryUsefulSiteGain(
   const recoveredBySource = new Map<string, SourceListing[]>();
   const recoveredSuccessfully = new Set<string>();
   for (const attempt of attempts) {
+    const skippedSources = new Set(attempt.skipped.map(({ source }) => source));
     for (const entry of attempt.found) {
       if (!originalSkipped.has(entry.source)) continue;
+      if (skippedSources.has(entry.source)) continue;
       recoveredSuccessfully.add(entry.source);
       const rows = recoveredBySource.get(entry.source) ?? [];
-      rows.push(...entry.results);
+      const knownEvidence = new Set(rows.map(listingEvidenceKey));
+      for (const row of entry.results) {
+        const evidence = listingEvidenceKey(row);
+        if (knownEvidence.has(evidence)) continue;
+        knownEvidence.add(evidence);
+        rows.push(row);
+      }
       recoveredBySource.set(entry.source, rows);
     }
   }

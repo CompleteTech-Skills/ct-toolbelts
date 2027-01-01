@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { explainParallelRetryUsefulSiteGain } from "../packages/core/src/parallel-retry-useful-site-gain.ts";
+import { continueSourcePages } from "../packages/core/src/source-page-continuation.ts";
 
 function listing(source, name, path, url = `https://${source}/${path}`) {
   return {
@@ -116,4 +117,78 @@ test("overlapping recoveries produce the same result in either completion order"
   const reverse = explainParallelRetryUsefulSiteGain(deadline, [empty, useful]);
   assert.deepEqual(forward, reverse);
   assert.equal(forward.sources[0].newSkills, 1);
+});
+
+test("a failed continuation page does not count its earlier rows as recovery", async () => {
+  const continued = await continueSourcePages(
+    [
+      {
+        source: "slow",
+        async search() {
+          return { ok: false, kind: "offline", message: "offline" };
+        },
+      },
+    ],
+    { text: "query" },
+    {
+      progress: [
+        {
+          source: "slow",
+          page: 1,
+          results: [listing("slow", "Fresh", "skills/fresh")],
+          more: true,
+        },
+      ],
+      skipped: [],
+    },
+    { timeLimitMs: 100 },
+  );
+  const deadline = snapshot(
+    [],
+    [{ source: "slow", reason: "timeout", message: "deadline" }],
+  );
+  assert.deepEqual(
+    continued.skipped.map(({ source }) => source),
+    ["slow"],
+  );
+  assert.deepEqual(explainParallelRetryUsefulSiteGain(deadline, continued), {
+    sources: [
+      {
+        source: "slow",
+        originalReason: "timeout",
+        status: "still-incomplete",
+      },
+    ],
+    stillIncomplete: ["slow"],
+  });
+});
+
+test("identical repo-less rows across overlapping retries count once", () => {
+  const deadline = snapshot(
+    [],
+    [{ source: "slow", reason: "timeout", message: "deadline" }],
+  );
+  const row = {
+    source: "slow",
+    name: "Fresh",
+    listingUrl: "https://slow/fresh",
+    scores: [{ label: "quality", value: 3 }],
+  };
+  const sameEvidenceWithDifferentPropertyOrder = {
+    scores: [{ value: 3, label: "quality" }],
+    listingUrl: "https://slow/fresh",
+    name: "Fresh",
+    source: "slow",
+  };
+  const report = explainParallelRetryUsefulSiteGain(deadline, [
+    snapshot([found("slow", [row])]),
+    snapshot([found("slow", [sameEvidenceWithDifferentPropertyOrder])]),
+  ]);
+  assert.deepEqual(report.sources[0], {
+    source: "slow",
+    originalReason: "timeout",
+    status: "useful",
+    newSkills: 1,
+    additionalSites: 0,
+  });
 });
