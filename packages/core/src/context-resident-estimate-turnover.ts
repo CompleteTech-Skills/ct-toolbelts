@@ -26,6 +26,16 @@ export type ContextResidentEstimateTurnover = {
   readonly sameTotalWithEvidenceChange: boolean;
 };
 
+function sameEvidence(
+  left: readonly string[],
+  right: readonly string[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((id, index) => id === right[index])
+  );
+}
+
 function endpoint(
   freeSpace: number | null,
   items: ContextRemeasurementDriftInput["currentVisibleItems"],
@@ -82,6 +92,6 @@ export function explainContextResidentEstimateTurnover(
       previous.status === "known" &&
       next.status === "known" &&
       previous.availableContextTokens === next.availableContextTokens &&
-      previous.estimatedInputs.join("\0") !== next.estimatedInputs.join("\0"),
+      !sameEvidence(previous.estimatedInputs, next.estimatedInputs),
   };
 }

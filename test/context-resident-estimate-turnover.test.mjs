@@ -34,6 +34,20 @@ test("a same-size remeasurement moves estimate evidence to the prior endpoint", 
   assert.equal(result.sameTotalWithEvidenceChange, true);
 });
 
+test("an empty estimated ID differs from no estimated IDs", () => {
+  const result = explainContextResidentEstimateTurnover({
+    previous: snapshot(900, [item("", 100, true)]),
+    next: report(900),
+    currentVisibleItems: [item("", 100)],
+  });
+
+  assert.equal(result.previous.availableContextTokens, 1_000);
+  assert.equal(result.next.availableContextTokens, 1_000);
+  assert.deepEqual(result.previous.estimatedInputs, [""]);
+  assert.deepEqual(result.next.estimatedInputs, []);
+  assert.equal(result.sameTotalWithEvidenceChange, true);
+});
+
 test("a released estimated resident supports only the previous denominator", () => {
   const result = explainContextResidentEstimateTurnover({
     previous: snapshot(900, [item("released", 100, true)]),
