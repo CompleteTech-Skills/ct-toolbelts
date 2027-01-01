@@ -1,8 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { calculateLoadScore } from "../packages/core/src/load-score.ts";
-import { beltView } from "../packages/picker/src/belt-view.ts";
+import {
+  beltView,
+  rescoreBeltSelection,
+} from "../packages/picker/src/belt-view.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
+import { createWarningChangeAnnouncementQueue } from "../packages/picker/src/warning-change-announcement-queue.ts";
 import {
   describeScore,
   mayLoad,
@@ -235,5 +239,80 @@ test("estimate reasons exchange without stale visible or spoken warning text", a
         }
       }
     });
+  }
+});
+
+test("rescores replace the visible and delivered estimate reason on one preview", async () => {
+  const score = scoreAt(24.95);
+  const item = {
+    id: "fixture-skill",
+    kind: "skill",
+    name: "fixture-skill",
+    description: "Synthetic item.",
+    provider: "Fixture",
+    trust: "verified",
+    tokens: 1,
+  };
+  const transitions = [reports[1], reports[3], reports[2], reports[0]];
+  let current = {
+    requestId: "preview-0",
+    name: "Fixture belt",
+    description: "Presentation only.",
+    items: [item],
+    warning: describeScore(score, {
+      ...reports[0],
+      personPresent: true,
+    }),
+  };
+  const delivered = [];
+  const queue = createWarningChangeAnnouncementQueue((_viewId, text) => {
+    delivered.push(text);
+  });
+  queue.markRendered("preview");
+  queue.update("preview", score, {
+    ...reports[0],
+    personPresent: true,
+  });
+  let previousNote = reports[0].note;
+
+  for (const [index, report] of transitions.entries()) {
+    const requestId = `preview-${index + 1}`;
+    const result = await rescoreBeltSelection({
+      current,
+      values: {
+        action: ["score-items"],
+        request: [current.requestId],
+        item: [item.id],
+      },
+      nextRequestId: () => requestId,
+      score: () => describeScore(score, { ...report, personPresent: true }),
+    });
+
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    current = result.current;
+    const rendered = renderWarning(current.warning);
+    const spoken = scoreWarningText(current.warning);
+    assert.equal(result.view.announcement, spoken);
+    assert.equal(rendered.view.announcement, spoken);
+    if (report.note === null) {
+      assert.doesNotMatch(rendered.visible, /Estimate:/);
+      assert.doesNotMatch(spoken, /Estimate:/);
+    } else {
+      assert.ok(rendered.visible.includes(report.note));
+      assert.ok(spoken.includes(report.note));
+    }
+    if (previousNote !== null && previousNote !== report.note) {
+      assert.ok(!rendered.visible.includes(previousNote));
+      assert.ok(!spoken.includes(previousNote));
+    }
+
+    queue.update("preview", score, {
+      ...report,
+      personPresent: true,
+    });
+    assert.equal(delivered.at(-1), spoken);
+    assert.equal(delivered.length, index + 2);
+    previousNote = report.note;
   }
 });
