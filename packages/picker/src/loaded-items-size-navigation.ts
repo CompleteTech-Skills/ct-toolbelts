@@ -206,6 +206,28 @@ function recoveryPage(view: PickerView): LoadedItemsSizePage {
   return { view, anchorId: null, first: 0, last: 0, total: 0 };
 }
 
+const unavailableNotice =
+  "The updated size and score data are unavailable. Refresh to read the current state.";
+
+function readFailurePage(
+  outcome: string,
+  anchorId: string | null = null,
+): LoadedItemsSizePage {
+  const notice = `${outcome} ${unavailableNotice}`;
+  return recoveryPage({
+    title: "Loaded items",
+    body: [
+      el("p", { role: "status" }, notice),
+      actionForm(
+        REFRESH_LOADED_ITEMS_ACTION,
+        anchorId === null ? {} : { anchor: anchorId },
+        el("button", { type: "submit" }, "Refresh loaded items and score"),
+      ),
+    ],
+    announcement: notice,
+  });
+}
+
 export async function handleLoadedItemsSizeNavigation(
   values: ActionValues,
   deps: LoadedItemsSizeNavigationDeps,
@@ -213,50 +235,26 @@ export async function handleLoadedItemsSizeNavigation(
   const size = pageSize(deps.pageSize);
   const action = readValue(values, "action");
   const requestedAnchor = readValue(values, "anchor");
-  if (action === REFRESH_LOADED_ITEMS_ACTION) {
+  const refreshing = action === REFRESH_LOADED_ITEMS_ACTION;
+  if (refreshing || action === LOADED_ITEMS_SIZE_PAGE_ACTION) {
+    let snapshot: LoadedSnapshot;
     try {
-      const refreshed = await deps.read();
-      return makePage(
-        refreshed,
-        requestedAnchor,
-        size,
-        `Loaded items and score refreshed. ${scoreWarningText(refreshed.warning)}`,
-        deps.newSession,
-      );
+      snapshot = await deps.read();
     } catch {
-      const notice =
-        "Refresh failed. The updated size and score data are unavailable. Refresh to read the current state.";
-      return {
-        view: {
-          title: "Loaded items",
-          body: [
-            el("p", { role: "status" }, notice),
-            actionForm(
-              REFRESH_LOADED_ITEMS_ACTION,
-              {},
-              el(
-                "button",
-                { type: "submit" },
-                "Refresh loaded items and score",
-              ),
-            ),
-          ],
-          announcement: notice,
-        },
-        anchorId: null,
-        first: 0,
-        last: 0,
-        total: 0,
-      };
+      return readFailurePage(
+        refreshing
+          ? "Refresh failed."
+          : "The requested page could not be read.",
+        requestedAnchor,
+      );
     }
-  }
-  if (action === LOADED_ITEMS_SIZE_PAGE_ACTION) {
-    const snapshot = await deps.read();
     return makePage(
       snapshot,
       requestedAnchor,
       size,
-      undefined,
+      refreshing
+        ? `Loaded items and score refreshed. ${scoreWarningText(snapshot.warning)}`
+        : undefined,
       deps.newSession,
     );
   }
@@ -276,30 +274,12 @@ export async function handleLoadedItemsSizeNavigation(
   try {
     after = await deps.read();
   } catch {
-    const unavailable =
-      "The updated size and score data are unavailable. Refresh to read the current state.";
-    if (outcome.announcement?.includes(unavailable)) {
+    if (outcome.announcement?.includes(unavailableNotice)) {
       return recoveryPage(outcome);
     }
-    const notice = `${outcome.announcement ?? "The unload outcome could not be confirmed."} The updated size and score data are unavailable. Refresh to read the current state.`;
-    return {
-      view: {
-        title: "Loaded items",
-        body: [
-          el("p", { role: "status" }, notice),
-          actionForm(
-            REFRESH_LOADED_ITEMS_ACTION,
-            {},
-            el("button", { type: "submit" }, "Refresh loaded items and score"),
-          ),
-        ],
-        announcement: notice,
-      },
-      anchorId: null,
-      first: 0,
-      last: 0,
-      total: 0,
-    };
+    return readFailurePage(
+      outcome.announcement ?? "The unload outcome could not be confirmed.",
+    );
   }
   let anchor = requestedAnchor;
   if (itemId !== null && index >= 0) {
