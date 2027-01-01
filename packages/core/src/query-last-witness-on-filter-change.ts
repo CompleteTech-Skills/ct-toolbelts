@@ -1,6 +1,7 @@
 import type { IndexEntry } from "./index-entry.ts";
 import {
   rankIndexEntries,
+  queryTermCoverage,
   searchAllIndexHits,
   type FieldMatch,
   type IndexFilters,
@@ -32,11 +33,6 @@ function uniqueFields(matches: readonly FieldMatch[], word: string) {
   return fields;
 }
 
-function queryMatches(matches: readonly FieldMatch[]): FieldMatch[] {
-  // Kind is not searchable text, so its filter annotation is never query evidence.
-  return matches.filter((match) => match.field !== "kind");
-}
-
 /** Compare complete visible evidence for the same text over two filter states. */
 export function queryLastWitnessOnFilterChange(
   entries: readonly IndexEntry[],
@@ -46,24 +42,21 @@ export function queryLastWitnessOnFilterChange(
   pageSize: number,
 ): QueryLastWitnessReport {
   if (typeof text !== "string") throw new TypeError("text must be a string");
-  const queryWords = [
-    ...new Set(
-      text
-        .normalize("NFKC")
-        .toLowerCase()
-        .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [],
-    ),
-  ];
+  const queryWords = queryTermCoverage(entries, { text }).map((item) =>
+    item.term.normalize("NFKC").toLowerCase(),
+  );
+  const textHits = new Map(
+    searchAllIndexHits(entries, text, {}).hits.map((hit) => [hit.id, hit]),
+  );
   const before = searchAllIndexHits(entries, text, beforeFilters);
   const after = searchAllIndexHits(entries, text, afterFilters);
-  const beforeHits = before.hits.map((hit) => ({
-    ...hit,
-    matched: queryMatches(hit.matched),
-  }));
-  const afterHits = after.hits.map((hit) => ({
-    ...hit,
-    matched: queryMatches(hit.matched),
-  }));
+  const textEvidenceHits = (hits: typeof before.hits) =>
+    hits.map((hit) => ({
+      ...hit,
+      matched: textHits.get(hit.id)?.matched ?? [],
+    }));
+  const beforeHits = textEvidenceHits(before.hits);
+  const afterHits = textEvidenceHits(after.hits);
   const beforePage = locateKeywordEvidence(beforeHits, queryWords, pageSize);
   const afterPage = locateKeywordEvidence(
     afterHits,
@@ -110,7 +103,7 @@ export function queryLastWitnessOnFilterChange(
     );
     if (displacedHit === undefined) continue;
     const hiddenWitness = hiddenRanked.find((hit) =>
-      queryMatches(hit.matched).some((match) => match.word === word),
+      textHits.get(hit.entry.id)?.matched.some((match) => match.word === word),
     );
     changes.push({
       word,

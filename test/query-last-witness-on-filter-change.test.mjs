@@ -94,3 +94,64 @@ test("does not treat an overlapping kind filter as query evidence", () => {
   assert.equal(report.afterTotal, 1);
   assert.deepEqual(report.changes, []);
 });
+
+test("ignores stop words that the search parser removes", () => {
+  const withFilters = (id, task, useCase) => ({
+    ...item(id, "security", "Beacon"),
+    tasks: marked([{ verb: "do", object: task }]),
+    useCases: marked([useCase]),
+  });
+  const report = queryLastWitnessOnFilterChange(
+    [
+      withFilters("a", "the work", "the work"),
+      withFilters("b", "other work", "different work"),
+    ],
+    "the beacon",
+    { task: "the", useCase: "the" },
+    { task: "other", useCase: "different" },
+    1,
+  );
+
+  assert.equal(report.beforeTotal, 1);
+  assert.equal(report.afterTotal, 1);
+  assert.deepEqual(report.changes, []);
+});
+
+test("retains real task and use-case evidence when filters overlap query terms", () => {
+  const withFilters = (id, task, useCase) => ({
+    ...item(id, "security", "Beacon"),
+    tasks: marked([{ verb: "do", object: task }]),
+    useCases: marked([useCase]),
+  });
+  const report = queryLastWitnessOnFilterChange(
+    [
+      withFilters("old", "audit work", "review work"),
+      withFilters("new", "publish work", "deploy work"),
+    ],
+    "beacon audit review",
+    { task: "audit", useCase: "review" },
+    { task: "publish", useCase: "deploy" },
+    1,
+  );
+
+  assert.equal(report.beforeTotal, 1);
+  assert.equal(report.afterTotal, 1);
+  assert.deepEqual(report.changes, [
+    {
+      word: "audit",
+      status: "last-visible-witness-lost",
+      previouslySupportingFields: ["task"],
+      displaced: { id: "old", fields: ["task"] },
+      evidenceSurvivesAmongHiddenMatches: true,
+      hiddenWitnessId: "old",
+    },
+    {
+      word: "review",
+      status: "last-visible-witness-lost",
+      previouslySupportingFields: ["useCase"],
+      displaced: { id: "old", fields: ["useCase"] },
+      evidenceSurvivesAmongHiddenMatches: true,
+      hiddenWitnessId: "old",
+    },
+  ]);
+});
