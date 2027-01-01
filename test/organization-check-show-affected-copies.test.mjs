@@ -127,6 +127,49 @@ test("keeps the warning and return control visible with an empty installation", 
   assert.deepEqual(noOrganizations, []);
 });
 
+test("counts references when the reviewed organization is confirmed", () => {
+  const text = page({
+    previous: {
+      organizations: [{ login: "acme", membership: "confirmed" }],
+      facts: [],
+    },
+    reviewing: "acme",
+    libraryEntries: [
+      entry("saved-a", "saved", "acme-tools", [
+        { repo: sharedRepo, path: "skills/check", commit: COMMIT_A },
+      ]),
+    ],
+    ownerFacts: [{ repository: sharedRepo, owner: "acme" }],
+  });
+
+  assert.match(text, /1 distinct belt copies across 1 belt references/i);
+  assert.doesNotMatch(text, /affected copies: none found/i);
+});
+
+test("counts references when the reviewed organization left the marked list", () => {
+  const text = page({
+    previous: {
+      organizations: [{ login: "acme", membership: "unchecked" }],
+      facts: [],
+    },
+    current: { organizations: [], facts: [] },
+    reviewing: "acme",
+    libraryEntries: [
+      entry("saved-a", "saved", "acme-tools", [
+        { repo: sharedRepo, path: "skills/check", commit: COMMIT_A },
+      ]),
+    ],
+    ownerFacts: [{ repository: sharedRepo, owner: "acme" }],
+  });
+
+  assert.match(
+    text,
+    /no longer present in the fresh marked organization list/i,
+  );
+  assert.match(text, /1 distinct belt copies across 1 belt references/i);
+  assert.doesNotMatch(text, /affected copies: none found/i);
+});
+
 test("return action keeps the reviewed organization after the list is reordered", () => {
   const input = {
     previous: {

@@ -25,7 +25,12 @@ export function organizationAffectedCopies(
   input: OrganizationAffectedCopiesInput,
 ): ViewNode {
   const login = normalizedLogin(input.organization) ?? input.organization;
-  const counts = organizationWarningSharedFolderCounts(input);
+  // This panel inventories the selected owner even after its membership was
+  // confirmed or the owner disappeared from the current marked list.
+  const counts = organizationWarningSharedFolderCounts({
+    ...input,
+    organizations: [{ login, membership: "unchecked" }],
+  });
   const owner = counts.owners.find((entry) => entry.login === login);
   const body: ViewNode[] = [
     el("h2", {}, `Saved and imported copies referencing ${login}`),
