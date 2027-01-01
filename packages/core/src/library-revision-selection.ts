@@ -33,6 +33,17 @@ export function incompleteLibraryRevisionSelection(
   };
 }
 
+function copyLibraryEntry(entry: LibraryEntry): LibraryEntry {
+  return {
+    id: entry.id,
+    origin: entry.origin,
+    storedAt: entry.storedAt,
+    name: entry.name,
+    version: entry.version,
+    text: entry.text,
+  };
+}
+
 /** Decide the reconciliation outcome from pre-resolved exact-ID and name matches. */
 export function resolveLibraryRevisionSelection(
   selected: LibraryEntry,
@@ -40,23 +51,24 @@ export function resolveLibraryRevisionSelection(
   alternative: LibraryEntry | undefined,
 ): LibraryRevisionSelection {
   if (current) {
+    const entry = copyLibraryEntry(current);
     const differences = {
-      text: current.text !== selected.text,
-      version: current.version !== selected.version,
-      origin: current.origin !== selected.origin,
+      text: entry.text !== selected.text,
+      version: entry.version !== selected.version,
+      origin: entry.origin !== selected.origin,
     };
     return {
       status:
         differences.text || differences.version || differences.origin
           ? "revised"
           : "unchanged",
-      entry: current,
+      entry,
       differences,
     };
   }
 
   return alternative
-    ? { status: "alternative", alternative }
+    ? { status: "alternative", alternative: copyLibraryEntry(alternative) }
     : { status: "missing" };
 }
 
@@ -65,6 +77,7 @@ export async function reconcileLibraryRevisionSelection(
   selected: LibraryEntry,
   library: LibraryRevisionReader,
 ): Promise<LibraryRevisionSelection> {
+  const snapshot = copyLibraryEntry(selected);
   let listing: Awaited<ReturnType<LibraryRevisionReader["list"]>>;
   try {
     listing = await library.list();
@@ -79,9 +92,9 @@ export async function reconcileLibraryRevisionSelection(
     );
   }
 
-  const current = listing.entries.find((entry) => entry.id === selected.id);
+  const current = listing.entries.find((entry) => entry.id === snapshot.id);
   const alternative = current
     ? undefined
-    : listing.entries.find((entry) => entry.name === selected.name);
-  return resolveLibraryRevisionSelection(selected, current, alternative);
+    : listing.entries.find((entry) => entry.name === snapshot.name);
+  return resolveLibraryRevisionSelection(snapshot, current, alternative);
 }
