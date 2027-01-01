@@ -61,7 +61,7 @@ function mapRegistrySkill(item: unknown): SourceListing | null {
   const scores: SourceScore[] = [];
   if (
     typeof item.stars === "number" &&
-    Number.isFinite(item.stars) &&
+    Number.isSafeInteger(item.stars) &&
     item.stars >= 0
   ) {
     scores.push({ label: "GitHub stars", value: item.stars });
@@ -136,7 +136,7 @@ export function mapSkillsDirectoryRegistryResponse(
   const total =
     pagination !== undefined &&
     typeof pagination.total === "number" &&
-    Number.isInteger(pagination.total) &&
+    Number.isSafeInteger(pagination.total) &&
     pagination.total >= 0
       ? { count: pagination.total, exact: false }
       : undefined;
