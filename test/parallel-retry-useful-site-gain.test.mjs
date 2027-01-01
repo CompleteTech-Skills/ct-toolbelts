@@ -241,3 +241,31 @@ test("retry rows already found at the deadline do not count as new skills", () =
     additionalSites: 0,
   });
 });
+
+test("a duplicate-only retry is not reported as an empty recovery", () => {
+  const repeated = {
+    source: "slow",
+    name: "Fresh",
+    listingUrl: "https://slow/fresh",
+    scores: [{ label: "quality", value: 3 }],
+  };
+  const deadline = snapshot(
+    [found("slow", [repeated])],
+    [{ source: "slow", reason: "timeout", message: "page two timed out" }],
+  );
+  const report = explainParallelRetryUsefulSiteGain(
+    deadline,
+    snapshot([
+      found("slow", [
+        { ...repeated, scores: [{ value: 3, label: "quality" }] },
+      ]),
+    ]),
+  );
+  assert.deepEqual(report.sources[0], {
+    source: "slow",
+    originalReason: "timeout",
+    status: "no-additional-skills",
+    newSkills: 0,
+    additionalSites: 0,
+  });
+});

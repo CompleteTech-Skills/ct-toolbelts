@@ -65,6 +65,7 @@ export function explainParallelRetryUsefulSiteGain(
 
   const recoveredBySource = new Map<string, SourceListing[]>();
   const recoveredSuccessfully = new Set<string>();
+  const recoveredWithRows = new Set<string>();
   const deadlineEvidenceBySource = new Map<string, Set<string>>();
   for (const entry of atDeadline.found) {
     if (!originalSkipped.has(entry.source)) continue;
@@ -78,6 +79,7 @@ export function explainParallelRetryUsefulSiteGain(
       if (!originalSkipped.has(entry.source)) continue;
       if (skippedSources.has(entry.source)) continue;
       recoveredSuccessfully.add(entry.source);
+      if (entry.results.length > 0) recoveredWithRows.add(entry.source);
       const rows = recoveredBySource.get(entry.source) ?? [];
       const knownEvidence = new Set([
         ...(deadlineEvidenceBySource.get(entry.source) ?? []),
@@ -115,7 +117,7 @@ export function explainParallelRetryUsefulSiteGain(
     }
 
     const rows = recoveredBySource.get(source) ?? [];
-    if (rows.length === 0) {
+    if (!recoveredWithRows.has(source)) {
       sources.push({
         source,
         originalReason: skipped.reason,
