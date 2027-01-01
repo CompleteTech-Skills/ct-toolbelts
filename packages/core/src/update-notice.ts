@@ -32,17 +32,25 @@ const commitPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const fingerprintPattern = /^sha256:[0-9a-f]{64}$/;
 const unsafeTextPattern =
   /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+const omissionMark = "…";
 
 function safeText(value: string): string {
   return value.replace(unsafeTextPattern, " ");
 }
 
 function truncateText(value: string, maxUnits: number): string {
-  const truncated = value.slice(0, maxUnits);
-  const lastCodeUnit = truncated.charCodeAt(truncated.length - 1);
-  return lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff
-    ? truncated.slice(0, -1)
-    : truncated;
+  if (value.length <= maxUnits) return value;
+  const contentBudget = maxUnits - omissionMark.length;
+  if (contentBudget <= 0) return omissionMark.slice(0, Math.max(0, maxUnits));
+  let kept = "";
+  for (const { segment } of graphemeSegmenter.segment(value)) {
+    if (kept.length + segment.length > contentBudget) break;
+    kept += segment;
+  }
+  return `${kept}${omissionMark}`;
 }
 
 function shortVersion(value: string, hex: string): string {
