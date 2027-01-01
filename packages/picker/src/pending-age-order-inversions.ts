@@ -2,7 +2,6 @@
 
 import type { WaitingRequest } from "../../core/src/waiting-requests.ts";
 import { composePendingRequestWaitReview } from "./pending-wait-across-clock-change.ts";
-import { summarizePendingRequestWaits } from "./pending-request-wait-duration.ts";
 
 export type PendingAgeOrderEntry = {
   request: WaitingRequest;
@@ -54,15 +53,23 @@ export function composePendingAgeOrderInversions(
     referenceAt,
     selectedRequestId,
   );
-  const waits = summarizePendingRequestWaits(pending, referenceAt);
+  const reference = instant(referenceAt);
   const reviewById = new Map(
     review.queue.map((entry) => [entry.request.id, entry]),
   );
-  const waitById = new Map(waits.requests.map((entry) => [entry.id, entry]));
   const queue = pending.map((request, index): PendingAgeOrderEntry => {
     const base = reviewById.get(request.id)!;
-    const duration = waitById.get(request.id)!;
     const current = instant(request.askedAt);
+    const elapsedMs =
+      reference === null || current === null || current > reference
+        ? null
+        : reference - current;
+    const timeStatus =
+      reference === null || current === null
+        ? "unavailable"
+        : current > reference
+          ? "future"
+          : "available";
     const earlierEntries: EarlierEntry[] = pending
       .slice(0, index)
       .flatMap((earlier): EarlierEntry[] => {
@@ -95,8 +102,8 @@ export function composePendingAgeOrderInversions(
     return Object.freeze({
       request: base.request,
       waitText: base.waitText,
-      elapsedMs: duration.elapsedMs,
-      timeStatus: duration.timeStatus,
+      elapsedMs,
+      timeStatus,
       earlierEntries: Object.freeze(
         earlierEntries.map((entry) => Object.freeze(entry)),
       ),

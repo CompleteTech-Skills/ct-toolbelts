@@ -134,3 +134,21 @@ test("reopened queue preserves order and explains timestamp inversions in readin
   assert.equal(Object.isFrozen(review.queue), true);
   assert.equal(Object.isFrozen(review.queue[2].earlierEntries), true);
 });
+
+test("invalid or timezone-free timestamps have no composed age", () => {
+  const review = composePendingAgeOrderInversions(
+    [
+      request("leap-day", "2027-02-29T00:00:00Z"),
+      request("april-day", "2027-04-31T00:00:00Z"),
+      request("no-zone", "2027-01-01T12:00:00"),
+    ],
+    "2027-03-01T00:05:00Z",
+    null,
+  );
+
+  for (const entry of review.queue) {
+    assert.equal(entry.elapsedMs, null, entry.request.id);
+    assert.equal(entry.timeStatus, "unavailable", entry.request.id);
+    assert.match(entry.waitText, /^Requested at /, entry.request.id);
+  }
+});
