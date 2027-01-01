@@ -136,7 +136,9 @@ test("case conflicts in a wider folder never publish and do not poison its narro
           }),
           /offline wider cache must be absent/,
         );
-        const offline = await useNarrow();
+        const offline = await useNarrow(() => {
+          throw new Error("offline narrow cache should be reusable");
+        });
         assert.deepEqual(offline, cached);
         assert.deepEqual(
           await readFile(join(offline.path, "SKILL.md")),

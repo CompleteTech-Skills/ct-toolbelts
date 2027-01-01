@@ -1,0 +1,13 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The narrow-first branch does not prove its cached folder is reusable offline because the request can still read the fixture snapshot.",
+      "done": "Changed the narrow reuse request to pass a reader that throws if called. The focused case-conflict test now proves reuse does not call the reader while preserving its equality and file-content assertions."
+    }
+  ],
+  "tests": "In repo/, Node v24.24.0 was available after prepending the required local tools path. Passed: node --experimental-strip-types --test --test-concurrency=1 test/case-conflict-in-wider-folder.test.mjs (4 tests); npm run format:check; npm run typecheck. The exact pinned Prettier and TypeScript tools were available. ./check has not run yet.",
+  "left": [
+    "Native case-insensitive Windows and macOS filesystems were not exercised; the conflict remains represented with synthetic Git tree records."
+  ]
+}
