@@ -123,6 +123,43 @@ test("a refreshed present destination leaves a conflicting version visible and n
   assert.equal(result.reviews[1].plan.offers.length, 0);
 });
 
+test("same-name comparisons with a missing origin remain unknown", () => {
+  const present = reconcileParallelServerImports(
+    [
+      { reviewId: "saved", items: [item("same", undefined, "local")] },
+      {
+        reviewId: "addressed",
+        items: [item("same", "npm:one@1.2.3", "remote")],
+      },
+    ],
+    [{ server: "same", package: "npm:one@1.2.3" }],
+  );
+  assert.deepEqual(
+    present.reviews.map(({ entries }) => entries[0].status),
+    ["present", "present"],
+  );
+  assert.equal(present.comparisons[0].relation, "unknown-origin");
+
+  const blocked = reconcileParallelServerImports(
+    [
+      { reviewId: "saved-one", items: [item("same", undefined, "local-one")] },
+      { reviewId: "saved-two", items: [item("same", undefined, "local-two")] },
+    ],
+    [],
+  );
+  assert.deepEqual(
+    blocked.reviews.map(({ entries }) => [
+      entries[0].status,
+      entries[0].reason,
+    ]),
+    [
+      ["blocked", "no-address"],
+      ["blocked", "no-address"],
+    ],
+  );
+  assert.equal(blocked.comparisons[0].relation, "unknown-origin");
+});
+
 test("keeps mixed-file positions and outcomes for repeated server names", () => {
   const result = reconcileParallelServerImports(
     [

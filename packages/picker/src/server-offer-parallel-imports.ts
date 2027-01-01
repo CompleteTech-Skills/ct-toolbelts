@@ -37,7 +37,10 @@ export type ParallelServerImportComparison = {
   readonly left: { readonly reviewId: string; readonly position: number };
   readonly right: { readonly reviewId: string; readonly position: number };
   readonly relation:
-    "identical-request" | "same-name-different-origin" | "disjoint-requests";
+    | "identical-request"
+    | "same-name-different-origin"
+    | "unknown-origin"
+    | "disjoint-requests";
   readonly leftTools: readonly string[];
   readonly rightTools: readonly string[];
 };
@@ -135,14 +138,21 @@ export function reconcileParallelServerImports(
         for (const right of rightReview.entries) {
           const leftItem = leftItems[left.position - 1];
           const rightItem = rightItems[right.position - 1];
-          const relation =
-            left.server !== right.server
-              ? "disjoint-requests"
-              : leftItem.kind === "tool" &&
-                  rightItem.kind === "tool" &&
-                  requestIdentity(leftItem) === requestIdentity(rightItem)
-                ? "identical-request"
-                : "same-name-different-origin";
+          let relation: ParallelServerImportComparison["relation"];
+          if (left.server !== right.server) {
+            relation = "disjoint-requests";
+          } else if (leftItem.kind !== "tool" || rightItem.kind !== "tool") {
+            relation = "same-name-different-origin";
+          } else {
+            const leftIdentity = requestIdentity(leftItem);
+            const rightIdentity = requestIdentity(rightItem);
+            relation =
+              leftIdentity === undefined || rightIdentity === undefined
+                ? "unknown-origin"
+                : leftIdentity === rightIdentity
+                  ? "identical-request"
+                  : "same-name-different-origin";
+          }
           comparisons.push({
             left: { reviewId: leftReview.reviewId, position: left.position },
             right: { reviewId: rightReview.reviewId, position: right.position },
