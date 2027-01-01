@@ -46,6 +46,7 @@ export type SplitTaskCandidate = {
   readonly kind: IndexEntry["kind"]["value"];
   readonly taskOrigin: FieldOrigin;
   readonly tasks: readonly Task[];
+  readonly matchedWords: readonly string[];
   readonly matchedTasks: readonly MatchedTaskEvidence[];
   readonly stillHiddenBy: readonly FilterName[];
 };
@@ -115,7 +116,7 @@ function inspectSplitTaskEntry(
   if (!taskField || taskField.value.length < 2) return null;
 
   // Phrase detail only reports matched words. Check that the tasks together
-  // cover the entire filter before using core's evidence for each task.
+  // cover every term search uses for the filter.
   const allTasks = taskField.value.map(taskText).join(" ");
   if (!searchValueMatchesQueryWord(allTasks, taskFilter)) return null;
   const detail = explainQueryPhraseFieldBoundaries([entry], entry.id, {
@@ -144,6 +145,7 @@ function inspectSplitTaskEntry(
     kind: entry.kind.value,
     taskOrigin: taskField.origin,
     tasks: taskField.value.map(cloneTask),
+    matchedWords: boundary.matchedWords,
     matchedTasks,
     stillHiddenBy,
   };
@@ -177,7 +179,7 @@ function buildSection(
   text: string,
   filters: IndexFilters,
   preservedFilters: IndexFilters,
-  restoredCount: number,
+  terms: string,
   label: string,
   announcement: string,
 ): ViewElement {
@@ -208,7 +210,7 @@ function buildSection(
       el(
         "p",
         {},
-        `Task values were ${originDescription(candidate.taskOrigin)}. The words in task “${filters.task}” are spread across separate indexed tasks:`,
+        `Task values were ${originDescription(candidate.taskOrigin)}. The terms ${terms} are split across these indexed tasks.`,
       ),
       { tag: "ul", attrs: {}, children: pairList },
       el("p", {}, remainingConstraintText(candidate.stillHiddenBy, filters)),
@@ -226,11 +228,7 @@ function buildSection(
     { id: "task-value-boundary-recovery", "aria-label": heading },
     el("h2", {}, heading),
     el("p", {}, announcement),
-    el(
-      "p",
-      {},
-      `A task filter only matches when one indexed task contains all the words. Your filters have not changed. Preview without the task filter: ${resultCountText(restoredCount)}.`,
-    ),
+    el("p", {}, "Your filters have not changed."),
     { tag: "ol", attrs: {}, children: rows },
     control,
   );
@@ -293,7 +291,12 @@ function buildFromEvidence(
     blockedCount > 1 && blockedCount === candidates.length
       ? " Another active filter still excludes them."
       : blockedSentence;
-  const announcement = `No results match all active filters. ${matchWord} the words in “${filters.task}” spread across separate indexed tasks.${blockedNotice} ${summarizeOrigins(candidates)} Removing the task filter previews ${countText}.`;
+  // Every candidate covers the same terms in query order. The original
+  // filter label can also contain words that search ignored.
+  const terms = new Intl.ListFormat("en").format(
+    candidates[0].matchedWords.map((word) => `“${word}”`),
+  );
+  const announcement = `No results match all active filters. ${matchWord} the required terms split across separate indexed tasks.${blockedNotice} For the task filter “${task}”, one indexed task must match all the search terms (${terms}). ${summarizeOrigins(candidates)} Removing the task filter previews ${countText}.`;
 
   return {
     candidates,
@@ -306,7 +309,7 @@ function buildFromEvidence(
       text,
       filters,
       preservedFilters,
-      restoredCount,
+      terms,
       label,
       announcement,
     ),
@@ -314,8 +317,8 @@ function buildFromEvidence(
 }
 
 /**
- * Explain an empty task-filter result when all words of the task filter are
- * present across separate indexed tasks of a hidden match. Raw index entries
+ * Explain an empty task-filter result when the terms used by search match
+ * separate indexed tasks of a hidden match. Raw index entries
  * need the same inference as filtered navigation. Use "prepared" for query
  * details to preserve the exact task pairs that were searched.
  */

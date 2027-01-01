@@ -236,6 +236,67 @@ test("exact stated match returns null and shows no split-task recovery", () => {
   assert.equal(recovery, null);
 });
 
+test("the task filter keeps IT in its label but only requires review and documentation", async () => {
+  const guide = entry("skill:guide", {
+    name: "Guide",
+    tasks: stated([{ verb: "review", object: "IT documentation" }]),
+  });
+  const widget = entry("skill:widget", {
+    name: "Widget",
+    tasks: stated([
+      { verb: "review", object: "code" },
+      { verb: "update", object: "documentation" },
+    ]),
+  });
+  const index = await makeIndex([guide, widget]);
+  const text = "widget";
+  const filters = { task: "review IT documentation" };
+  const state = startFilteredNavigation(index, { text, filters });
+  assert.deepEqual(formValues(state.view, "filter-submit").task, [
+    filters.task,
+  ]);
+  assert.equal(state.result.total, 0);
+  const page = filterRecoveryValueBoundariesView(state, index);
+  const recovery = buildFilterRecoveryValueBoundaries(
+    index.all(),
+    text,
+    filters,
+  );
+  const section = recoverySection(page.view);
+  assert.deepEqual(section, recovery.section);
+  const html = renderNodes([section]);
+  for (const message of [html, page.view.announcement]) {
+    assert.match(
+      message,
+      /For the task filter “review IT documentation”, one indexed task must match all the search terms \(“review” and “documentation”\)\./,
+    );
+    assert.doesNotMatch(
+      message,
+      /contains all the words|the words in (task )?“review IT documentation”/i,
+    );
+  }
+  assert.match(
+    html,
+    /The terms “review” and “documentation” are split across these indexed tasks\./,
+  );
+  assert.match(html, /review — code \(matched: review\)/);
+  assert.match(html, /update — documentation \(matched: documentation\)/);
+
+  const tasks = stated([{ verb: "review", object: "documentation" }]);
+  await index.refresh("saved", [guide, { ...widget, tasks }]);
+  const refreshed = filterRecoveryValueBoundariesView(page, index);
+  assert.deepEqual(refreshed.filters, filters);
+  assert.deepEqual(
+    refreshed.result.hits.map(({ id }) => id),
+    [widget.id],
+  );
+  assert.equal(recoverySection(refreshed.view), undefined);
+  assert.equal(
+    buildFilterRecoveryValueBoundaries(index.all(), text, filters),
+    null,
+  );
+});
+
 const splitQuery = {
   text: "review",
   filters: { task: "review documentation" },
@@ -366,6 +427,10 @@ async function checkTaskEvidence(skill, task, expectedWords) {
     filters,
   );
   const { view } = filterRecoveryValueBoundariesView(state, index);
+  assert.deepEqual(
+    recovery?.candidates[0].matchedWords,
+    boundary?.matchedWords,
+  );
   assert.deepEqual(
     recovery?.candidates[0].matchedTasks.map(({ words }) => words),
     words,
