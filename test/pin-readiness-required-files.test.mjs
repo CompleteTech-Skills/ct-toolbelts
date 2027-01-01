@@ -119,6 +119,7 @@ test("tracks exact pin readiness separately from required reference coverage", a
     commit,
   }));
   const cacheByIdentity = new Map();
+  const bytesByIdentity = new Map();
   const readerCalls = new Map(
     fixtures.map((item) => [item.commit + item.folder, 0]),
   );
@@ -133,6 +134,17 @@ test("tracks exact pin readiness separately from required reference coverage", a
       },
     });
     cacheByIdentity.set(key, cached);
+    bytesByIdentity.set(
+      key,
+      new Map(
+        await Promise.all(
+          cached.files.map(async (path) => [
+            path,
+            Buffer.from(await readFile(join(cached.path, path))),
+          ]),
+        ),
+      ),
+    );
   };
   const coverageFor = async (requestedPins) =>
     checkOfflineRequiredFileCoverage({
@@ -179,7 +191,23 @@ test("tracks exact pin readiness separately from required reference coverage", a
       ]),
     );
     const filledKey = `${fillOrder[index].commit}:${fillOrder[index].folder}`;
-    assert.equal(byPin.get(filledKey).status, "complete");
+    const readyKeys = new Set(
+      fillOrder
+        .slice(0, index + 1)
+        .map((item) => `${item.commit}:${item.folder}`),
+    );
+    for (const pin of pins) {
+      const key = `${pin.commit}:${pin.folder}`;
+      const item = byPin.get(key);
+      assert.equal(
+        item.status,
+        readyKeys.has(key) ? "complete" : "missing-pin",
+      );
+      assert.equal(
+        item.supportingFiles[0].status,
+        readyKeys.has(key) ? "present" : "unavailable",
+      );
+    }
     assert.equal(byPin.get(filledKey).supportingFiles[0].status, "present");
 
     // Cached SKILL.md makes the folder ready even when this exact reference is absent.
@@ -204,7 +232,7 @@ test("tracks exact pin readiness separately from required reference coverage", a
       assert.equal(missingReference[1].status, "missing-pin");
     }
 
-    // Available pins from earlier stages retain exactly the same bytes.
+    // Bytes captured at each fill remain stable through later fills.
     for (const entry of previousInventory.entries) {
       if (entry.result.status !== "available") continue;
       const current = after.entries.find(
@@ -217,7 +245,9 @@ test("tracks exact pin readiness separately from required reference coverage", a
       for (const path of entry.result.folder.files) {
         assert.deepEqual(
           await readFile(join(current.result.folder.path, path)),
-          await readFile(join(entry.result.folder.path, path)),
+          bytesByIdentity
+            .get(`${entry.identity.commit}${entry.identity.folder}`)
+            .get(path),
         );
       }
     }
@@ -235,13 +265,24 @@ test("tracks exact pin readiness separately from required reference coverage", a
     duplicateCoverage.map(({ status }) => status),
     ["complete", "complete", "complete", "complete", "complete", "complete"],
   );
+  assert.deepEqual(
+    duplicateCoverage.map(({ identity }) => identity),
+    duplicateOrder,
+  );
   const reverseDuplicateCoverage = await coverageFor(
+    [...duplicateOrder].reverse(),
+  );
+  assert.deepEqual(
+    reverseDuplicateCoverage.map(({ identity }) => identity),
     [...duplicateOrder].reverse(),
   );
   assert.deepEqual(
     reverseDuplicateCoverage.map(({ status }) => status),
     [...duplicateCoverage].reverse().map(({ status }) => status),
   );
+  assert.deepEqual([...readerCalls.values()], [1, 1, 1, 1]);
+
+  for (const fixture of fixtures) await fill(fixture);
   assert.deepEqual([...readerCalls.values()], [1, 1, 1, 1]);
 
   const repeated = await captureOfflineFolderInventory({
@@ -263,7 +304,9 @@ test("tracks exact pin readiness separately from required reference coverage", a
     for (const path of entry.result.folder.files) {
       assert.deepEqual(
         await readFile(join(again.result.folder.path, path)),
-        await readFile(join(entry.result.folder.path, path)),
+        bytesByIdentity
+          .get(`${entry.identity.commit}${entry.identity.folder}`)
+          .get(path),
       );
     }
   }
