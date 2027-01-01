@@ -327,6 +327,28 @@ test("CSI-u Escape dismisses without answering at every input boundary", async (
   }
 });
 
+for (const [lock, modifiers] of [
+  ["Caps Lock", 65],
+  ["Num Lock", 129],
+  ["both locks", 193],
+]) {
+  test(`CSI-u Escape with ${lock} dismisses without answering at every split`, async (t) => {
+    for (const event of ["", ":1"]) {
+      const sequence = `\x1b[27;${modifiers}${event}u`;
+      for (let split = 0; split < sequence.length; split++) {
+        const { round, screens, actions } = setup(t);
+        await round();
+        const [screen] = screens;
+        keys(screen, "\t\t", down, down);
+        assert.ok(screen.render(80).includes("> Don't ask again"));
+        keys(screen, sequence.slice(0, split), sequence.slice(split), enter);
+        assert.deepEqual(actions, [], `split at ${split}`);
+        assert.deepEqual(screens, [screen, null]);
+      }
+    }
+  });
+}
+
 test("pasted, modified, repeated and released CSI-u keys cannot dismiss a reminder", async (t) => {
   const { round, screens, actions } = setup(t);
   await round();
@@ -525,6 +547,10 @@ for (const [name, key] of [
 }
 testNotNowAtEverySplit("SS3 Up", "\x1bOA", [down, down]);
 testNotNowAtEverySplit("SS3 Down", "\x1bOB", []);
+for (const params of ["1", "1;1", "1;1:1", ";:1", "1;65", "1;129:1", "1;193"]) {
+  testNotNowAtEverySplit(`CSI ${params} Up`, `\x1b[${params}A`, [down, down]);
+  testNotNowAtEverySplit(`CSI ${params} Down`, `\x1b[${params}B`, []);
+}
 testNotNowAtEverySplit("Up between unsupported keys", "\x1b[2~\x1b[A\x1b[6~", [
   down,
   down,
@@ -549,6 +575,87 @@ function testNotNowAtEverySplit(name, sequence, initialMoves) {
     }
   });
 }
+
+for (const params of ["", ";1:1", ";65", ";129:1", ";193"]) {
+  test(`CSI-u Tab${params} moves focus in grouped and split navigation`, async (t) => {
+    const { round, screens, actions } = setup(t);
+    await round();
+    const [screen] = screens;
+    const tab = `\x1b[9${params}u`;
+    keys(screen, ...tab, tab + down);
+    assert.ok(screen.render(80).includes("> Not now"));
+    assert.deepEqual(actions, []);
+    keys(screen, enter);
+    assert.deepEqual(actions, [["not-now", reminder]]);
+  });
+
+  test(`standalone CSI-u Enter${params} submits once at every split`, async (t) => {
+    const sequence = `\x1b[13${params}u`;
+    for (let split = 0; split < sequence.length; split++) {
+      const { round, screens, actions } = setup(t);
+      await round();
+      const [screen] = screens;
+      keys(
+        screen,
+        "\t\t",
+        down,
+        sequence.slice(0, split),
+        sequence.slice(split),
+      );
+      assert.deepEqual(actions, [["not-now", reminder]], `split at ${split}`);
+      assert.deepEqual(screens, [screen, null]);
+    }
+  });
+}
+
+test("lock bits never turn a shortcut, repeat, release or pasted key into a press", async (t) => {
+  const { round, screens, actions } = setup(t);
+  await round();
+  const [screen] = screens;
+  keys(screen, "\t\t", down);
+  for (const [code, ending] of [
+    [27, "u"],
+    [9, "u"],
+    [13, "u"],
+    [1, "A"],
+    [1, "B"],
+  ]) {
+    const key = (params) => `\x1b[${code};${params}${ending}`;
+    for (const params of ["66", "131", "197:1", "65:2", "129:3", "0", "257"]) {
+      keys(screen, ...key(params));
+      assert.ok(screen.render(80).includes("> Not now"), key(params));
+      assert.deepEqual(actions, []);
+    }
+    keys(screen, "\x1b[200~", ...key("193:1"), "\x1b[201~");
+    assert.ok(screen.render(80).includes("> Not now"));
+    assert.deepEqual(actions, []);
+  }
+  keys(screen, enter);
+  assert.deepEqual(actions, [["not-now", reminder]]);
+});
+
+test("CSI-u Enter stays inert with text or other keys, even when split", async (t) => {
+  const { round, screens, actions } = setup(t);
+  await round();
+  const [screen] = screens;
+  const submit = "\x1b[13u";
+  keys(screen, "\t\t", down);
+  for (const chunks of [
+    ["text" + submit, submit + "text"],
+    ["text\x1b[1", "3u"],
+    [down + submit, submit + down],
+    [submit + submit, submit + enter, enter + submit],
+    [submit + "\x1b[", "1;1B"],
+    ["\x1b[6~\x1b[", "13u"],
+    ["\x1b[200~", submit, "\x1b[201~"],
+  ]) {
+    keys(screen, ...chunks);
+    assert.deepEqual(actions, [], JSON.stringify(chunks));
+    assert.ok(screen.render(80).includes("> Not now"));
+  }
+  keys(screen, submit + "\x1b[20", "0~", down, submit, "\x1b[201~");
+  assert.deepEqual(actions, [["not-now", reminder]]);
+});
 
 test("a partial navigation key cannot move the next keyboard", async (t) => {
   const { state, round, screens, actions } = setup(t);
@@ -1520,6 +1627,95 @@ test("a second session can wait for the first session's clear before reusing the
   keys(visible, "\t", "\t", down, enter);
   assert.deepEqual(second.actions, [["not-now", reminder]]);
 });
+
+for (const clear of [
+  "fails before takeInput",
+  "fails after takeInput",
+  "succeeds",
+]) {
+  test(`the routed input tracks a paste into a new session when clear ${clear}`, async (t) => {
+    const terminal = {};
+    const failure = new Error("clear failed");
+    const first = setup(t, {
+      terminal,
+      async onScreenChange(screen, takeInput) {
+        first.screens.push(screen);
+        if (screen || clear === "succeeds") return;
+        if (clear === "fails after takeInput") takeInput();
+        throw failure;
+      },
+    });
+    await first.round();
+    const [old] = first.screens;
+    await first.controller.dispose();
+    await first.controller.waitForScreenUpdates();
+    assert.deepEqual(first.errors, clear === "succeeds" ? [] : [failure]);
+
+    const mount = Promise.withResolvers();
+    const second = setup(t, {
+      terminal,
+      onScreenChange(screen) {
+        second.screens.push(screen);
+        if (screen) return mount.promise;
+      },
+    });
+    await second.round();
+    if (clear === "fails before takeInput") {
+      keys(old, "\x1b[200~");
+      second.controller.observeTerminalInput("\x1b[201~");
+    } else {
+      second.controller.observeTerminalInput("\x1b[200~");
+      keys(old, "\x1b[201~");
+    }
+    first.controller.observeTerminalInput("\x1b[201~");
+    mount.resolve();
+    await second.controller.waitForScreenUpdates();
+    const [next] = second.screens;
+    keys(old, "\x1b[201~");
+    keys(next, "\t", "\t", down, down, enter, "\x1b[201~");
+    assert.deepEqual(first.actions, []);
+    assert.deepEqual(second.actions, []);
+    keys(next, "\t\t", down, enter);
+    assert.deepEqual(second.actions, [["not-now", reminder]]);
+  });
+}
+
+for (const signal of ["takeInput", "first input"]) {
+  test(`${signal} detaches the previous session during a slow mount after a failed clear`, async (t) => {
+    const mount = Promise.withResolvers();
+    let takeInput;
+    let old;
+    let next;
+    function onScreenChange(screen, handoff) {
+      if (!screen && !next) throw new Error("clear failed");
+      if (!old) old = screen;
+      else if (screen) {
+        next = screen;
+        takeInput = handoff;
+        return mount.promise;
+      }
+    }
+    const first = setup(t, { onScreenChange });
+    await first.round();
+    keys(old, "\x1b[200~");
+    await first.controller.dispose();
+    await first.controller.waitForScreenUpdates();
+    const second = setup(t, { onScreenChange });
+    await second.round();
+    keys(old, "\x1b[201");
+    if (signal === "takeInput") {
+      takeInput();
+      // A stale chunk before the first key must not break the split closer.
+      keys(old, "text");
+    }
+    keys(next, "~");
+    keys(old, "\x1b[200~");
+    keys(next, "\t\t", down, enter);
+    mount.resolve();
+    await second.controller.waitForScreenUpdates();
+    assert.deepEqual(second.actions, [["not-now", reminder]]);
+  });
+}
 
 for (const [phase, before, after] of [
   ["body", "\x1b[200~", ""],

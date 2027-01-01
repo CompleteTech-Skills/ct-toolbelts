@@ -63,36 +63,65 @@ function reminderView(title: string, message: ReminderMessage): ScreenView {
   };
 }
 
-// Only paste framing survives a session. Never retain a keyboard or its
-// callbacks on a long-lived terminal.
-type PasteState = { marker: string; prefix: string };
+// Route tokens keep the terminal from retaining keyboards or their callbacks.
+type PasteState = {
+  marker: string;
+  prefix: string;
+  observer: symbol;
+  screen?: symbol;
+};
 const terminalPastes = new WeakMap<object, PasteState>();
 
 type PendingKey = {
   keyboard: PiIdleReminderScreen;
   buffer: string;
-  mixed: boolean;
+  preceding?: "keys" | "mixed";
   timer?: ReturnType<typeof setTimeout>;
 };
+
+function screenKey(token: string): string {
+  // Accept only presses (event 1 or omitted). The modifier field encodes
+  // one plus a bit mask. Caps Lock and Num Lock do not make a shortcut.
+  const press = /^\x1b(\[|O)(\d*)(?:;(\d*)(?::1)?)?([ABu])$/u.exec(token);
+  if (!press) return token;
+  const [, prefix, code, modifier, ending] = press;
+  const flags = Number(modifier || 1) - 1;
+  if ((flags & (64 | 128)) !== flags) return token;
+
+  if (ending !== "u") {
+    // Both cursor key modes can report an explicit default parameter.
+    return code === "" || code === "1" ? `\x1b[${ending}` : token;
+  }
+  if (prefix === "[") {
+    if (code === "27") return "\x1b";
+    if (code === "9") return "\t";
+    if (code === "13") return "\r";
+  }
+  return token;
+}
 
 function createReminderInput(terminal: object) {
   const start = "\x1b[200~";
   const end = "\x1b[201~";
   const escape = "\x1b";
-  // CSI-u defaults to no modifiers (1) and a key press (1).
-  const csiEscapePress = /^\x1b\[27(?:;1?(?::1)?)?u$/u;
   // Split C0 controls and DEL individually. Escape can start a sequence,
   // and Return must stay standalone to prevent accidental submissions.
   // Recognize CSI (including Linux console function keys) and SS3 keys
   // independently of which ones the screen uses. Restrict CSI endings to
   // keyboard codes so text after a prefix isn't read as a control command.
   const terminalKey =
-    /[\x00-\x0c\x0e-\x1a\x1c-\x1f\x7f]|\x1b(?:\[\[[A-E]|\[[0-?]*[A-Z~u^$@]|O[0-?]*[A-Za-z])?/gu;
+    /[\x00-\x1a\x1c-\x1f\x7f]|\x1b(?:\[\[[A-E]|\[[0-?]*[A-Z~u^$@]|O[0-?]*[A-Za-z])?/gu;
   const partialKey = /^\x1b(?:\[\[|(?:\[|O)[0-?]*)$/u;
 
-  // Take a copy so even a retained observer or a failed clear from the
-  // previous session can no longer change the new session's framing.
-  const paste = { marker: start, prefix: "", ...terminalPastes.get(terminal) };
+  // Pi switches observers at session start. A screen still receiving input
+  // after a failed clear keeps framing pastes until the host switches routes.
+  const observer = Symbol();
+  const paste: PasteState = terminalPastes.get(terminal) ?? {
+    marker: start,
+    prefix: "",
+    observer,
+  };
+  paste.observer = observer;
   terminalPastes.set(terminal, paste);
   let pendingKey: PendingKey | undefined;
 
@@ -101,7 +130,12 @@ function createReminderInput(terminal: object) {
     pendingKey = undefined;
   }
 
-  function handleInput(keyboard: PiIdleReminderScreen | null, data: string) {
+  function handleInput(
+    route: symbol,
+    keyboard: PiIdleReminderScreen | null,
+    data: string,
+  ) {
+    if (route !== (paste.screen ?? paste.observer) || !data) return;
     let key = pendingKey?.keyboard === keyboard ? pendingKey : undefined;
     detach();
     let remaining = (key?.buffer ?? paste.prefix) + data;
@@ -122,40 +156,44 @@ function createReminderInput(terminal: object) {
 
     function forward(segment: string, suffix = "") {
       if (!keyboard) return;
-      const keys: string[] = segment.match(terminalKey) ?? [];
+      const tokens: string[] = segment.match(terminalKey) ?? [];
+      const keys = tokens.map(screenKey);
       // Trailing prefixes are buffered separately. A bare Escape here was
       // interrupted. Both it and a CSI-u Escape close before any Return.
-      if (
-        keys.some((token) => token === escape || csiEscapePress.test(token))
-      ) {
+      if (keys.includes(escape)) {
         keyboard.handleInput(escape);
         return;
       }
-      const onlyKeys = keys.join("") === segment;
+      // Check boundaries on the original bytes. Splitting an encoded Enter
+      // after another key must not turn it into a standalone submission.
+      const standaloneReturn =
+        !key?.preceding && keys[0] === "\r" && tokens[0] === segment;
+      const mixed =
+        tokens.join("") !== segment ||
+        (keys.includes("\r") && !standaloneReturn);
       if (suffix) {
         // Reassemble a standalone Return with its possible paste opener on
         // this keyboard only. A confirmed opener will separate them again.
-        const holdReturn = segment === "\r";
+        let preceding = key?.preceding;
+        if (mixed) preceding = "mixed";
+        else if (segment && !standaloneReturn) preceding ??= "keys";
         pendingKey = {
           keyboard,
-          buffer: holdReturn ? segment + suffix : suffix,
-          mixed: key?.mixed || (!onlyKeys && !holdReturn),
+          buffer: standaloneReturn ? segment + suffix : suffix,
+          preceding,
         };
         if (suffix === escape) {
           pendingKey.timer = setTimeout(() => keyboard.handleInput(escape), 30);
         }
-        if (holdReturn) return;
+        if (standaloneReturn) return;
       }
-      if (!segment || key?.mixed) return;
+      if (!segment || key?.preceding === "mixed") return;
       // Never extract a movement or Return from mixed text.
-      if (!onlyKeys) {
+      if (mixed) {
         keyboard.handleInput(segment);
         return;
       }
-      for (const token of keys) {
-        // The screen expects CSI for Up and Down in either cursor key mode.
-        keyboard.handleInput(token.replace(/^\x1bO([AB])$/u, "\x1b[$1"));
-      }
+      for (const token of keys) keyboard.handleInput(token);
     }
 
     // Skip paste bodies, including complete pastes between ordinary keys.
@@ -178,7 +216,16 @@ function createReminderInput(terminal: object) {
     }
   }
 
-  return { handleInput, detach };
+  return {
+    handleInput,
+    detach,
+    takeInput(route?: symbol) {
+      paste.screen = route;
+    },
+    observeTerminalInput(data: string) {
+      handleInput(observer, null, data);
+    },
+  };
 }
 
 /** The host signals work resumption with markWorkStarted and disposes on exit. */
@@ -204,7 +251,6 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
 
   // Invalidate input immediately, but give the host only one change at a time.
   let hostScreen: PiIdleReminderScreen | null = null;
-  let inputScreen: PiIdleReminderScreen | null = null;
   let handoff: (() => void) | undefined;
   let changing = false;
   const waiting: (() => void)[] = [];
@@ -213,6 +259,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
   async function changeScreen(
     mount: {
       screen: PiIdleReminderScreen;
+      route: symbol;
       cancelled: Promise<void>;
       recheck: () => Promise<boolean>;
     } | null,
@@ -243,7 +290,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
       const takeInput = () => {
         if (handoff !== takeInput) return;
         handoff = undefined;
-        inputScreen = next;
+        input.takeInput(mount?.route);
         if (next && active === next) pending = undefined;
       };
       handoff = takeInput;
@@ -325,6 +372,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
       );
 
       // A host may retain an old screen across dismissal or replacement.
+      const route = Symbol();
       const screen: PiIdleReminderScreen = {
         render: (width) => (active === screen ? keyboard.render(width) : []),
         handleInput(data) {
@@ -332,8 +380,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
           // Only the active screen can act on the resulting events.
           if (!data) return;
           if (hostScreen === screen) handoff?.();
-          if (inputScreen === screen)
-            input.handleInput(active === screen ? keyboard : null, data);
+          input.handleInput(route, active === screen ? keyboard : null, data);
         },
       };
       // Direct replacements can switch in one step. When another host
@@ -350,7 +397,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
           },
         };
       });
-      await changeScreen({ screen, cancelled, recheck });
+      await changeScreen({ screen, route, cancelled, recheck });
     },
   });
 
@@ -358,9 +405,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
     subscribed: delivery.subscribed,
     ...(!delivery.subscribed && { reason: delivery.reason }),
     /** Observe paste delimiters on Pi's input route between screens. */
-    observeTerminalInput(data: string) {
-      if (!inputScreen && data) input.handleInput(null, data);
-    },
+    observeTerminalInput: input.observeTerminalInput,
     /** Signal changes to either presence or the opt-out preference. */
     invalidateEligibility: delivery.invalidateEligibility,
     markWorkStarted() {
