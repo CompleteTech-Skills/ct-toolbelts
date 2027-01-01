@@ -193,10 +193,18 @@ export function calculateRemovalSubstitutes(
     .slice()
     .sort((a, b) => input.items[b].tokens - input.items[a].tokens || a - b);
 
+  const cachedReplacementsByTokens = new Map<number, number[]>();
+
   const substitutes: RemovalSubstitute[] = removedItemIndexes.map(
     (removedIndex) => {
       if (keptByTokensDesc.length === 0) {
         return { removedIndex, replacementIndexes: [] };
+      }
+
+      const removedTokens = input.items[removedIndex].tokens;
+      const cached = cachedReplacementsByTokens.get(removedTokens);
+      if (cached !== undefined) {
+        return { removedIndex, replacementIndexes: cached.slice() };
       }
 
       // Replacing removedIndex with keptByTokensDesc[j] leaves a remaining
@@ -221,7 +229,8 @@ export function calculateRemovalSubstitutes(
       const replacementIndexes = keptCandidates.filter((index) =>
         allowed.has(index),
       );
-      return { removedIndex, replacementIndexes };
+      cachedReplacementsByTokens.set(removedTokens, replacementIndexes);
+      return { removedIndex, replacementIndexes: replacementIndexes.slice() };
     },
   );
 
