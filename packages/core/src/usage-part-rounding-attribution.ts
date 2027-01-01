@@ -16,6 +16,25 @@ export type UsagePartRoundingAttribution = {
 
 const ALL_REMAINDERS = 0b1111;
 
+const isCompleteText = (text: string): boolean => {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (
+        i + 1 >= text.length ||
+        text.charCodeAt(i + 1) < 0xdc00 ||
+        text.charCodeAt(i + 1) > 0xdfff
+      ) {
+        return false;
+      }
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+};
+
 const codePointLength = (text: string): number => {
   let count = 0;
   for (let i = 0; i < text.length; i += 1) {
@@ -60,7 +79,9 @@ const combineRemainders = (left: number, right: number): number => {
 /**
  * Attribute rounded token increases across all orders of complete named parts,
  * with the summary always read first. Values are estimates using one token per
- * four Unicode code points and rounding the combined text once.
+ * four Unicode code points and rounding the combined text once. The summary
+ * and every part must be complete text with well-formed UTF-16; stream chunks
+ * that may split a surrogate pair must be combined before attribution.
  */
 export function usagePartRoundingAttribution(input: {
   summary: string;
@@ -69,28 +90,37 @@ export function usagePartRoundingAttribution(input: {
   if (typeof input.summary !== "string" || !Array.isArray(input.parts)) {
     throw new TypeError("summary and complete text parts are required");
   }
+  if (!isCompleteText(input.summary)) {
+    throw new TypeError("summary must be complete well-formed text");
+  }
 
   const uniqueParts: UsageTextPart[] = [];
   const byName = new Map<string, string>();
   for (const part of input.parts) {
-    if (
-      part === null ||
-      typeof part !== "object" ||
-      typeof part.name !== "string" ||
-      part.name.length === 0 ||
-      typeof part.text !== "string"
-    ) {
+    if (part === null || typeof part !== "object") {
       throw new TypeError("each complete text part needs a name and text");
     }
-    const previous = byName.get(part.name);
+    const name = part.name;
+    const text = part.text;
+    if (
+      typeof name !== "string" ||
+      name.length === 0 ||
+      typeof text !== "string" ||
+      !isCompleteText(text)
+    ) {
+      throw new TypeError(
+        "each complete text part needs a name and well-formed text",
+      );
+    }
+    const previous = byName.get(name);
     if (previous !== undefined) {
-      if (previous !== part.text) {
+      if (previous !== text) {
         throw new TypeError("one part identity cannot have conflicting text");
       }
       continue;
     }
-    byName.set(part.name, part.text);
-    uniqueParts.push(part);
+    byName.set(name, text);
+    uniqueParts.push({ name, text });
   }
 
   const summaryCharacters = codePointLength(input.summary);
