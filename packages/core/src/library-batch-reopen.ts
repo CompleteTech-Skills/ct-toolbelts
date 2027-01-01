@@ -1,6 +1,7 @@
 import type { LibraryEntry } from "./belt-library.ts";
 import {
-  reconcileLibraryRevisionSelection,
+  incompleteLibraryRevisionSelection,
+  resolveLibraryRevisionSelection,
   type LibraryRevisionReader,
   type LibraryRevisionSelection,
 } from "./library-revision-selection.ts";
@@ -10,20 +11,44 @@ export async function reopenLibraryBatch(
   selected: readonly LibraryEntry[],
   library: LibraryRevisionReader,
 ): Promise<LibraryRevisionSelection[]> {
-  let snapshot: LibraryRevisionReader;
+  let listing: Awaited<ReturnType<LibraryRevisionReader["list"]>>;
   try {
-    const listing = await library.list();
-    snapshot = { list: async () => listing };
-  } catch (error) {
-    // Replay the failure so the single-selection helper classifies it too.
-    snapshot = {
-      async list() {
-        throw error;
-      },
-    };
+    listing = await library.list();
+  } catch {
+    return selected.map(() =>
+      incompleteLibraryRevisionSelection("read-failed"),
+    );
   }
 
-  return Promise.all(
-    selected.map((entry) => reconcileLibraryRevisionSelection(entry, snapshot)),
-  );
+  if (listing.unreadable.length > 0) {
+    return selected.map(() =>
+      incompleteLibraryRevisionSelection(
+        "unreadable-records",
+        listing.unreadable,
+      ),
+    );
+  }
+
+  if (selected.length === 0) {
+    return [];
+  }
+
+  const byId = new Map<string, LibraryEntry>();
+  const byName = new Map<string, LibraryEntry>();
+  for (const entry of listing.entries) {
+    const id = entry.id;
+    if (!byId.has(id)) {
+      byId.set(id, entry);
+    }
+    const name = entry.name;
+    if (!byName.has(name)) {
+      byName.set(name, entry);
+    }
+  }
+
+  return selected.map((entry) => {
+    const current = byId.get(entry.id);
+    const alternative = current ? undefined : byName.get(entry.name);
+    return resolveLibraryRevisionSelection(entry, current, alternative);
+  });
 }
