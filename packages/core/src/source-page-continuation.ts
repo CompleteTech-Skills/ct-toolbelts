@@ -39,23 +39,37 @@ export async function continueSourcePages<I extends { page?: number }, R>(
   const sourceByName = new Map(
     sources.map((source) => [source.source, source]),
   );
+  const progressSnapshot: SourcePageProgress<R>[] = [];
   const knownNames = new Set<string>();
   for (const progress of state.progress) {
+    const { source, page, results, more } = progress;
     if (
-      knownNames.has(progress.source) ||
-      !sourceByName.has(progress.source) ||
-      !Number.isSafeInteger(progress.page) ||
-      progress.page < 1 ||
-      typeof progress.more !== "boolean" ||
-      !Array.isArray(progress.results)
+      knownNames.has(source) ||
+      !sourceByName.has(source) ||
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      typeof more !== "boolean" ||
+      !Array.isArray(results)
     ) {
       throw new RangeError("Invalid source page progress.");
     }
-    knownNames.add(progress.source);
+    knownNames.add(source);
+    progressSnapshot.push({
+      source,
+      page,
+      results: [...results],
+      more,
+    });
   }
 
-  const alreadySkipped = new Set(state.skipped.map(({ source }) => source));
-  const continuing = state.progress.filter(
+  const priorSkipped: SkippedSource[] = state.skipped.map((entry) => ({
+    ...entry,
+  }));
+  const alreadySkipped = new Set(priorSkipped.map(({ source }) => source));
+  const lastSuccessfulMoreBySource: Record<string, boolean> = {
+    ...state.lastSuccessfulMoreBySource,
+  };
+  const continuing = progressSnapshot.filter(
     ({ source, more }) => more && !alreadySkipped.has(source),
   );
   const next = await searchAllSources(
@@ -76,10 +90,7 @@ export async function continueSourcePages<I extends { page?: number }, R>(
   const skippedByName = new Map(
     next.skipped.map((entry) => [entry.source, entry]),
   );
-  const lastSuccessfulMoreBySource = {
-    ...state.lastSuccessfulMoreBySource,
-  };
-  const progress = state.progress.map((previous) => {
+  const progress = progressSnapshot.map((previous) => {
     const answer = nextByName.get(previous.source);
     if (answer) {
       delete lastSuccessfulMoreBySource[previous.source];
@@ -94,14 +105,21 @@ export async function continueSourcePages<I extends { page?: number }, R>(
       lastSuccessfulMoreBySource[previous.source] =
         lastSuccessfulMoreBySource[previous.source] ?? previous.more;
       return {
-        ...previous,
+        source: previous.source,
+        page: previous.page,
+        results: [...previous.results],
         more: false,
       };
     }
-    return { ...previous, results: [...previous.results] };
+    return {
+      source: previous.source,
+      page: previous.page,
+      results: [...previous.results],
+      more: previous.more,
+    };
   });
   const skipped = [
-    ...state.skipped,
+    ...priorSkipped,
     ...next.skipped.filter(({ source }) => !alreadySkipped.has(source)),
   ];
 
