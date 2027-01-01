@@ -168,6 +168,8 @@ test("separates maximum, value and simultaneous changes without ranking", () => 
         current,
         valueChange,
         scale,
+        confirmed: false,
+        reason: undefined,
       },
     ]);
     const text = scoreText(before, after);
@@ -274,22 +276,20 @@ test("isolates each quoted Arabic grade from the slash and maximum", () => {
   );
 });
 
-test("partial results distinguish unavailable sources, absent listings and dropped scores", () => {
-  const before = single(
-    score(4, 5),
-    score(2, 5, "South"),
-    score(3, 5, "West"),
-    score(1, 5, "East"),
-  );
-  const after = withReplies(
-    snapshot([row("a", [], ["North", "East"])], {
-      skipped: [
-        { source: "South", reason: "timeout", message: "timeout details" },
-      ],
-      pendingSources: ["East"],
-    }),
-    { North: ["a"], West: [] },
-  );
+test("partial results distinguish unavailable sources, absent listings and dropped scores", async () => {
+  const before = await search({
+    North: [row("a", [score(4, 5)])],
+    South: [row("a", [score(2, 5, "South")])],
+    West: [row("a", [score(3, 5, "West")])],
+    East: [row("a", [score(1, 5, "East")])],
+  });
+  const after = {
+    ...(await search({ North: [row("a", [], ["North", "East"])], West: [] })),
+    skipped: [
+      { source: "South", reason: "timeout", message: "timeout details" },
+    ],
+    pendingSources: ["East"],
+  };
   const changes = revisions(before, after);
   assert.deepEqual(
     changes.map((r) => [r.source, r.kind]),
@@ -324,7 +324,7 @@ function progress(rows, pendingSources, replies, skipped = []) {
 
 // A null reply means the site was offline. Omitted sites were never queried.
 async function search(replies) {
-  const returnedIdsBySource = new Map();
+  const repliesBySource = new Map();
   const snapshot = await searchWithProgress({
     text: "lint",
     input: "lint",
@@ -334,14 +334,189 @@ async function search(replies) {
       search: async () => {
         if (results === null)
           return { ok: false, kind: "offline", message: "Offline" };
-        returnedIdsBySource.set(source, new Set(results.map(({ id }) => id)));
+        repliesBySource.set(source, results);
         return { ok: true, results };
       },
     })),
     rowFromResult: (result) => result,
   });
-  return { ...progressSearchState(snapshot).state, returnedIdsBySource };
+  return { ...progressSearchState(snapshot).state, repliesBySource };
 }
+
+test("a skipped or pending site cannot confirm a cached maximum on a partial refresh", async () => {
+  const live = row("a", [score(4, 10, "skills.sh")]);
+  const cached = row("a", [score(4, 5, "skills.sh")]);
+  const before = await search({ "skills.sh": [live] });
+  const skipped = await search({ "skills.sh": null, catalog: [cached] });
+  const pending = progress(skipped.rows, ["skills.sh"], { catalog: ["a"] });
+
+  for (const [after, reason] of [
+    [skipped, "skipped (offline)"],
+    [pending, "pending"],
+  ]) {
+    const [pair] = revisions(before, after);
+    assert.equal(pair.kind, "paired");
+    assert.equal(pair.scale, "changed");
+    assert.equal(pair.reason, reason);
+    assert.equal(pair.confirmed, false);
+    const text = scoreText(before, after);
+    assert.ok(text.includes(`Source ${reason}.`));
+    assert.match(text, /4 \/ 10.*4 \/ 5/);
+    assert.match(text, /No confirmed scale changes/);
+  }
+});
+
+test("only a site's own reply can establish a change when the catalog lists the same ID", async () => {
+  const old = row("a", [score(4, 5, "skills.sh")]);
+  const updated = row("a", [score(4, 10, "skills.sh")]);
+  const empty = row("a", [], ["skills.sh"]);
+  const before = await search({ "skills.sh": [old] });
+  const direct = await search({ "skills.sh": [updated], catalog: [empty] });
+  const filled = await search({ "skills.sh": [empty], catalog: [updated] });
+  assert.deepEqual(direct.rows, filled.rows);
+  assert.equal(revisions(before, direct)[0].confirmed, true);
+  assert.match(render(before, direct), /1 confirmed scale change\./);
+  assert.equal(revisions(before, filled)[0].kind, "dropped-by-source");
+  const text = scoreText(before, filled);
+  assert.match(text, /returned this result without the score/);
+  assert.match(text, /4 \/ 5.*4 \/ 10/);
+  assert.match(text, /No confirmed scale changes/);
+  assert.doesNotMatch(text, /Maximum changed/);
+});
+
+test("an identical catalog score cannot conceal an omitted label or listing", async () => {
+  const quality = score(4, 5);
+  const stars = score(4, 5, "North", "Stars");
+  const before = await search({
+    North: [row("a", [quality, stars]), row("b", [quality])],
+  });
+  const catalog = [row("a", [quality, stars]), row("b", [quality])];
+  const after = await search({ catalog, North: [row("a", [stars])] });
+  assert.deepEqual(
+    revisions(before, after).map(({ id, label, kind }) => [id, label, kind]),
+    [
+      ["a", "Quality", "dropped-by-source"],
+      ["b", "Quality", "source-not-listed"],
+    ],
+  );
+  assert.match(render(before, after), /without the score.*did not list/);
+});
+
+test("a catalog on either side or ID-only evidence permits only a snapshot comparison", async () => {
+  const before = await search({ North: [row("a", [score(4, 5)])] });
+  const after = await search({ North: [row("a", [score(4, 10)])] });
+  const cached = await search({ catalog: before.rows, North: [row("a", [])] });
+  const onlyIds = (s) => withReplies(snapshot(s.rows), { North: ["a"] });
+  for (const [a, b] of [
+    [cached, after],
+    [before, await search({ catalog: after.rows })],
+    [onlyIds(before), after],
+    [before, onlyIds(after)],
+    [snapshot(before.rows), snapshot(after.rows)],
+  ]) {
+    const text = scoreText(a, b);
+    assert.match(text, /No confirmed scale changes/);
+    assert.match(text, /snapshot.*4 \/ 5.*4 \/ 10/i);
+    assert.equal(revisions(a, b)[0].confirmed, false);
+  }
+  const missing = await search({ North: [row("a", [])] });
+  assert.equal(revisions(cached, missing)[0].kind, "score-absent");
+});
+
+test("inconsistent reply data cannot replace a displayed score or prove a drop", async () => {
+  const before = await search({ North: [row("a", [score(4, 5)])] });
+  const after = await search({ North: [row("a", [score(4, 10)])] });
+  const stale = await search({ North: [row("a", [score("4", 5)])] });
+  const uncertain = { ...before, repliesBySource: stale.repliesBySource };
+  for (const [a, b] of [
+    [uncertain, after],
+    [after, uncertain],
+  ]) {
+    assert.match(render(a, b), /No confirmed scale changes/);
+    assert.equal(revisions(a, b)[0].valueChange, "unchanged");
+  }
+  const empty = await search({ North: [row("a", [])] });
+  assert.equal(revisions(uncertain, empty)[0].kind, "score-absent");
+  const inconsistent = { ...empty, repliesBySource: after.repliesBySource };
+  assert.equal(revisions(before, inconsistent)[0].kind, "score-absent");
+});
+
+test("stale replies during an outage cannot confirm either side of a pair", async () => {
+  const before = await search({ North: [row("a", [score(4, 5)])] });
+  const after = await search({ North: [row("a", [score(4, 10)])] });
+  for (const unavailable of [
+    {
+      ...after,
+      skipped: [{ source: "North", reason: "timeout", message: "Timed out" }],
+    },
+    { ...after, pendingSources: ["North"] },
+    { ...after, allSourcesFailed: true },
+    { ...after, state: "offline" },
+  ]) {
+    for (const [a, b] of [
+      [before, unavailable],
+      [unavailable, before],
+    ]) {
+      assert.match(render(a, b), /No confirmed scale changes/);
+      assert.equal(revisions(a, b)[0].confirmed, false);
+    }
+  }
+});
+
+test("a conflicting catalog copy cannot obscure the site's own maximum", async () => {
+  const old = row("a", [score(4, 5)]);
+  const updated = row("a", [score(4, 10)]);
+  const before = await search({ North: [old], catalog: [updated] });
+  const after = await search({ catalog: [old], North: [updated] });
+  assert.deepEqual(before.rows[0].scores, after.rows[0].scores);
+  const text = scoreText(before, after);
+  assert.match(text, /1 confirmed scale change\..*4 \/ 5.*4 \/ 10/);
+  const duplicate = await search({
+    North: [row("a", [score(4, 5), score(4, 10)])],
+  });
+  assert.equal(revisions(before, duplicate)[0].kind, "ambiguous");
+  assert.match(render(before, duplicate), /No confirmed scale changes/);
+});
+
+for (const max of [5, 10]) {
+  test(`a successful retry recovers the only saved score at 4/${max}`, async () => {
+    const before = progress([row("a", [score(4, 5)])], [], {}, [
+      { source: "North", reason: "offline", message: "Offline" },
+    ]);
+    const after = await search({ North: [row("a", [score(4, max)])] });
+    const result = compareScoreScaleRevisions(before, after);
+    assert.deepEqual(result.recoveries, [
+      { source: "North", reason: "skipped (offline)" },
+    ]);
+    const text = scoreText(before, after);
+    assert.match(text, /North.*Source recovered\. It was skipped \(offline\)/);
+    assert.equal(text.match(/Source recovered/g).length, 1);
+    if (max === 5) {
+      assert.deepEqual(result.revisions, []);
+    } else {
+      assert.match(text, /No confirmed scale changes.*4 \/ 5.*4 \/ 10/);
+    }
+  });
+}
+
+test("recovery needs a live reply but no new score or result", async () => {
+  const before = await search({ North: null, South: null });
+  const after = await search({ North: [], South: [] });
+  const view = scoreScaleRevisionsView(before, after);
+  assert.match(
+    view.announcement,
+    /North.*Source recovered.*South.*Source recovered/,
+  );
+  assert.equal(renderNodes(view.body).match(/Source recovered/g).length, 2);
+  for (const failed of [
+    { ...after, allSourcesFailed: true },
+    { ...after, state: "offline" },
+    { ...after, pendingSources: ["North", "South"] },
+    { ...after, skipped: before.skipped },
+  ]) {
+    assert.doesNotMatch(render(before, failed), /recovered/i);
+  }
+});
 
 test("a catalog credit cannot establish recovery after skills.sh went offline", async () => {
   const before = await search({ "skills.sh": null });
@@ -355,7 +530,10 @@ test("a catalog credit cannot establish recovery after skills.sh went offline", 
   // An empty but successful reply establishes that the site is available.
   const both = await search({ catalog, "skills.sh": [] });
   assert.deepEqual(both.rows, onlyCatalog.rows);
-  assert.equal(revisions(before, both)[0].kind, "recovered");
+  assert.equal(revisions(before, both)[0].kind, "result-appeared");
+  assert.deepEqual(compareScoreScaleRevisions(before, both).recoveries, [
+    { source: "skills.sh", reason: "skipped (offline)" },
+  ]);
   assert.match(render(before, both), /Source recovered/);
 });
 
@@ -421,7 +599,10 @@ for (const kind of ["added", "result-appeared"]) {
 
     // A separate live listing is evidence that North responded.
     const retry = await search({ South, North: [row("b", [])] });
-    assert.equal(revisions(before, retry)[0].kind, "recovered");
+    assert.equal(revisions(before, retry)[0].kind, kind);
+    assert.deepEqual(compareScoreScaleRevisions(before, retry).recoveries, [
+      { source: "North", reason: "skipped (offline)" },
+    ]);
   });
 }
 
@@ -455,17 +636,19 @@ test("one-sided duplicates distinguish a skipped site, a missing listing and a d
   }
 });
 
-test("duplicate scores recover on retry only with evidence that the site responded", async () => {
+test("duplicate scores show a single recovery only when the site responded", async () => {
   const South = [row("a", [])];
   const before = await search({ South, North: null });
   const scores = [score(3, 5), score(4, 5)];
   const retry = await search({ South, North: [row("a", scores)] });
   const changes = revisions(before, retry);
   assert.deepEqual(
-    changes.map((r) => [r.kind, r.reason, r.current]),
-    scores.map((s) => ["recovered", "skipped (offline)", s]),
+    changes.map((r) => [r.kind, r.current]),
+    scores.map((s) => ["added", s]),
   );
-  assert.match(scoreText(before, retry), /Source recovered.*3 \/ 5.*4 \/ 5/);
+  const text = scoreText(before, retry);
+  assert.match(text, /Source recovered.*3 \/ 5.*4 \/ 5/);
+  assert.equal(text.match(/Source recovered/g).length, 1);
 
   const unlisted = await search({ South: [row("a", scores, [])] });
   assert.deepEqual(
@@ -505,12 +688,15 @@ test("only the source that timed out recovers when another was still searching",
     South: ["a"],
   });
   assert.deepEqual(
-    revisions(before, after).map((r) => [r.source, r.kind, r.reason]),
+    revisions(before, after).map((r) => [r.source, r.kind]),
     [
-      ["North", "result-appeared", undefined],
-      ["South", "recovered", "skipped (timeout)"],
+      ["North", "result-appeared"],
+      ["South", "result-appeared"],
     ],
   );
+  assert.deepEqual(compareScoreScaleRevisions(before, after).recoveries, [
+    { source: "South", reason: "skipped (timeout)" },
+  ]);
 });
 
 test("a saved catalog credit does not turn a site's first reply into recovery", async () => {
@@ -536,13 +722,10 @@ test("a saved catalog credit does not turn a site's first reply into recovery", 
   assert.doesNotMatch(render(before, reply), /recovered/i);
 
   const skipped = offline("skills.sh");
-  assert.deepEqual(
-    revisions(skipped, reply).map((r) => [r.id, r.kind, r.reason]),
-    [
-      ["a", "recovered", "skipped (offline)"],
-      ["b", "recovered", "skipped (offline)"],
-    ],
-  );
+  assert.deepEqual(revisions(skipped, reply), revisions(before, reply));
+  assert.deepEqual(compareScoreScaleRevisions(skipped, reply).recoveries, [
+    { source: "skills.sh", reason: "skipped (offline)" },
+  ]);
   assert.match(
     render(skipped, reply),
     /Source recovered\. It was skipped \(offline\)/,
@@ -570,9 +753,9 @@ for (const reason of ["timeout", "offline"]) {
     const south = progress([row("a", [score(2, 5, "South")])], [], {
       South: ["a"],
     });
-    const [recovery] = revisions(failed, south);
-    assert.equal(recovery.kind, "recovered");
-    assert.equal(recovery.reason, `skipped (${reason})`);
+    assert.deepEqual(compareScoreScaleRevisions(failed, south).recoveries, [
+      { source: "South", reason: `skipped (${reason})` },
+    ]);
     const [unavailable] = revisions(south, failed);
     assert.equal(unavailable.kind, "source-unavailable");
     assert.equal(unavailable.reason, `skipped (${reason})`);
@@ -651,14 +834,17 @@ test("a saved score is not evidence that its site failed", () => {
     { West: ["a", "b"], North: ["a", "b"], South: ["a"] },
   );
   assert.deepEqual(
-    revisions(offline, current).map((r) => [r.id, r.source, r.kind, r.reason]),
+    revisions(offline, current).map((r) => [r.id, r.source, r.kind]),
     [
-      ["a", "North", "added", undefined],
-      ["a", "South", "recovered", "skipped (offline)"],
-      ["b", "West", "result-appeared", undefined],
-      ["b", "North", "result-appeared", undefined],
+      ["a", "North", "added"],
+      ["a", "South", "added"],
+      ["b", "West", "result-appeared"],
+      ["b", "North", "result-appeared"],
     ],
   );
+  assert.deepEqual(compareScoreScaleRevisions(offline, current).recoveries, [
+    { source: "South", reason: "skipped (offline)" },
+  ]);
 });
 
 test("an offline refresh can retain a saved score or lose a whole row before recovery", () => {
@@ -676,17 +862,17 @@ test("an offline refresh can retain a saved score or lose a whole row before rec
     revisions(first, offline).map((r) => [r.id, r.kind]),
     [["b", "source-unavailable"]],
   );
-  const [paired, recovered] = revisions(offline, refreshed);
+  const [paired, appeared] = revisions(offline, refreshed);
   assert.equal(paired.id, "a");
   assert.equal(paired.scale, "changed");
   assert.equal(paired.valueChange, "unchanged");
-  assert.equal(recovered.id, "b");
-  assert.equal(recovered.kind, "recovered");
-  assert.equal(recovered.previous, undefined);
-  assert.deepEqual(recovered.current, score(2, 10));
+  assert.equal(appeared.id, "b");
+  assert.equal(appeared.kind, "result-appeared");
+  assert.equal(appeared.previous, undefined);
+  assert.deepEqual(appeared.current, score(2, 10));
   assert.match(
     scoreText(offline, refreshed),
-    /offline.*4 \/ 5.*4 \/ 10.*recovered.*2 \/ 10/i,
+    /offline.*recovered.*4 \/ 5.*4 \/ 10.*2 \/ 10/i,
   );
   const noScores = snapshot([row("a", [], ["North"])], { state: "offline" });
   assert.equal(revisions(single(saved), noScores)[0].kind, "score-absent");
@@ -696,10 +882,10 @@ test("an offline refresh can retain a saved score or lose a whole row before rec
   );
 });
 
-test("does not pair different labels, IDs or ambiguous duplicates", () => {
-  const before = single(score(1, 5));
-  const relabeled = withReplies(single(score(1, 10, "North", "Stars")), {
-    North: ["a"],
+test("does not pair different labels, IDs or ambiguous duplicates", async () => {
+  const before = await search({ North: [row("a", [score(1, 5)])] });
+  const relabeled = await search({
+    North: [row("a", [score(1, 10, "North", "Stars")])],
   });
   assert.deepEqual(
     revisions(before, relabeled).map((r) => r.kind),
@@ -768,9 +954,18 @@ test("another saved snapshot does not establish that the source recovered", () =
   assert.doesNotMatch(render(missing, saved), /recovered|newly reported/i);
 });
 
-test("announces only confirmed scale changes, even alongside missing maxima", () => {
-  const before = single(score(4, 5), score(1, undefined, "South"));
-  const after = single(score(4, 10), score(1, 10, "South"));
+test("announces only confirmed scale changes, even alongside missing maxima and cached scores", async () => {
+  const before = await search({
+    North: [row("a", [score(4, 5)])],
+    South: [row("a", [score(1, undefined, "South")])],
+    East: [row("a", [score(2, 5, "East")])],
+  });
+  const after = await search({
+    North: [row("a", [score(4, 10)])],
+    South: [row("a", [score(1, 10, "South")])],
+    East: null,
+    catalog: [row("a", [score(2, 10, "East")])],
+  });
   assert.match(
     scoreScaleRevisionsView(before, after).announcement,
     /1 confirmed scale change\./,

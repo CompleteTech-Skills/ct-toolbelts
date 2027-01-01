@@ -4,14 +4,19 @@ import {
   type SourceScoreComparison,
 } from "./picker-source-score-changes.ts";
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
-import type { SearchState } from "./search-view.ts";
+import type { ResultRow, SearchState } from "./search-view.ts";
 
 export type ScoreScaleSnapshot = SearchState & {
   /**
-   * Successful replies to this search, keyed by the responding site. Record
-   * each site's own IDs before merging rows, including an empty set for a
-   * successful reply with no results. Row credits do not establish a reply.
+   * Successful replies for this search, keyed by the responding site. Keep
+   * rows before merging and include an empty array for a successful empty
+   * reply. A catalog can return scores credited to other sites.
    */
+  readonly repliesBySource?: ReadonlyMap<
+    string,
+    readonly Pick<ResultRow, "id" | "scores">[]
+  >;
+  /** IDs alone establish a reply and its listings, but not score ownership. */
   readonly returnedIdsBySource?: ReadonlyMap<string, ReadonlySet<string>>;
 };
 
@@ -23,6 +28,11 @@ type Scale =
   | "missing-both";
 type ValueChange = "changed" | "unchanged" | "type-changed";
 
+type Omission = {
+  kind: "dropped-by-source" | "source-not-listed";
+  otherScores: readonly ResultScore[];
+};
+
 type Revision =
   | {
       kind: "paired";
@@ -30,17 +40,11 @@ type Revision =
       current: ResultScore;
       valueChange: ValueChange;
       scale: Scale;
+      confirmed: boolean;
     }
   | { kind: "source-unavailable"; previous: ResultScore; reason: string }
-  | { kind: "recovered"; current: ResultScore; reason: string }
-  | {
-      kind:
-        | "dropped-by-source"
-        | "source-not-listed"
-        | "score-absent"
-        | "result-absent";
-      previous: ResultScore;
-    }
+  | (Omission & { previous: ResultScore })
+  | { kind: "score-absent" | "result-absent"; previous: ResultScore }
   | { kind: "added" | "result-appeared"; current: ResultScore }
   | {
       kind: "ambiguous";
@@ -54,6 +58,7 @@ export type ScoreScaleRevision = Readonly<
     name: string;
     source: string;
     label: string;
+    reason?: string;
   } & Revision
 >;
 
@@ -63,6 +68,7 @@ export type ScoreScaleComparison =
   | {
       readonly status: "compared";
       readonly revisions: readonly ScoreScaleRevision[];
+      readonly recoveries: readonly { source: string; reason: string }[];
     };
 
 function compareScale(previous?: number, current?: number): Scale {
@@ -80,22 +86,105 @@ function compareValue(
   return previous === current ? "unchanged" : "changed";
 }
 
-// Saved credits and scores say nothing about which sites were queried.
-// A pending site can explain a missing score, but hasn't failed.
-function unavailableSources(
-  state: SearchState | null | undefined,
-  side: "previous" | "current",
-): ReadonlyMap<string, string> {
-  const reasons = new Map<string, string>();
-  if (side === "current" && state?.state === "results") {
-    for (const source of state.pendingSources ?? [])
-      reasons.set(source, "pending");
-  }
+type ScoreReport =
+  { kind: "reported"; scores: readonly ResultScore[] } | Omission;
+
+function ratingKey({ value, max }: ResultScore): string {
+  return JSON.stringify([value, max]);
+}
+
+function sourceEvidence(state: ScoreScaleSnapshot | null | undefined) {
+  const skipped = new Map<string, string>();
   if (state?.state === "results" || state?.state === "offline") {
     for (const entry of state.skipped)
-      reasons.set(entry.source, `skipped (${entry.reason})`);
+      skipped.set(entry.source, `skipped (${entry.reason})`);
   }
-  return reasons;
+  const unavailable = new Map(skipped);
+  const listings = new Map<string, ReadonlySet<string>>();
+  const groups = new Map<
+    string,
+    { merged: ResultScore[]; own: ResultScore[]; verified: boolean }
+  >();
+
+  function group(id: string, { source, label }: ResultScore) {
+    const key = JSON.stringify([id, source, label]);
+    let scores = groups.get(key);
+    if (!scores) {
+      scores = { merged: [], own: [], verified: false };
+      groups.set(key, scores);
+    }
+    return scores;
+  }
+
+  // Saved rows, skipped sites and pending requests cannot establish a reply.
+  if (state?.state === "results" && !state.allSourcesFailed) {
+    for (const source of state.pendingSources ?? [])
+      unavailable.set(source, "pending");
+    for (const [source, ids] of state.returnedIdsBySource ?? []) {
+      if (!unavailable.has(source)) listings.set(source, ids);
+    }
+    for (const [source, rows] of state.repliesBySource ?? []) {
+      if (unavailable.has(source)) continue;
+      const ids = new Set<string>();
+      listings.set(source, ids);
+      for (const { id, scores } of rows) {
+        ids.add(id);
+        for (const score of scores) {
+          if (score.source === source) group(id, score).own.push(score);
+        }
+      }
+    }
+    if (listings.size) {
+      for (const { id, scores } of state.rows) {
+        for (const score of scores) group(id, score).merged.push(score);
+      }
+      // An inconsistent reply must never replace a displayed value.
+      for (const scores of groups.values()) {
+        if (!scores.own.length) continue;
+        const shown = new Set(scores.merged.map(ratingKey));
+        scores.verified = scores.own.every((s) => shown.has(ratingKey(s)));
+      }
+    }
+  }
+
+  function report(id: string, score: ResultScore): ScoreReport | undefined {
+    const ids = listings.get(score.source);
+    if (!ids) return;
+    const { merged, own, verified } = group(id, score);
+    if (!ids.has(id)) return { kind: "source-not-listed", otherScores: merged };
+    if (!state?.repliesBySource?.has(score.source)) return;
+    if (!own.length) return { kind: "dropped-by-source", otherScores: merged };
+    if (verified) return { kind: "reported", scores: own };
+  }
+
+  return { skipped, unavailable, listings, report };
+}
+
+type Evidence = ReturnType<typeof sourceEvidence>;
+
+// Prefer a site's own scores over catalog copies. Exclude definite omissions
+// before matching, since an unchanged merged score can conceal a drop.
+function comparisonState(
+  state: ScoreScaleSnapshot,
+  evidence: Evidence,
+  prior?: Evidence,
+): SearchState {
+  if (state.state !== "results" || !evidence.listings.size) return state;
+  const rows = state.rows.map((row) => {
+    const included = new Set<readonly ResultScore[]>();
+    const scores = row.scores.flatMap((score) => {
+      const report = evidence.report(row.id, score);
+      if (!report) return [score];
+      if (report.kind !== "reported") {
+        return prior?.report(row.id, score)?.kind === "reported" ? [] : [score];
+      }
+      if (included.has(report.scores)) return [];
+      included.add(report.scores);
+      return report.scores;
+    });
+    return { ...row, scores };
+  });
+  return { ...state, rows };
 }
 
 /** Use the picker's ID and (source, label) matching, including its duplicate checks.
@@ -105,48 +194,45 @@ export function compareScoreScaleRevisions(
   previous: ScoreScaleSnapshot | null | undefined,
   current: ScoreScaleSnapshot,
 ): ScoreScaleComparison {
-  const comparison = compareSourceScoreChanges(previous, current);
+  const before = sourceEvidence(previous);
+  const after = sourceEvidence(current);
+  const comparison = compareSourceScoreChanges(
+    previous && comparisonState(previous, before),
+    comparisonState(current, after, before),
+  );
   if (comparison.status === "omitted") return comparison;
 
-  const previousFailures = unavailableSources(previous, "previous");
-  const nowUnavailable = unavailableSources(current, "current");
   const revisions: ScoreScaleRevision[] = [];
-
-  // A search with no successful sources cannot confirm any saved reply IDs.
-  const replies =
-    current.state === "results" && !current.allSourcesFailed
-      ? current.returnedIdsBySource
-      : undefined;
+  const recoveries = [];
+  for (const [source, reason] of before.skipped) {
+    if (after.listings.has(source)) recoveries.push({ source, reason });
+  }
 
   function previousOnly(score: ResultScore, currentId?: string): Revision {
-    const reason = nowUnavailable.get(score.source);
+    const reason = after.unavailable.get(score.source);
     if (reason) return { kind: "source-unavailable", previous: score, reason };
     if (currentId === undefined)
       return { kind: "result-absent", previous: score };
-    const ids = replies?.get(score.source);
-    if (!ids) return { kind: "score-absent", previous: score };
-    return {
-      kind: ids.has(currentId) ? "dropped-by-source" : "source-not-listed",
-      previous: score,
-    };
-  }
-
-  function currentOnly(
-    score: ResultScore,
-    kind: "added" | "result-appeared",
-  ): Revision {
-    const reason = previousFailures.get(score.source);
-    return reason &&
-      replies?.has(score.source) &&
-      !nowUnavailable.has(score.source)
-      ? { kind: "recovered", current: score, reason }
-      : { kind, current: score };
+    const report = after.report(currentId, score);
+    if (
+      report?.kind === "source-not-listed" ||
+      (report?.kind === "dropped-by-source" &&
+        before.report(currentId, score)?.kind === "reported")
+    )
+      return { ...report, previous: score };
+    return { kind: "score-absent", previous: score };
   }
 
   for (const { id, name, changes } of comparison.results) {
     for (const change of changes) {
       const { source, label, previous, current } = change;
-      const identity = { id, name, source, label };
+      const identity = {
+        id,
+        name,
+        source,
+        label,
+        reason: after.unavailable.get(source),
+      };
       if (previous && current) {
         revisions.push({
           ...identity,
@@ -155,6 +241,9 @@ export function compareScoreScaleRevisions(
           current,
           valueChange: compareValue(previous.value, current.value),
           scale: compareScale(previous.max, current.max),
+          confirmed:
+            before.report(id, previous)?.kind === "reported" &&
+            after.report(id, current)?.kind === "reported",
         });
         continue;
       }
@@ -177,7 +266,7 @@ export function compareScoreScaleRevisions(
         }
       } else {
         for (const score of currentScores) {
-          revisions.push({ ...identity, ...currentOnly(score, "added") });
+          revisions.push({ ...identity, kind: "added", current: score });
         }
       }
     }
@@ -200,11 +289,13 @@ export function compareScoreScaleRevisions(
         name,
         source: score.source,
         label: score.label,
-        ...currentOnly(score, "result-appeared"),
+        kind: "result-appeared",
+        current: score,
+        reason: after.unavailable.get(score.source),
       });
     }
   }
-  return { status: "compared", revisions };
+  return { status: "compared", revisions, recoveries };
 }
 
 const valueText: Record<ValueChange, string> = {
@@ -257,6 +348,7 @@ function describe(change: Revision): ViewNode[] {
   switch (change.kind) {
     case "paired":
       return [
+        ...(change.confirmed ? [] : ["Snapshot comparison only. "]),
         "Previously ",
         display(change.previous),
         ", now ",
@@ -264,17 +356,7 @@ function describe(change: Revision): ViewNode[] {
         `. ${valueText[change.valueChange]} ${scaleText[change.scale]}`,
       ];
     case "source-unavailable":
-      return [
-        `Source ${change.reason}. Previously `,
-        display(change.previous),
-        ".",
-      ];
-    case "recovered":
-      return [
-        `Source recovered. It was ${change.reason} in the previous search. Now `,
-        display(change.current),
-        ".",
-      ];
+      return ["Previously ", display(change.previous), "."];
     case "score-absent":
       return [
         "Score only in previous results. Previously ",
@@ -282,16 +364,16 @@ function describe(change: Revision): ViewNode[] {
         ".",
       ];
     case "source-not-listed":
-      return [
-        "The source did not list this result. Previously ",
-        display(change.previous),
-        ".",
-      ];
     case "dropped-by-source":
       return [
-        "The source returned this result without the score. Previously ",
+        change.kind === "source-not-listed"
+          ? "The source did not list this result. Previously "
+          : "The source returned this result without the score. Previously ",
         display(change.previous),
         ".",
+        ...(change.otherScores.length
+          ? [" Other sources show ", ...displayScores(change.otherScores), "."]
+          : []),
       ];
     case "added":
       return [
@@ -344,9 +426,9 @@ export function scoreScaleRevisionsView(
     return { title, body: [...body, el("p", {}, announcement)], announcement };
   }
 
-  const { revisions } = comparison;
+  const { revisions, recoveries } = comparison;
   const count = revisions.filter(
-    (r) => r.kind === "paired" && r.scale === "changed",
+    (r) => r.kind === "paired" && r.confirmed && r.scale === "changed",
   ).length;
   const summary =
     revisions.length === 0
@@ -357,6 +439,12 @@ export function scoreScaleRevisionsView(
   const announcement =
     searchNotice(previous, "previous") +
     searchNotice(current, "current") +
+    recoveries
+      .map(
+        ({ source, reason }) =>
+          `${visibleText(source)} — Source recovered. It was ${reason} in the previous search. `,
+      )
+      .join("") +
     summary;
   body.push(el("p", {}, announcement));
   if (revisions.length) {
@@ -374,6 +462,7 @@ export function scoreScaleRevisionsView(
             " — ",
             visibleText(r.label),
             ". ",
+            ...(r.reason ? [`Source ${r.reason}. `] : []),
             ...describe(r),
           ),
         ),
