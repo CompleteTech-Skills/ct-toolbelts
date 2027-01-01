@@ -509,6 +509,8 @@ async function readManifest(
 
 type Generation = { path: string; checksum: string };
 
+const READ_VERIFY_CONCURRENCY = 8;
+
 async function readCached(
   { path: finalPath, checksum }: Generation,
   identity: SkillFolderIdentity,
@@ -541,7 +543,12 @@ async function readCached(
       JSON.stringify(verified.directories.sort(comparePaths))
   )
     throw new Error("Cached folder is incomplete");
-  for (const file of manifest.files) {
+  const files = manifest.files;
+  const errors = new Array<unknown>(files.length);
+  let nextIndex = 0;
+  let firstFailureIndex = files.length;
+  async function verifyEntry(index: number): Promise<void> {
+    const file = files[index]!;
     const path = join(payload, ...file.path.split("/"));
     const executable = file.executable;
     if (
@@ -556,6 +563,26 @@ async function readCached(
       throw new Error(`Cached file bytes do not match manifest: ${file.path}`);
     verified.verifyFile(file.path, executable, bytes);
   }
+  const workerCount = Math.min(READ_VERIFY_CONCURRENCY, files.length);
+  const workers: Promise<void>[] = [];
+  for (let i = 0; i < workerCount; i++) {
+    workers.push(
+      (async () => {
+        for (;;) {
+          const index = nextIndex++;
+          if (index >= firstFailureIndex) return;
+          try {
+            await verifyEntry(index);
+          } catch (error) {
+            errors[index] = error;
+            if (index < firstFailureIndex) firstFailureIndex = index;
+          }
+        }
+      })(),
+    );
+  }
+  await Promise.all(workers);
+  if (firstFailureIndex < files.length) throw errors[firstFailureIndex];
   if (!manifest.files.some((file) => file.path === "SKILL.md"))
     throw new Error("Cached folder is incomplete: SKILL.md is missing");
   return { path: payload, files: expectedPaths, identity };
