@@ -100,7 +100,7 @@ export function checkSearchInput(input: SearchInput): SearchInput {
     !Number.isInteger(limit) ||
     limit < 1 ||
     limit > 50 ||
-    !Number.isInteger(page) ||
+    !Number.isSafeInteger(page) ||
     page < 1
   ) {
     throw new RangeError("Invalid search input.");
