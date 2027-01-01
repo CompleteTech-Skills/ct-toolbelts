@@ -84,6 +84,28 @@ test("renders identical IDs with an explicit no-difference message", () => {
   assert.match(rendered, /none; the identifiers are identical/);
 });
 
+test("reports added positions when the current commit ID is longer", () => {
+  const previous = "a".repeat(40);
+  const current = `${previous}${"b".repeat(24)}`;
+  const rendered = text([{ notice: commitNotice(previous, current) }]);
+
+  assert.match(
+    rendered,
+    new RegExp(`positions 41–64: \\(none\\) → ${"b".repeat(24)}`),
+  );
+});
+
+test("reports removed positions when the previous commit ID is longer", () => {
+  const current = "a".repeat(40);
+  const previous = `${current}${"b".repeat(24)}`;
+  const rendered = text([{ notice: commitNotice(previous, current) }]);
+
+  assert.match(
+    rendered,
+    new RegExp(`positions 41–64: ${"b".repeat(24)} → \\(none\\)`),
+  );
+});
+
 test("keeps different folders in the same repository as separate notice rows", () => {
   const previous = commit({ 20: "b" });
   const current = commit({ 20: "c" });
@@ -115,6 +137,20 @@ test("leaves noncommit tool versions in their existing presentation", () => {
   assert.match(rendered, /tool: search on server local-tools/);
   assert.match(rendered, /Previous version:/);
   assert.match(rendered, /sha256:/);
+  assert.match(rendered, /Changed fields: description\./);
   assert.doesNotMatch(rendered, /Changed identifier characters/);
   assert.doesNotMatch(rendered, /Compare versions/);
+});
+
+test("shows the unavailable comparison detail for tool notices", () => {
+  const notice = createUpdateNotice(warning, {
+    kind: "tool",
+    name: "search",
+    server: "local-tools",
+    previousFingerprint: `sha256:${"1".repeat(64)}`,
+    currentFingerprint: `sha256:${"2".repeat(64)}`,
+  });
+  const rendered = text([{ notice }]);
+
+  assert.match(rendered, /No comparison is available\./);
 });

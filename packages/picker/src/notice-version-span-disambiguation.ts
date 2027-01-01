@@ -29,14 +29,14 @@ function changedSpans(
 ): readonly ChangedSpan[] {
   const spans: ChangedSpan[] = [];
   let index = 0;
-  while (index < previous.length) {
+  while (index < Math.max(previous.length, current.length)) {
     if (previous[index] === current[index]) {
       index += 1;
       continue;
     }
     const start = index;
     while (
-      index + 1 < previous.length &&
+      index + 1 < Math.max(previous.length, current.length) &&
       previous[index + 1] !== current[index + 1]
     ) {
       index += 1;
@@ -57,7 +57,7 @@ function spanText(span: ChangedSpan): string {
     span.start === span.end
       ? `position ${span.start}`
       : `positions ${span.start}–${span.end}`;
-  return `${position}: ${span.previous} → ${span.current}`;
+  return `${position}: ${span.previous || "(none)"} → ${span.current || "(none)"}`;
 }
 
 function noticeRow({ notice, folder }: NoticeVersionSpanEntry): ViewElement {
@@ -85,6 +85,18 @@ function noticeRow({ notice, folder }: NoticeVersionSpanEntry): ViewElement {
   if (notice.changesUrl !== null) {
     children.push(
       el("p", {}, el("a", { href: notice.changesUrl }, "Compare versions")),
+    );
+  }
+
+  if (notice.kind === "tool") {
+    children.push(
+      el(
+        "p",
+        {},
+        notice.changedFields.length > 0
+          ? `Changed fields: ${notice.changedFields.join(", ")}.`
+          : "No comparison is available.",
+      ),
     );
   }
 
