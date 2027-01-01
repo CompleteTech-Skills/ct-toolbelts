@@ -862,6 +862,7 @@ test("keeps a score-only contribution when core adjusts the count to zero", () =
     includeExplanation: true,
   });
   assert.equal(result.itemCountContribution, 0);
+  assert.equal(result.percentUsed, 0.2);
   assertContribution(result, 0.5, "0.5", "occupied space");
 });
 
@@ -900,6 +901,7 @@ for (const residentCount of [0, 2]) {
       `!! Strong warning: ${75 + residentCount / 2}`,
     );
     assert.equal(result.itemCountContribution, residentCount / 2);
+    assert.equal(result.percentUsed, 30);
     assertContribution(result, 75, "75", "occupied space");
     assert.equal(result.warning.confirm, "waiting");
     assert.equal(mayLoad(result.warning, true), false);

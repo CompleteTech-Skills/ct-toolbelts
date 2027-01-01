@@ -291,13 +291,12 @@ function computeSpaceBreakdown(
 
   // With unit weight, twice the exact score minus the unadjusted count
   // is the percentage. This also works when the real multiplier is zero.
-  const raw = exactLoadScoreRaw({ ...source, multiplier: 1 });
+  const raw = exactLoadScoreRaw({ ...source, multiplier: 1 }, adjustment);
   if (raw === null) {
     return { percentUsed: null, spaceContribution: null, leader: null };
   }
-  const unadjustedCount = BigInt(score.itemCount) - BigInt(adjustment);
-  const percentNumerator =
-    2n * raw.numerator - unadjustedCount * raw.denominator;
+  const adjustedCount = BigInt(score.itemCount);
+  const percentNumerator = 2n * raw.numerator - adjustedCount * raw.denominator;
   // Round each result independently so underflow or overflow in one
   // cannot affect the other or the comparison.
   const factor = decimalFraction(multiplier);
