@@ -87,7 +87,10 @@ test("changed tool membership invalidates tentative answers and previews fresh r
         version: "2.4.0",
         command: ["npx", "--yes", "@example-org/reports@2.4.0"],
       });
-      assert.deepEqual(revisedPlan.offers[0]?.tools, revision.names);
+      assert.deepEqual(revisedPlan.offers[0], {
+        ...originalPlan.offers[0],
+        tools: revision.names,
+      });
       assert.notDeepEqual(revisedPlan, originalPlan);
 
       const previousDraft = {
