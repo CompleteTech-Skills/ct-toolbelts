@@ -13,6 +13,7 @@
 - [ ] Read every skill's instructions at the exact commit.
 - [ ] Confirm every linked repository is public.
 - [ ] Confirm every commit is on the original repository's default branch.
-- [ ] Confirm each skill `name` matches its `SKILL.md`.
+- [ ] Locate each skill folder at its `path` in the linked repository.
+- [ ] At the submitted revision, confirm each skill `name` matches the folder's `SKILL.md`.
 - [ ] Confirm each tool server address (or exact package version) and tool fingerprints.
 - [ ] Confirm the belt's `license` field matches CC BY 4.0 (`CC-BY-4.0`).

@@ -16,7 +16,7 @@ npm ci --ignore-scripts
 
 Add one file at `belts/<belt name>.yaml`. The `name` field must equal the file name without `.yaml`.
 
-This example uses made-up values. Replace every value with real, verified details before you submit:
+This example uses explicitly fictional values. Replace every value with real, verified details before you submit:
 
 ```yaml
 format_version: 1
@@ -29,10 +29,15 @@ tasks:
 category: testing-and-quality
 items:
   - kind: skill
+    name: sample-root
+    repo: github.com/example-org/sample-skills
+    path: .
+    commit: 0123456789abcdef0123456789abcdef01234567
+  - kind: skill
     name: site-check
     repo: github.com/example-org/sample-skills
     path: skills/site-check
-    commit: 0123456789abcdef0123456789abcdef01234567
+    commit: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   - kind: tool
     server: site-tools
     package: npm:@example-org/site-tools@1.2.3
@@ -41,7 +46,7 @@ items:
         fingerprint: sha256:0000000000000000000000000000000000000000000000000000000000000000
 ```
 
-In a skill entry, write `repo` as `github.com/owner/repo` in lower case. Give the relative folder `path` and the full 40-character commit ID.
+In a skill entry, write `repo` as `github.com/owner/repo` in lower case. Give the relative folder `path`; use `.` when the skill is in the repository root. The example shows a root skill and one in a nested folder. Use the full commit object ID: 40 characters for SHA-1 or 64 for SHA-256.
 
 In a tool server entry, give an npm package with an exact version (or an HTTPS address) and each tool's SHA-256 fingerprint.
 
