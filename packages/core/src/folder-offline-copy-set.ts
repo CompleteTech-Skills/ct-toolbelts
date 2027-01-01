@@ -140,7 +140,9 @@ export async function copyOfflineSkillFolderFiles(
       ]);
       let bytes = successfulReads.get(readKey);
       if (!bytes) {
-        bytes = await readCachedFile(join(cached.path, ...path.split("/")));
+        bytes = Uint8Array.from(
+          await readCachedFile(join(cached.path, ...path.split("/"))),
+        );
         successfulReads.set(readKey, bytes);
       }
       results.push({
