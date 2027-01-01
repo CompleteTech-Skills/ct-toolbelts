@@ -44,7 +44,7 @@ test("a reused item ID records each removed size across a failed refresh", async
   const reusedAt250 = row(id, "shared", 250);
   const namesake = row("skill:other/shared", "shared", 40);
   const retained = row("skill:retained", "retained", 70);
-  let current = snapshot([reusedAt100, namesake], [retained], "31");
+  let current = snapshot([namesake, reusedAt100], [retained], "31");
   let failNextRead = false;
   const unloads = [];
   const history = createLoadedItemsUnloadHistory({
@@ -94,13 +94,17 @@ test("a reused item ID records each removed size across a failed refresh", async
   assert.match(renderNodes(confirmed.body), /Currently loaded/);
   assert.match(renderNodes(confirmed.body), /shared — about 40 tokens/);
 
-  current = snapshot([reusedAt250, namesake], [retained], "36");
+  current = snapshot([namesake, reusedAt250], [retained], "36");
   const reloaded = await history.handle({ action: ["refresh-loaded-items"] });
   const reloadedHtml = renderNodes(reloaded.body);
   assert.match(reloadedHtml, /Displayed score: 36/);
   assert.match(
     reloadedHtml,
-    /Currently loaded[\s\S]*about 250 tokens[\s\S]*about 40 tokens/,
+    /Currently loaded[\s\S]*item skill:shared\/reused, about 250 tokens/,
+  );
+  assert.match(
+    reloadedHtml,
+    /Currently loaded[\s\S]*item skill:other\/shared, about 40 tokens/,
   );
   assert.match(
     reloadedHtml,
