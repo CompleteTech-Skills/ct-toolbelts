@@ -2,10 +2,49 @@ import {
   calculateScoreJointExpansion,
   type ScoreJointExpansion,
 } from "./score-joint-expansion.ts";
-import type { LoadScore, LoadScoreInput } from "./load-score.ts";
+import {
+  addDecimalNumbers,
+  type LoadScore,
+  type LoadScoreInput,
+} from "./load-score.ts";
 
 const LEVELS = ["good", "warning", "slow-down", "strong-warning"] as const;
 type HigherLevel = (typeof LEVELS)[number];
+
+type Fraction = { num: bigint; den: bigint };
+
+function decimalFraction(value: number): Fraction {
+  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
+  const [whole, decimal = ""] = mantissa.split(".");
+  const exponent = Number(exponentText ?? 0) - decimal.length;
+  const digits = BigInt(whole + decimal);
+  return exponent >= 0
+    ? { num: digits * 10n ** BigInt(exponent), den: 1n }
+    : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function subtractFraction(after: Fraction, before: Fraction): Fraction {
+  const den = after.den > before.den ? after.den : before.den;
+  return {
+    num: after.num * (den / after.den) - before.num * (den / before.den),
+    den,
+  };
+}
+
+function compareFraction(a: Fraction, b: Fraction): number {
+  const left = a.num * b.den;
+  const right = b.num * a.den;
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function effectiveGrowth(
+  input: LoadScoreInput,
+  expansion: ScoreJointExpansion,
+): Fraction {
+  const current = input.items[expansion.itemIndex].tokens;
+  const updated = addDecimalNumbers(current, expansion.additionalTokens);
+  return subtractFraction(decimalFraction(updated), decimalFraction(current));
+}
 
 export type ScoreExpansionOrderRisk = {
   baseline: LoadScore;
@@ -46,14 +85,24 @@ export function calculateScoreExpansionOrderRisk(
 
   const baselineRank = LEVELS.indexOf(baseline.level);
   const targets = LEVELS.slice(baselineRank + 1);
-  const ascending = [...expansions].sort(
-    (a, b) =>
-      a.additionalTokens - b.additionalTokens || a.itemIndex - b.itemIndex,
-  );
-  const descending = [...expansions].sort(
-    (a, b) =>
-      b.additionalTokens - a.additionalTokens || a.itemIndex - b.itemIndex,
-  );
+  const withGrowth = expansions.map((expansion) => ({
+    expansion,
+    growth: effectiveGrowth(input, expansion),
+  }));
+  const ascending = [...withGrowth]
+    .sort(
+      (a, b) =>
+        compareFraction(a.growth, b.growth) ||
+        a.expansion.itemIndex - b.expansion.itemIndex,
+    )
+    .map(({ expansion }) => expansion);
+  const descending = [...withGrowth]
+    .sort(
+      (a, b) =>
+        compareFraction(b.growth, a.growth) ||
+        a.expansion.itemIndex - b.expansion.itemIndex,
+    )
+    .map(({ expansion }) => expansion);
 
   const firstCrossing = (
     order: readonly ScoreJointExpansion[],
