@@ -42,6 +42,28 @@ function validateTokens(tokens: number): void {
   }
 }
 
+function validateSavedKey(rawKey: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawKey);
+  } catch {
+    throw new TypeError("Context size settings file is malformed");
+  }
+  if (!Array.isArray(parsed) || parsed.length !== 2) {
+    throw new TypeError("Context size settings file is malformed");
+  }
+  let canonical: string;
+  try {
+    canonical = validateKey({ agent: parsed[0], model: parsed[1] });
+  } catch {
+    throw new TypeError("Context size settings file is malformed");
+  }
+  if (canonical !== rawKey) {
+    throw new TypeError("Context size settings file is malformed");
+  }
+  return canonical;
+}
+
 function readMap(text: string | undefined): Record<string, number | "skipped"> {
   if (text === undefined)
     return Object.create(null) as Record<string, number | "skipped">;
@@ -56,15 +78,16 @@ function readMap(text: string | undefined): Record<string, number | "skipped"> {
   }
   const result = Object.create(null) as Record<string, number | "skipped">;
   for (const [key, entry] of Object.entries(value)) {
+    const canonicalKey = validateSavedKey(key);
     if (entry === "skipped") {
-      result[key] = entry;
+      result[canonicalKey] = entry;
     } else if (
       typeof entry === "number" &&
       Number.isSafeInteger(entry) &&
       entry >= minimum &&
       entry <= maximum
     ) {
-      result[key] = entry;
+      result[canonicalKey] = entry;
     } else {
       throw new TypeError("Context size settings file is malformed");
     }
