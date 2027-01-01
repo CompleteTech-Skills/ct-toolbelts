@@ -66,11 +66,18 @@ export async function catchUpSessionEvents(o: {
   events: SessionEventReader;
   checkpoint?: readonly SessionEvent[];
 }): Promise<SessionEventCatchup> {
+  // Refresh can change the caller's values immediately. Array.from visits
+  // missing positions so every() cannot skip a gap in the original history.
+  const prior = Array.from(o.checkpoint ?? [], (event) =>
+    event ? copyEvent(event) : undefined,
+  );
   const current = (await o.events.refresh()).map(snapshotEvent);
-  const prior = o.checkpoint ?? [];
   const prefixMatches =
     prior.length <= current.length &&
-    prior.every((event, index) => sameEvent(event, current[index]!));
+    prior.every(
+      (event, index) =>
+        event !== undefined && sameEvent(event, current[index]!),
+    );
   const checkpoint = Object.freeze(current);
   return Object.freeze({
     checkpoint,
