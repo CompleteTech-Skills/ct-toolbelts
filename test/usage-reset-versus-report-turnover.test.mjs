@@ -31,17 +31,21 @@ const reportTool = (serverId, tokens) => ({
   resident: false,
 });
 
+const sumTokens = (items) => items.reduce((sum, item) => sum + item.tokens, 0);
+
 function assertReportTurnover(events, estimatedTokens) {
   // The old tool disappears while the skill's reported size rises by two.
+  const previous = [reportSkill(estimatedTokens), reportTool("server-a", 2)];
+  const current = [reportSkill(estimatedTokens + 2)];
   const dropped = reconcileUsageRemeasurement({
     events,
-    previous: [reportSkill(estimatedTokens), reportTool("server-a", 2)],
-    current: [reportSkill(estimatedTokens + 2)],
+    previous,
+    current,
   });
   assert.equal(dropped.status, "available");
   assert.equal(
-    estimatedTokens + 2,
-    estimatedTokens + 2,
+    sumTokens(previous),
+    sumTokens(current),
     "synthetic reported totals stay constant across the drop",
   );
   assert.deepEqual(dropped.noLongerReported, [
@@ -59,15 +63,20 @@ function assertReportTurnover(events, estimatedTokens) {
   });
 
   // A different server introduces the namesake tool while the skill falls by two.
+  const previousIntroduction = [reportSkill(estimatedTokens + 2)];
+  const currentIntroduction = [
+    reportSkill(estimatedTokens),
+    reportTool("server-b", 2),
+  ];
   const introduced = reconcileUsageRemeasurement({
     events,
-    previous: [reportSkill(estimatedTokens + 2)],
-    current: [reportSkill(estimatedTokens), reportTool("server-b", 2)],
+    previous: previousIntroduction,
+    current: currentIntroduction,
   });
   assert.equal(introduced.status, "available");
   assert.equal(
-    estimatedTokens + 2,
-    estimatedTokens + 2,
+    sumTokens(previousIntroduction),
+    sumTokens(currentIntroduction),
     "synthetic reported totals stay constant across the introduction",
   );
   assert.deepEqual(introduced.newlyReported, [
