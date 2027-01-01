@@ -50,6 +50,7 @@ type GroupAccumulator = {
   source: string;
   estimatedTokens: number;
   items: Map<string, ItemAccumulator>;
+  measuredItemCount: number;
   minMeasured: number | null;
   maxMeasured: number | null;
   knownCount: number;
@@ -85,6 +86,7 @@ export function reportEstimateMeasurementResolution(
         source: item.source,
         estimatedTokens: item.estimatedTokens,
         items: new Map(),
+        measuredItemCount: 0,
         minMeasured: null,
         maxMeasured: null,
         knownCount: 0,
@@ -112,6 +114,9 @@ export function reportEstimateMeasurementResolution(
     }
 
     const measured = item.measuredTokens;
+    if (itemGroup.knownCount === 0) {
+      group.measuredItemCount += 1;
+    }
     itemGroup.knownCount += 1;
     group.knownCount += 1;
     if (itemGroup.minMeasured === null || measured < itemGroup.minMeasured) {
@@ -149,20 +154,10 @@ export function reportEstimateMeasurementResolution(
             item.minMeasured !== item.maxMeasured,
         }));
       const measuredRange = range(group.minMeasured, group.maxMeasured);
-      const measuredItems = [...group.items.values()].filter(
-        (item) => item.minMeasured !== null,
-      );
-      const distinctItemsDisagree = measuredItems.some((left, leftIndex) =>
-        measuredItems
-          .slice(leftIndex + 1)
-          .some(
-            (right) =>
-              left.minMeasured !== right.minMeasured ||
-              left.minMeasured !== right.maxMeasured ||
-              left.maxMeasured !== right.minMeasured ||
-              left.maxMeasured !== right.maxMeasured,
-          ),
-      );
+      const measurementsDisagree =
+        measuredRange !== null && measuredRange.min !== measuredRange.max;
+      const distinctItemsDisagree =
+        measurementsDisagree && group.measuredItemCount > 1;
 
       return {
         source: group.source,
@@ -171,8 +166,7 @@ export function reportEstimateMeasurementResolution(
         knownCount: group.knownCount,
         unknownCount: group.unknownCount,
         measuredRange,
-        measurementsDisagree:
-          measuredRange !== null && measuredRange.min !== measuredRange.max,
+        measurementsDisagree,
         distinctItemsDisagree,
         items,
       };
