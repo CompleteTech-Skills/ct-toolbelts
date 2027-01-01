@@ -17,6 +17,16 @@ function keys(screen, ...data) {
   for (const key of data) screen.handleInput(key);
 }
 
+// Exercise every way the terminal can group a short sequence of bytes.
+function* chunkings(sequence) {
+  if (!sequence) yield [];
+  for (let i = 1; i <= sequence.length; i++) {
+    for (const rest of chunkings(sequence.slice(i))) {
+      yield [sequence.slice(0, i), ...rest];
+    }
+  }
+}
+
 function setup(t, overrides = {}, start = startPiIdleReminderActions) {
   const listeners = new Set();
   const screens = [];
@@ -296,6 +306,40 @@ test("a split paste end survives a second replacement", async (t) => {
   assert.deepEqual(actions, [["not-now", state.message]]);
 });
 
+test("CSI-u Escape dismisses without answering at every input boundary", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const chunks of [
+    ...chunkings("\x1b[27u"),
+    ["\x1b[27;1u"],
+    ["\x1b[27;", "1:1u"],
+    ["\x1b[27u" + enter],
+  ]) {
+    const { round, screens, actions } = setup(t);
+    await round();
+    const [screen] = screens;
+    keys(screen, "\t\t", down, down);
+    assert.ok(screen.render(80).includes("> Don't ask again"));
+    keys(screen, ...chunks);
+    t.mock.timers.tick(50);
+    keys(screen, enter);
+    assert.deepEqual(actions, [], JSON.stringify(chunks));
+    assert.deepEqual(screens, [screen, null], JSON.stringify(chunks));
+  }
+});
+
+test("pasted, modified, repeated and released CSI-u keys cannot dismiss a reminder", async (t) => {
+  const { round, screens, actions } = setup(t);
+  await round();
+  const [screen] = screens;
+  keys(screen, "\t\t", down);
+  keys(screen, "\x1b[200~\x1b[2", "7u\r\x1b[201~");
+  keys(screen, "\x1b[27;5u", "\x1b[27;1:2u", "\x1b[27;1:", "3u");
+  assert.deepEqual(screens, [screen]);
+  assert.deepEqual(actions, []);
+  keys(screen, enter);
+  assert.deepEqual(actions, [["not-now", reminder]]);
+});
+
 for (const [kind, prefix, key] of [
   ["typing", "typed", enter],
   ["a paste", "\x1b[200~text\x1b[201~", enter],
@@ -434,7 +478,25 @@ for (const [layout, chunks] of [
   });
 }
 
+test("Ctrl+L followed by Up selects and submits Not now in every grouping", async (t) => {
+  for (const chunks of chunkings("\x0c\x1b[A")) {
+    const { round, screens, actions } = setup(t);
+    await round();
+    const [screen] = screens;
+    keys(screen, "\t\t", down, down);
+    assert.ok(screen.render(80).includes("> Don't ask again"));
+    keys(screen, ...chunks);
+    assert.ok(screen.render(80).includes("> Not now"), JSON.stringify(chunks));
+    assert.deepEqual(actions, []);
+    keys(screen, enter);
+    assert.deepEqual(actions, [["not-now", reminder]]);
+  }
+});
+
 for (const [name, key] of [
+  ["Ctrl+A", "\x01"],
+  ["Ctrl+N", "\x0e"],
+  ["Ctrl+_", "\x1f"],
   ["Page Down", "\x1b[6~"],
   ["Page Up", "\x1b[5~"],
   ["Insert", "\x1b[2~"],
@@ -507,6 +569,9 @@ test("navigation mixed with text or pasted Returns cannot select or run an actio
   keys(screen, "\t", "\t", down);
   for (const chunks of [
     ["text" + down + enter, down + "text", down + enter],
+    ["text\x0c\x1b[A", "\x0c\x1b[Atext", "\x0c\x1b[A\r"],
+    ["text\x0c\x1b[", "A"],
+    ["\x1b[200~\x0c\x1b[", "A\r\x1b[201~"],
     [enter + "\x1b[", "1~" + down],
     [enter + "\x1b[1", "~" + down],
     ["text\x1b[", "4~" + down],

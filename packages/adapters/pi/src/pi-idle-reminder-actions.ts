@@ -79,11 +79,15 @@ function createReminderInput(terminal: object) {
   const start = "\x1b[200~";
   const end = "\x1b[201~";
   const escape = "\x1b";
+  // CSI-u defaults to no modifiers (1) and a key press (1).
+  const csiEscapePress = /^\x1b\[27(?:;1?(?::1)?)?u$/u;
+  // Split C0 controls and DEL individually. Escape can start a sequence,
+  // and Return must stay standalone to prevent accidental submissions.
   // Recognize CSI (including Linux console function keys) and SS3 keys
   // independently of which ones the screen uses. Restrict CSI endings to
   // keyboard codes so text after a prefix isn't read as a control command.
   const terminalKey =
-    /[\t\b\x7f]|\x1b(?:\[\[[A-E]|\[[0-?]*[A-Z~u^$@]|O[0-?]*[A-Za-z])?/gu;
+    /[\x00-\x0c\x0e-\x1a\x1c-\x1f\x7f]|\x1b(?:\[\[[A-E]|\[[0-?]*[A-Z~u^$@]|O[0-?]*[A-Za-z])?/gu;
   const partialKey = /^\x1b(?:\[\[|(?:\[|O)[0-?]*)$/u;
 
   // Take a copy so even a retained observer or a failed clear from the
@@ -119,9 +123,11 @@ function createReminderInput(terminal: object) {
     function forward(segment: string, suffix = "") {
       if (!keyboard) return;
       const keys: string[] = segment.match(terminalKey) ?? [];
-      // Trailing prefixes are buffered separately. Any Escape left over
-      // here was interrupted, even if it arrived alongside its continuation.
-      if (keys.includes(escape)) {
+      // Trailing prefixes are buffered separately. A bare Escape here was
+      // interrupted. Both it and a CSI-u Escape close before any Return.
+      if (
+        keys.some((token) => token === escape || csiEscapePress.test(token))
+      ) {
         keyboard.handleInput(escape);
         return;
       }
