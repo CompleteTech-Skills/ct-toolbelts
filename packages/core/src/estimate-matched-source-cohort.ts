@@ -37,6 +37,22 @@ export type MatchedSourceCohortSummary = {
   excluded: MatchedSourceExclusion[];
 };
 
+const MISSING_DIMENSION = "missing";
+const PRESENT_DIMENSION_PREFIX = "present:";
+
+function encodeDimension(
+  value: string | undefined,
+  label: "stage" | "textKind",
+): string {
+  if (value === undefined) {
+    return MISSING_DIMENSION;
+  }
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new TypeError(`Observation ${label} must be a non-empty string`);
+  }
+  return `${PRESENT_DIMENSION_PREFIX}${value}`;
+}
+
 function mean(values: readonly number[]): number | null {
   return values.length === 0
     ? null
@@ -83,8 +99,8 @@ export function compareMatchedSourceCohort(
     observations.map((observation) => ({
       ...observation,
       agent: observation.source,
-      stage: observation.stage ?? "default",
-      textKind: observation.textKind ?? "default",
+      stage: encodeDimension(observation.stage, "stage"),
+      textKind: encodeDimension(observation.textKind, "textKind"),
     })),
   );
   const commonBySource = new Map(
