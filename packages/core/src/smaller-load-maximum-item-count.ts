@@ -1,4 +1,5 @@
 import type { LoadScore } from "./load-score.ts";
+import { DEFAULT_SCORE_SETTINGS } from "./score-settings.ts";
 import {
   planUnattendedLoad,
   type LoadContext,
@@ -34,7 +35,6 @@ type RejectedAddition = {
   reason: string;
 };
 
-const DEFAULT_LIMIT = 75;
 const unsafeTextPattern =
   /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
 
@@ -74,25 +74,27 @@ export function evaluateSmallerLoadMaximumItemCount(
   requested: readonly RequestedItem[],
   context: LoadContext,
 ): SmallerLoadMaximumItemCount {
+  // Validate every item, including those beyond the first waiting prefix.
+  const fullPlan = planUnattendedLoad(requested, context);
+  if (fullPlan.status === "refused") return fullPlan;
+
   const ordered = requested.map((item) => ({ ...item })).sort(compareBySize);
   const sortedIds = ordered.map((item) => item.id);
-  const firstPlan = planUnattendedLoad(
-    requested,
-    context,
-    ordered.length > 0 ? [ordered[0].id] : undefined,
-  );
-  if (firstPlan.status === "refused") {
-    return { status: "refused", reason: firstPlan.reason };
-  }
-
   const limit =
-    firstPlan.status === "waiting"
-      ? firstPlan.limit
-      : (context.settings?.strongWarning ?? DEFAULT_LIMIT);
+    fullPlan.status === "waiting"
+      ? fullPlan.limit
+      : (context.settings?.strongWarning ??
+        DEFAULT_SCORE_SETTINGS.strongWarning);
   if (
-    firstPlan.score.contextCapacity === null ||
-    firstPlan.score.contextCapacity === 0
+    fullPlan.score.contextCapacity === null ||
+    fullPlan.score.contextCapacity === 0
   ) {
+    // Unknown capacity reports the smallest choice's score, even at zero.
+    const firstPlan =
+      ordered.length === 1
+        ? fullPlan
+        : planUnattendedLoad([ordered[0]], context);
+    if (firstPlan.status === "refused") return firstPlan;
     return {
       status: "ok",
       summary: "unknown",
@@ -100,58 +102,63 @@ export function evaluateSmallerLoadMaximumItemCount(
       count: null,
       sortedIds,
       selectedIds: [],
-      score: { ...firstPlan.score },
+      score: firstPlan.score,
       rejectedAddition: null,
       message: resultMessage("unknown", null, ordered.length, null),
     };
   }
 
-  const selectedIds: string[] = [];
+  let count = 0;
   let score: LoadScore | null = null;
   let rejectedAddition: RejectedAddition | null = null;
+  if (fullPlan.status === "go-ahead") {
+    count = ordered.length;
+    score = fullPlan.score;
+  } else {
+    // Adding an item cannot lower the displayed score with fixed context.
+    // Keep both boundary scores until the waiting prefix is one item longer.
+    let waitingCount = ordered.length;
+    let waitingScore = fullPlan.score;
+    while (waitingCount - count > 1) {
+      const middle = Math.floor((count + waitingCount) / 2);
+      const plan = planUnattendedLoad(ordered.slice(0, middle), context);
+      if (plan.status === "refused") return plan;
+      if (plan.status === "waiting") {
+        waitingCount = middle;
+        waitingScore = plan.score;
+      } else {
+        count = middle;
+        score = plan.score;
+      }
+    }
 
-  for (const item of ordered) {
-    const candidateIds = [...selectedIds, item.id];
-    const plan = planUnattendedLoad(requested, context, candidateIds);
-    if (plan.status === "refused") {
-      return { status: "refused", reason: plan.reason };
-    }
-    if (plan.status === "waiting") {
-      const activeLimit = plan.limit;
-      rejectedAddition = {
-        id: item.id,
-        score: { ...plan.score },
-        limit: activeLimit,
-        reason: `Adding ${safeLabel(item.name)} [${safeLabel(item.id)}] yields displayed score ${plan.score.display} (limit ${activeLimit}), so that addition still waits.`,
-      };
-      break;
-    }
-    selectedIds.push(item.id);
-    score = { ...plan.score };
+    const item = ordered[count];
+    rejectedAddition = {
+      id: item.id,
+      score: waitingScore,
+      limit,
+      reason: `Adding ${safeLabel(item.name)} [${safeLabel(item.id)}] yields displayed score ${waitingScore.display} (limit ${limit}), so that addition still waits.`,
+    };
   }
 
+  const selected = new Set(sortedIds.slice(0, count));
   const summary: MaximumItemCountSummary =
-    selectedIds.length === 0
+    count === 0
       ? "none-fit"
-      : selectedIds.length === ordered.length
+      : count === ordered.length
         ? "all-fit"
         : "some-fit";
   return {
     status: "ok",
     summary,
     limit,
-    count: selectedIds.length,
+    count,
     sortedIds,
     selectedIds: requested
-      .filter((item) => selectedIds.includes(item.id))
+      .filter((item) => selected.has(item.id))
       .map((item) => item.id),
     score,
     rejectedAddition,
-    message: resultMessage(
-      summary,
-      selectedIds.length,
-      ordered.length,
-      rejectedAddition,
-    ),
+    message: resultMessage(summary, count, ordered.length, rejectedAddition),
   };
 }
