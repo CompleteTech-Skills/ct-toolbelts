@@ -1,5 +1,6 @@
 /** Reconcile supplied approval facts with the members of a mixed belt. */
 
+import type { ApprovalEvidence } from "./approval-decisions.ts";
 import {
   decideMixedBelt,
   type MixedBeltDecision,
@@ -7,6 +8,80 @@ import {
   type MixedSkillFact,
   type MixedToolFact,
 } from "./mixed-belt-decisions.ts";
+
+function snapshotOperations(
+  operations: ApprovalEvidence["operations"],
+): ApprovalEvidence["operations"] {
+  if (!Array.isArray(operations)) return operations;
+  const copy = new Array(operations.length);
+  for (let index = 0; index < operations.length; index += 1) {
+    if (!Object.hasOwn(operations, index)) continue;
+    copy[index] = operations[index];
+  }
+  return Object.freeze(copy);
+}
+
+function snapshotObservedVersions(
+  versions: ApprovalEvidence["observedVersions"],
+): ApprovalEvidence["observedVersions"] {
+  if (!Array.isArray(versions)) return versions;
+  const copy = new Array(versions.length);
+  for (let index = 0; index < versions.length; index += 1) {
+    if (!Object.hasOwn(versions, index)) continue;
+    const entry = versions[index];
+    copy[index] =
+      entry && typeof entry === "object" ? Object.freeze({ ...entry }) : entry;
+  }
+  return Object.freeze(copy);
+}
+
+function snapshotEvidence(
+  evidence: ApprovalEvidence | undefined,
+): ApprovalEvidence | undefined {
+  if (!evidence || typeof evidence !== "object") return evidence;
+  return Object.freeze({
+    valid: evidence.valid,
+    scope: evidence.scope,
+    scopeId: evidence.scopeId,
+    setting: evidence.setting,
+    operations: snapshotOperations(evidence.operations),
+    ...(Object.hasOwn(evidence, "itemId") ? { itemId: evidence.itemId } : {}),
+    ...(Object.hasOwn(evidence, "approvedVersion")
+      ? { approvedVersion: evidence.approvedVersion }
+      : {}),
+    ...(Object.hasOwn(evidence, "observedVersions")
+      ? {
+          observedVersions: snapshotObservedVersions(evidence.observedVersions),
+        }
+      : {}),
+  });
+}
+
+function snapshotSkillFact(fact: MixedSkillFact): MixedSkillFact {
+  return Object.freeze({
+    repo: fact.repo,
+    path: fact.path,
+    commit: fact.commit,
+    ...(Object.hasOwn(fact, "isNewItem") ? { isNewItem: fact.isNewItem } : {}),
+    ...(Object.hasOwn(fact, "scan") ? { scan: fact.scan } : {}),
+    ...(Object.hasOwn(fact, "evidence")
+      ? { evidence: snapshotEvidence(fact.evidence) }
+      : {}),
+  });
+}
+
+function snapshotToolFact(fact: MixedToolFact): MixedToolFact {
+  return Object.freeze({
+    server: fact.server,
+    name: fact.name,
+    fingerprint: fact.fingerprint,
+    ...(Object.hasOwn(fact, "isNewItem") ? { isNewItem: fact.isNewItem } : {}),
+    ...(Object.hasOwn(fact, "scan") ? { scan: fact.scan } : {}),
+    ...(Object.hasOwn(fact, "evidence")
+      ? { evidence: snapshotEvidence(fact.evidence) }
+      : {}),
+  });
+}
 
 export interface OrphanSkillFact {
   readonly kind: "skill";
@@ -64,16 +139,44 @@ export function reconcileMixedBeltFacts(
   const orphanFacts: OrphanApprovalFact[] = [];
   const versionMismatches: OrphanApprovalFact[] = [];
   input.skillFacts.forEach((fact, index) => {
-    const entry = Object.freeze({ kind: "skill" as const, index, fact });
     const versions = skillMembers.get(`${fact.repo}\0${fact.path}`);
-    if (!versions) orphanFacts.push(entry);
-    else if (!versions.has(fact.commit)) versionMismatches.push(entry);
+    if (!versions) {
+      orphanFacts.push(
+        Object.freeze({
+          kind: "skill" as const,
+          index,
+          fact: snapshotSkillFact(fact),
+        }),
+      );
+    } else if (!versions.has(fact.commit)) {
+      versionMismatches.push(
+        Object.freeze({
+          kind: "skill" as const,
+          index,
+          fact: snapshotSkillFact(fact),
+        }),
+      );
+    }
   });
   input.toolFacts.forEach((fact, index) => {
-    const entry = Object.freeze({ kind: "tool" as const, index, fact });
     const versions = toolMembers.get(`${fact.server}\0${fact.name}`);
-    if (!versions) orphanFacts.push(entry);
-    else if (!versions.has(fact.fingerprint)) versionMismatches.push(entry);
+    if (!versions) {
+      orphanFacts.push(
+        Object.freeze({
+          kind: "tool" as const,
+          index,
+          fact: snapshotToolFact(fact),
+        }),
+      );
+    } else if (!versions.has(fact.fingerprint)) {
+      versionMismatches.push(
+        Object.freeze({
+          kind: "tool" as const,
+          index,
+          fact: snapshotToolFact(fact),
+        }),
+      );
+    }
   });
 
   return Object.freeze({
