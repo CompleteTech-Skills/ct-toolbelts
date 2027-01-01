@@ -45,6 +45,26 @@ export type SearchAllResult<R> = {
 
 export type StartTimer = (callback: () => void, ms: number) => () => void;
 
+export type ConnectorSearchInput = {
+  text: string;
+  owner?: string;
+  limit?: number;
+  page?: number;
+};
+
+export function copyConnectorSearchInput(
+  input: ConnectorSearchInput,
+): ConnectorSearchInput {
+  if (!isRecord(input) || typeof input.text !== "string") {
+    throw new TypeError("search input must be an object with a text string");
+  }
+  const copy: ConnectorSearchInput = { text: input.text };
+  if (input.owner !== undefined) copy.owner = input.owner;
+  if (input.limit !== undefined) copy.limit = input.limit;
+  if (input.page !== undefined) copy.page = input.page;
+  return copy;
+}
+
 const ERROR_MESSAGE = "Source search failed.";
 const BAD_RESPONSE_MESSAGE = "Source returned an invalid response.";
 const TIMEOUT_MESSAGE = "Source search timed out.";
@@ -117,6 +137,7 @@ export function searchAllSources<I, R>(
     startTimer?: StartTimer;
     signal?: AbortSignal;
     onSource?: (outcome: SourceOutcome<R>) => void;
+    copyInput?: (input: I) => I;
   },
 ): Promise<SearchAllResult<R>> {
   const callerSignal = options.signal;
@@ -135,7 +156,14 @@ export function searchAllSources<I, R>(
   ) {
     throw new TypeError("onSource must be a function");
   }
+  if (
+    options.copyInput !== undefined &&
+    typeof options.copyInput !== "function"
+  ) {
+    throw new TypeError("copyInput must be a function");
+  }
   const onSource = options.onSource;
+  const copyInput = options.copyInput;
 
   const entries: {
     name: string;
@@ -300,9 +328,10 @@ export function searchAllSources<I, R>(
         return;
       }
       try {
+        const sourceInput = copyInput ? copyInput(input) : input;
         Promise.resolve(
           Reflect.apply(entry.search!, entry.target, [
-            input,
+            sourceInput,
             controllers[index]!.signal,
           ]),
         ).then(
