@@ -50,6 +50,10 @@ function proposalItems(plan: LoadPlan): RequestedItem[] | null {
   return null;
 }
 
+function hasValidLimit(limit: number): boolean {
+  return Number.isFinite(limit) && limit > 0;
+}
+
 /** Return null unless both plans belong to the same unanswered belt request. */
 export function smallerLoadRetryComparison(
   input: SmallerLoadRetryComparisonInput,
@@ -60,7 +64,8 @@ export function smallerLoadRetryComparison(
     originalPlan.status !== "waiting" ||
     retryPlan.status === "refused" ||
     !requestMatches(originalWaitingRequest, retryResult.waitingRequest, belt) ||
-    originalPlan.limit !== 75 ||
+    !hasValidLimit(originalPlan.limit) ||
+    (retryPlan.status === "waiting" && !hasValidLimit(retryPlan.limit)) ||
     originalPlan.score.contextCapacity !== retryPlan.score.contextCapacity
   ) {
     return null;
@@ -123,7 +128,9 @@ export function smallerLoadRetryComparison(
 
   const status =
     retryPlan.status === "waiting"
-      ? `Proposed subset still waits at score ${retryPlan.score.display} (limit ${retryPlan.limit}).`
+      ? retryPlan.limit !== originalPlan.limit
+        ? `Proposed subset still waits at score ${retryPlan.score.display} (retry limit ${retryPlan.limit}, different from original limit ${originalPlan.limit}).`
+        : `Proposed subset still waits at score ${retryPlan.score.display} (limit ${retryPlan.limit}).`
       : `Proposed subset score: ${retryPlan.score.display}. This is a proposal only; this view does not mean it loaded.`;
 
   return el(
