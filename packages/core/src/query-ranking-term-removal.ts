@@ -2,14 +2,17 @@ import {
   explainRankingOrder,
   hasEffectiveQueryText,
   queryTermCoverage,
-  searchTermKey,
   type IndexQuery,
   type RankingComparison,
 } from "./index-search.ts";
 import type { IndexEntry } from "./index-entry.ts";
 
 export type RankingTermRemovalEffect =
-  "lead-reversal" | "id-tie" | "lost-match" | "unchanged-order";
+  | "lead-reversal"
+  | "id-tie"
+  | "lost-match"
+  | "unchanged-order"
+  | "not-comparable";
 
 export type RankingTermRemovalRemainder =
   "text" | "filter-only" | "no-eligible-search";
@@ -46,10 +49,7 @@ export function compareRankingTermRemoval(
     hasEffectiveQueryText(filters?.useCase);
 
   const removals = words.map((word): RankingTermRemoval => {
-    const removedKey = searchTermKey(word);
-    const remainingWords = words.filter(
-      (candidate) => searchTermKey(candidate) !== removedKey,
-    );
+    const remainingWords = words.filter((candidate) => candidate !== word);
     const remainingText = remainingWords.join(" ");
     const remainder: RankingTermRemovalRemainder =
       remainingWords.length > 0
@@ -66,7 +66,7 @@ export function compareRankingTermRemoval(
         word,
         remainingText,
         remainder,
-        effect: lostIds.length > 0 ? "lost-match" : "unchanged-order",
+        effect: lostIds.length > 0 ? "lost-match" : "not-comparable",
         lostIds,
       };
     }
@@ -92,7 +92,7 @@ export function compareRankingTermRemoval(
         word,
         remainingText,
         remainder,
-        effect: lostIds.length > 0 ? "lost-match" : "unchanged-order",
+        effect: lostIds.length > 0 ? "lost-match" : "not-comparable",
         lostIds,
       };
     }
@@ -100,10 +100,11 @@ export function compareRankingTermRemoval(
     const effect: RankingTermRemovalEffect =
       comparison.decidedBy === "id"
         ? "id-tie"
-        : baseline !== undefined &&
-            comparison.ordered[0] !== baseline.ordered[0]
-          ? "lead-reversal"
-          : "unchanged-order";
+        : baseline === undefined
+          ? "not-comparable"
+          : comparison.ordered[0] !== baseline.ordered[0]
+            ? "lead-reversal"
+            : "unchanged-order";
     return {
       word,
       remainingText,

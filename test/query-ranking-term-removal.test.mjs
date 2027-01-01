@@ -221,7 +221,7 @@ test("only reports IDs that matched before a query word was removed", () => {
   assert.deepEqual(neverMatched.removals[0].lostIds, ["skill:a"]);
   assert.equal(neverMatched.removals[0].effect, "lost-match");
   assert.deepEqual(neverMatched.removals[1].lostIds, []);
-  assert.equal(neverMatched.removals[1].effect, "unchanged-order");
+  assert.equal(neverMatched.removals[1].effect, "not-comparable");
 });
 
 test("matches fresh full searches when input entries are reordered and IDs are off page", () => {
@@ -268,5 +268,66 @@ test("matches fresh full searches when input entries are reordered and IDs are o
       freshIds.indexOf(removal.comparison.ordered[0]) <
         freshIds.indexOf(removal.comparison.ordered[1]),
     );
+  }
+});
+
+test("does not claim an order when either comparison is unavailable", () => {
+  const entries = [entry({ id: "skill:a", name: "alpha beta" })];
+  for (const missing of ["skill:nope", "skill:unmatched"]) {
+    const candidates = [
+      ...entries,
+      entry({ id: "skill:unmatched", name: "gamma" }),
+    ];
+    const result = compareRankingTermRemoval(
+      candidates,
+      { text: "alpha beta" },
+      "skill:a",
+      missing,
+    );
+    assert.equal(result.baseline, undefined);
+    assert.deepEqual(
+      result.removals.map(({ effect }) => effect),
+      ["not-comparable", "not-comparable"],
+    );
+  }
+  const empty = compareRankingTermRemoval(
+    entries,
+    { text: "alpha" },
+    "skill:x",
+    "skill:y",
+  );
+  assert.equal(empty.removals[0].effect, "not-comparable");
+  assert.deepEqual(empty.removals[0].lostIds, []);
+});
+
+test("removes distinct literal CJK and Thai words independently", () => {
+  for (const [plural, singular] of [
+    ["東京s", "東京"],
+    ["ไทยs", "ไทย"],
+  ]) {
+    const entries = [
+      entry({ id: "skill:a", name: plural }),
+      entry({ id: "skill:b", name: singular }),
+    ];
+    const result = compareRankingTermRemoval(
+      entries,
+      { text: `${plural} ${singular}` },
+      "skill:a",
+      "skill:b",
+    );
+    assert.deepEqual(result.words, [plural, singular]);
+    assert.deepEqual(
+      result.removals.map(({ remainingText }) => remainingText),
+      [singular, plural],
+    );
+    for (const removal of result.removals) {
+      assert.equal(removal.remainder, "text");
+      const ids = allIds(entries, { text: removal.remainingText });
+      assert.deepEqual(
+        removal.lostIds,
+        ["skill:a", "skill:b"].filter((id) => !ids.includes(id)),
+      );
+    }
+    assert.deepEqual(result.removals[0].lostIds, []);
   }
 });
