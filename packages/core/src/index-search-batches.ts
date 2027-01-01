@@ -80,21 +80,38 @@ function collectUnique(values: readonly (string | undefined)[]): string[] {
   return [...unique].sort(compare);
 }
 
+type GroupedResultAccumulator = {
+  merged: MergedListing<SourceListing>;
+  foundOn: Set<string>;
+};
+
 function groupedResults(
   combined: CombinedSearchResults,
 ): MergedListing<SourceListing>[] {
-  const grouped = new Map<string, MergedListing<SourceListing>>();
+  const grouped = new Map<string, GroupedResultAccumulator>();
   for (const merged of combined.results) {
     const identity = listingIdentity(merged);
-    const first = grouped.get(identity);
-    if (first === undefined) {
-      grouped.set(identity, { ...merged, listings: [...merged.listings] });
+    const existing = grouped.get(identity);
+    if (existing === undefined) {
+      const listings: SourceListing[] = [];
+      for (const item of merged.listings) listings.push(item);
+      const foundOn = new Set<string>();
+      for (const site of merged.foundOn) foundOn.add(site);
+      grouped.set(identity, {
+        merged: { ...merged, listings, foundOn: [] },
+        foundOn,
+      });
     } else {
-      first.listings.push(...merged.listings);
-      first.foundOn = [...new Set([...first.foundOn, ...merged.foundOn])];
+      for (const item of merged.listings) existing.merged.listings.push(item);
+      for (const site of merged.foundOn) existing.foundOn.add(site);
     }
   }
-  return [...grouped.values()];
+  const results: MergedListing<SourceListing>[] = [];
+  for (const accumulator of grouped.values()) {
+    accumulator.merged.foundOn = [...accumulator.foundOn];
+    results.push(accumulator.merged);
+  }
+  return results;
 }
 
 function listingIdentity(merged: MergedListing<SourceListing>): string {
