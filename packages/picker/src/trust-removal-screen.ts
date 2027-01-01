@@ -18,6 +18,12 @@ import {
   type ViewNode,
 } from "./picker-view.ts";
 import type { PickerHandlers } from "./picker-server.ts";
+import { previewTrustRemovalObservedVersionImpact } from "./trust-removal-observed-version-impact.ts";
+import {
+  trustRemovalDetailsView,
+  TRUST_INSPECT_CANCEL_ACTION,
+} from "./trust-removal-details.ts";
+export { TRUST_INSPECT_CANCEL_ACTION } from "./trust-removal-details.ts";
 
 export type TrustSettingsStore = {
   read(): Promise<TrustState>;
@@ -25,6 +31,7 @@ export type TrustSettingsStore = {
 };
 
 export const TRUST_REMOVE_ACTION = "trust-remove";
+export const TRUST_INSPECT_ACTION = "trust-inspect";
 export const TRUST_REFRESH_ACTION = "trust-refresh";
 export const TRUST_CANCEL_ACTION = "trust-cancel";
 
@@ -256,6 +263,20 @@ function renderRow(row: TrustRow): ViewNode {
         },
         "Remove",
       ),
+      observedVersions === null
+        ? ""
+        : actionForm(
+            TRUST_INSPECT_ACTION,
+            { key: row.key },
+            el(
+              "button",
+              {
+                type: "submit",
+                "aria-label": `Inspect version impact for ${description}`,
+              },
+              "Inspect version impact",
+            ),
+          ),
     ),
   );
 }
@@ -427,6 +448,33 @@ export function createTrustRemovalScreen(
           );
         }
       },
+      [TRUST_INSPECT_ACTION]: async (values) => {
+        const key = singleValue(values, "key");
+        if (key === null) {
+          return renderCurrent("Choose one saved entry to inspect.", true);
+        }
+        try {
+          const freshSnapshot = await store.read();
+          const preview = previewTrustRemovalObservedVersionImpact(
+            freshSnapshot,
+            key,
+          );
+          if (preview.status === "stale") {
+            return renderCurrent(
+              "That entry is no longer present. The list has been refreshed.",
+              true,
+            );
+          }
+          return renderUpdate(trustRemovalDetailsView(preview, key));
+        } catch {
+          return renderCurrent(
+            "Current settings could not be read. Refresh to try again.",
+            true,
+          );
+        }
+      },
+      [TRUST_INSPECT_CANCEL_ACTION]: async () =>
+        renderCurrent("No changes made."),
       [TRUST_REFRESH_ACTION]: async () =>
         renderCurrent(
           REFRESH_SUCCESS,
