@@ -4,6 +4,7 @@ import {
   decideApproval,
   type ApprovalDecision,
   type ApprovalFacts,
+  type ApprovalOperation,
 } from "./approval-decisions.ts";
 
 export interface ApprovalVersionCoverage {
@@ -13,6 +14,34 @@ export interface ApprovalVersionCoverage {
   readonly explicitApprovalVersion: string | null;
   readonly matchingHistoryVersions: readonly string[];
   readonly operationExplicitlyListed: boolean;
+}
+
+const validOperations: readonly ApprovalOperation[] = [
+  "search",
+  "download",
+  "load",
+  "unload",
+];
+
+function everyPresent<T>(
+  values: readonly T[],
+  predicate: (value: T) => boolean,
+): boolean {
+  for (let index = 0; index < values.length; index += 1) {
+    if (!Object.hasOwn(values, index) || !predicate(values[index]!)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasValidOperations(
+  operations: unknown,
+): operations is readonly ApprovalOperation[] {
+  return (
+    Array.isArray(operations) &&
+    everyPresent(operations, (operation) => validOperations.includes(operation))
+  );
 }
 
 /**
@@ -30,13 +59,17 @@ export function explainApprovalVersionCoverage(
     evidence.scope === facts.scope &&
     evidence.scopeId === facts.scopeId &&
     evidence.setting === facts.setting;
+  const operations =
+    evidence && hasValidOperations(evidence.operations)
+      ? evidence.operations
+      : null;
   const operationCovered =
-    Array.isArray(evidence?.operations) &&
-    (evidence.operations.includes(facts.operation) ||
+    operations !== null &&
+    (operations.includes(facts.operation) ||
       (facts.scan !== "disabled" &&
         facts.setting === "never-ask" &&
         facts.operation === "download" &&
-        evidence.operations.includes("load")));
+        operations.includes("load")));
   const matchingHistoryVersions: string[] = [];
   if (
     inScope &&
@@ -67,9 +100,7 @@ export function explainApprovalVersionCoverage(
       ? evidence.approvedVersion
       : null;
   const operationExplicitlyListed =
-    inScope &&
-    Array.isArray(evidence.operations) &&
-    evidence.operations.includes(facts.operation);
+    inScope && operations !== null && operations.includes(facts.operation);
 
   return Object.freeze({
     decision,
