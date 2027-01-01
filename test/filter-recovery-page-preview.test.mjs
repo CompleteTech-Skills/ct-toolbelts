@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
+import { createFilterPickerActionLoop } from "../packages/picker/src/filter-picker-action-loop.ts";
 import {
   buildFilterRecoveryPagePreview,
   filterRecoveryPagePreviewView,
@@ -51,6 +52,14 @@ function formValues(form) {
     (values[attrs.name] ??= []).push(attrs.value);
   }
   return values;
+}
+
+function valuesForButton(view, id) {
+  const form = elements(view.body, "form").find((form) =>
+    elements(form.children, "button").some((button) => button.attrs.id === id),
+  );
+  assert.ok(form, id);
+  return formValues(form);
 }
 
 // Post each keyboard control as rendered. Compare to every eligible ID, even
@@ -316,6 +325,91 @@ test("filter-only suggestions follow navigation order and keep the remaining tas
   assert.match(html, /0 matches beyond the first page/);
 });
 
+for (const [filter, value] of [
+  ["kind", "tool"],
+  ["category", "other"],
+  ["task", "convert files"],
+]) {
+  test(`removing the only ${filter} filter after zero matches previews the picker's unfiltered pages`, async () => {
+    const entries = [
+      entry("b", { name: "Alpha" }),
+      entry("a", { name: "Zulu" }),
+    ];
+    const index = indexOf(entries);
+    const limit = 1;
+    const loop = createFilterPickerActionLoop({
+      index,
+      limit,
+      skillsById: new Map(),
+      beltsById: new Map(),
+      resolveItems: assert.fail,
+      previewScore: assert.fail,
+    });
+    const submit = loop.actions["filter-index"];
+    const cleared = {
+      action: ["filter-index"],
+      text: [""],
+      task: [""],
+      category: [""],
+      kind: [""],
+    };
+    const filtered = { ...cleared, [filter]: [value] };
+    await submit(filtered);
+    assert.deepEqual(loop.currentSnapshot().rows, []);
+    const preview = buildFilterRecoveryPagePreview(index, {
+      text: "",
+      filters: { [filter]: value },
+      limit,
+    });
+    assert.equal(preview.currentCount, 0);
+    assert.equal(preview.suggestions.length, 1);
+    const [row] = preview.suggestions;
+    assert.equal(row.filter, filter);
+    assert.deepEqual(row.remainingFilters, {});
+    assert.equal(row.total, 2);
+    assert.deepEqual(
+      row.newOnFirstPage.map(({ id, rank }) => [id, rank]),
+      [["a", 1]],
+    );
+    assert.equal(row.beyondFirstPage, 1);
+    assert.equal(row.newBeyondFirstPage, 1);
+    const view = filterRecoveryPagePreviewView(preview);
+    assert.deepEqual(accessibilityProblems(view), []);
+    const html = renderPage(view);
+    assert.match(html, /all indexed items in ID order/i);
+    assert.match(html, /Rank 1\. Zulu/);
+    assert.doesNotMatch(html, /Alpha/);
+    assert.match(
+      view.announcement,
+      /1 new match on the first page\. 1 match beyond the first page \(1 newly visible\)/,
+    );
+
+    const removal = valuesForButton(view, `filter-preview-${filter}`);
+    assert.deepEqual(removal, { action: ["filter-index"] });
+    assert.deepEqual(
+      removal,
+      valuesForButton(loop.currentView(), `remove-filter-${filter}`),
+    );
+    const first = await submit(removal);
+    assert.match(first.announcement, /1 of 2 results, page 1/);
+    assert.deepEqual(
+      loop.currentSnapshot().rows.map(({ id }) => id),
+      ["a"],
+    );
+    const next = await submit(valuesForButton(loop.currentView(), "page-next"));
+    assert.match(next.announcement, /1 of 2 results, page 2/);
+    assert.deepEqual(
+      loop.currentSnapshot().rows.map(({ id }) => id),
+      ["b"],
+    );
+
+    await submit(filtered);
+    const browse = await submit(cleared);
+    assert.match(browse.announcement, /Browse by category/);
+    assert.equal(loop.currentSnapshot(), null);
+  });
+}
+
 test("no ineffective action for a double blocker, unmatched text, empty index, or return to browse", () => {
   const blocked = entry("x", {
     category: marked("other"),
@@ -325,7 +419,8 @@ test("no ineffective action for a double blocker, unmatched text, empty index, o
     [[blocked], query],
     [[entry("y", { kind: marked("tool") })], { ...query, text: "unrelated" }],
     [[], query],
-    [[blocked], { filters: { kind: "skill" } }],
+    [[], { filters: { kind: "skill" } }],
+    [[blocked, entry("y")], { filters: { kind: "skill" } }],
     [[blocked], { text: "Release", filters: { task: "---" } }],
   ]) {
     const index = indexOf(entries);

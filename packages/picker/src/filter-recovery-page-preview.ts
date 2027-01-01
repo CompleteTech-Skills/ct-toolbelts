@@ -95,21 +95,32 @@ export function buildFilterRecoveryPagePreview(
   const eligible = new Set(before.map(({ entry }) => entry.id));
   const suggestions: FilterRemovalPage[] = [];
   for (const filter of active) {
-    // Removing the last filter without text returns to category browse.
-    if (!text && active.length === 1) continue;
     const remainingFilters = { ...filters };
     delete remainingFilters[filter];
-    const { visible } = prepareIndexSearch(entries, {
-      text,
-      filters: remainingFilters,
-      limit,
-    });
+    let total: number;
+    let firstPage: IndexEntry[];
+    if (!text && active.length === 1) {
+      // Only a suggested removal after zero results opens the whole index.
+      // Clearing the form returns to category browse.
+      if (eligible.size) continue;
+      total = entries.length;
+      firstPage = entries
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .slice(0, limit);
+    } else {
+      const { visible } = prepareIndexSearch(entries, {
+        text,
+        filters: remainingFilters,
+        limit,
+      });
+      total = visible.length;
+      firstPage = visible.slice(0, limit).map(({ entry }) => entry);
+    }
     // Filters are conjunctive. Every original match still qualifies, even
     // if a higher ranked new match pushes it onto a later page.
-    const added = visible.length - eligible.size;
+    const added = total - eligible.size;
     if (!added) continue;
-    const firstPage = visible.slice(0, limit);
-    const newOnFirstPage = firstPage.flatMap(({ entry }, position) => {
+    const newOnFirstPage = firstPage.flatMap((entry, position) => {
       const { id, name, kind, category, tasks } = entry;
       return eligible.has(id)
         ? []
@@ -118,9 +129,9 @@ export function buildFilterRecoveryPagePreview(
     suggestions.push({
       filter,
       remainingFilters,
-      total: visible.length,
+      total,
       newOnFirstPage,
-      beyondFirstPage: visible.length - firstPage.length,
+      beyondFirstPage: total - firstPage.length,
       newBeyondFirstPage: added - newOnFirstPage.length,
     });
   }
@@ -193,7 +204,13 @@ function removalSection(
     "section",
     { "aria-labelledby": `${id}-heading` },
     el("h2", { id: `${id}-heading` }, `Without ${label}`),
-    el("p", { id: `${id}-kept` }, `Keep ${list.format(kept)}.`),
+    el(
+      "p",
+      { id: `${id}-kept` },
+      kept.length
+        ? `Keep ${list.format(kept)}.`
+        : "Show all indexed items in ID order.",
+    ),
     el("p", { id: `${id}-counts` }, summary(row)),
     ...(newOnFirstPage.length
       ? [el("ul", { id: detailsId }, ...newOnFirstPage.map(matchItem))]
