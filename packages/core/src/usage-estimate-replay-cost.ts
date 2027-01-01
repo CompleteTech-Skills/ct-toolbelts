@@ -1,5 +1,5 @@
 import {
-  contextUsage,
+  createUsageAccumulator,
   type SeenEvent,
   type UsageItem,
 } from "./estimated-usage.ts";
@@ -141,17 +141,23 @@ export function replayUsageEstimate(input: {
     })
     .sort((left, right) => left.afterEvent - right.afterEvent);
 
+  const accumulator = createUsageAccumulator();
+  let processedEvents = 0;
+
   const snapshots: UsageEstimateSnapshot[] = [];
   let firstDivergence: UsageEstimateSnapshot | null = null;
 
   for (const measurement of orderedMeasurements) {
     const { afterEvent, reported } = measurement;
 
-    const estimated = contextUsage({
-      events: input.events.slice(0, afterEvent),
-    });
+    while (processedEvents < afterEvent) {
+      accumulator.add(input.events[processedEvents]);
+      processedEvents += 1;
+    }
+
+    const estimatedItemsList = accumulator.items();
     const estimatedById = new Map(
-      estimated.items.map((item) => [identityKey(identityOf(item)), item]),
+      estimatedItemsList.map((item) => [identityKey(identityOf(item)), item]),
     );
     const estimatedOnly: UsageIdentity[] = [];
     const reportedOnly: UsageIdentity[] = [];
@@ -258,7 +264,7 @@ export function replayUsageEstimate(input: {
     const snapshot: UsageEstimateSnapshot = {
       afterEvent,
       status,
-      estimatedItems: estimated.items.length,
+      estimatedItems: estimatedItemsList.length,
       reportedItems,
       estimatedOnly,
       reportedOnly,
