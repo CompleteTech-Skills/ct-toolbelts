@@ -89,27 +89,31 @@ export function accountUsageText(
             item.currentText = event.text;
           }
         } else {
-          item.codePoints = countCodePoints(event.text);
+          const currentText = event.text;
+          item.codePoints = countCodePoints(currentText);
           item.lastCodeUnit =
-            event.text.length === 0
+            currentText.length === 0
               ? undefined
-              : event.text.charCodeAt(event.text.length - 1);
-          item.represented = new Set(
-            [...item.represented].filter((fragment) =>
-              event.text!.includes(fragment),
-            ),
-          );
+              : currentText.charCodeAt(currentText.length - 1);
+          const retainedRepresented = new Set<string>();
+          for (const fragment of item.represented) {
+            if (currentText.includes(fragment)) {
+              retainedRepresented.add(fragment);
+            }
+          }
           for (const [part, fragments] of item.parts) {
-            const retained = new Set(
-              [...fragments].filter((fragment) =>
-                event.text!.includes(fragment),
-              ),
-            );
+            const retained = new Set<string>();
+            for (const fragment of fragments) {
+              if (retainedRepresented.has(fragment)) {
+                retained.add(fragment);
+              }
+            }
             if (retained.size === 0) item.parts.delete(part);
             else item.parts.set(part, retained);
           }
-          item.represented.add(event.text);
-          item.currentText = event.text;
+          retainedRepresented.add(currentText);
+          item.represented = retainedRepresented;
+          item.currentText = currentText;
           item.currentOnly = true;
         }
       } else if (event.part !== undefined) {
