@@ -92,26 +92,15 @@ function tableCells(table: ViewElement): Cell[] {
   return result;
 }
 
-function containsHeader(cells: readonly Cell[], data: Cell): boolean {
-  return cells.some((header) => {
-    if (header.node.tag.toLowerCase() !== "th" || header.text === "")
-      return false;
-    const scope = (attribute(header.node, "scope") ?? "").toLowerCase();
-    if (
-      scope === "row" &&
-      header.row === data.row &&
-      header.column < data.column
-    )
-      return true;
-    if (
-      scope === "col" &&
-      header.column === data.column &&
-      header.row < data.row
-    )
-      return true;
-    if (header.row === 0 && header.column === data.column) return true;
-    return false;
-  });
+function recordMin(
+  index: Map<number, number>,
+  key: number,
+  value: number,
+): void {
+  const existing = index.get(key);
+  if (existing === undefined || value < existing) {
+    index.set(key, value);
+  }
 }
 
 function auditTable(
@@ -120,10 +109,22 @@ function auditTable(
 ): PickerTableHeaderProblem[] {
   const cells = tableCells(table);
   const byId = new Map<string, Cell[]>();
+  const firstRowHeaderByRow = new Map<number, number>();
+  const firstColHeaderByColumn = new Map<number, number>();
+
   for (const cell of cells) {
     if (cell.node.tag.toLowerCase() !== "th") continue;
     const id = attribute(cell.node, "id");
     if (id !== undefined) byId.set(id, [...(byId.get(id) ?? []), cell]);
+    if (cell.text === "") continue;
+    const scope = (attribute(cell.node, "scope") ?? "").trim().toLowerCase();
+    if (scope === "row") {
+      recordMin(firstRowHeaderByRow, cell.row, cell.column);
+    } else if (scope === "col") {
+      recordMin(firstColHeaderByColumn, cell.column, cell.row);
+    } else if (scope === "" && cell.row === 0) {
+      recordMin(firstColHeaderByColumn, cell.column, cell.row);
+    }
   }
 
   const problems: PickerTableHeaderProblem[] = [];
@@ -152,7 +153,12 @@ function auditTable(
       }
       continue;
     }
-    if (!containsHeader(cells, cell)) {
+    const rowHeaderColumn = firstRowHeaderByRow.get(cell.row);
+    const colHeaderRow = firstColHeaderByColumn.get(cell.column);
+    const hasHeader =
+      (rowHeaderColumn !== undefined && rowHeaderColumn < cell.column) ||
+      (colHeaderRow !== undefined && colHeaderRow < cell.row);
+    if (!hasHeader) {
       problems.push({
         rule: "table-header",
         message: `${location} has no identifiable row or column heading.`,
