@@ -75,7 +75,14 @@ function referencedText(
   node: ViewElement,
   tag: string,
   content: string,
+  directReference = false,
 ): string {
+  // aria-label wins on a directly referenced target. Embedded controls
+  // contribute their value while their containing label is being collected.
+  if (directReference) {
+    const label = attribute(node, "aria-label")?.trim();
+    if (label) return label;
+  }
   // Embedded controls contribute their value before their own aria-label.
   if (tag === "select") return content;
   if (
@@ -176,9 +183,15 @@ export function auditPickerVisibleLabels(
       );
       const alternative = referencedText(node, tag, content.accessible);
       if (id) {
+        const directAlternative = referencedText(
+          node,
+          tag,
+          content.accessible,
+          true,
+        );
         alternativeById.set(
           id,
-          excluded || alternativeById.has(id) ? undefined : alternative,
+          excluded || alternativeById.has(id) ? undefined : directAlternative,
         );
       }
       // Unselected options can still be referenced independently by ID.

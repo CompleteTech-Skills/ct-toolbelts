@@ -375,9 +375,55 @@ test("uses the default single selection and only selected options in a multi-sel
       el("option", {}, "Orion"),
       el("option", { selected: true, "aria-label": "Luna" }, "Moon"),
     ),
+    "Results",
     "Atlas Luna",
-    "Orion",
   );
+});
+
+test("prefers aria-label on directly referenced controls, with value fallbacks", () => {
+  const picker = view(
+    el(
+      "select",
+      { id: "filter", "aria-label": "Filter mode" },
+      el("option", {}, "All"),
+    ),
+    el("button", { "aria-labelledby": "filter" }, "Filter mode"),
+    el("button", { id: "wrong-select", "aria-labelledby": "filter" }, "All"),
+    el("input", {
+      id: "q",
+      type: "search",
+      "aria-label": "Search",
+      value: "",
+    }),
+    el("button", { id: "wrong-search", "aria-labelledby": "q" }, "Find"),
+    el("input", {
+      id: "t",
+      type: "text",
+      "aria-label": "Query",
+      value: "Orion",
+    }),
+    el("button", { "aria-labelledby": "t" }, "Query"),
+    el("span", { id: "fallback" }, "Fallback"),
+    el("button", { "aria-labelledby": "fallback" }, "Fallback"),
+    el("select", { id: "plain" }, el("option", {}, "Chosen")),
+    el("button", { "aria-labelledby": "plain" }, "Chosen"),
+  );
+  assert.deepEqual(auditPickerVisibleLabels(picker), [
+    {
+      rule: "label-in-name",
+      control: "button#wrong-select",
+      source: "aria-labelledby",
+      visibleText: "All",
+      accessibleName: "Filter mode",
+    },
+    {
+      rule: "label-in-name",
+      control: "button#wrong-search",
+      source: "aria-labelledby",
+      visibleText: "Find",
+      accessibleName: "Search",
+    },
+  ]);
 });
 
 test("uses the last explicit single selection even when the view reuses an option", () => {
