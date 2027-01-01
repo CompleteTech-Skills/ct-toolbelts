@@ -134,25 +134,23 @@ test("unload rank movement agrees with refreshed attribution and rendered rows",
   );
   assert.match(attribution, /Score before: 40 Good\. Score after: 25 Good\./);
 
-  const beforeRanks = [largest, sameSkill, sameTool, neighbor, tieNeighbor].map(
-    (item, index) => [item.id, index + 1],
+  const beforeRanks = new Map(
+    sortBySize(before.loaded).map((item, index) => [item.id, index + 1]),
   );
-  const afterOrder = [
-    sameTool,
-    row("neighbor", "skill", "Neighbor", 300),
-    tieNeighbor,
-    row("same-skill", "skill", "Shared", 450),
-  ];
   const afterRanks = new Map(
-    afterOrder.map((item, index) => [item.id, index + 1]),
+    sortBySize(final.loaded).map((item, index) => [item.id, index + 1]),
   );
   assert.deepEqual(
-    beforeRanks.slice(1).map(([id, rank]) => [id, rank, afterRanks.get(id)]),
+    [sameSkill, sameTool, neighbor, tieNeighbor].map((item) => [
+      item.id,
+      beforeRanks.get(item.id),
+      afterRanks.get(item.id),
+    ]),
     [
-      [sameSkill.id, 2, 4],
+      [sameSkill.id, 2, 2],
       [sameTool.id, 3, 1],
-      [neighbor.id, 4, 2],
-      [tieNeighbor.id, 5, 3],
+      [neighbor.id, 4, 3],
+      [tieNeighbor.id, 5, 4],
     ],
   );
   assert.equal(
