@@ -127,3 +127,56 @@ test("explains a transition through unknown capacity", () => {
   assert.match(change.announcement, /context capacity is unknown/);
   assert.doesNotMatch(change.announcement, /Warning level changed/);
 });
+
+test("shows warning and confirmation details when unknown capacity becomes a strong warning", () => {
+  const unknown = calculateLoadScore({
+    items: [{ kind: "skill", tokens: 30_000, loaded: true, inContext: true }],
+  });
+  const known = score(30_000);
+  const change = compare(unknown, known, {
+    previous: {
+      ...baseOptions,
+      estimate: true,
+      contextBasis: "unknown",
+      contextEstimate: true,
+    },
+  });
+
+  assert.equal(change.currentWarning.level, "strong-warning");
+  assert.match(
+    change.announcement,
+    /Hey bro, slow down\. This may not perform as well as you think\./,
+  );
+  assert.match(
+    change.announcement,
+    /A confirmation click is required before loading\./,
+  );
+  assert.match(
+    rendered(change),
+    /Hey bro, slow down\. This may not perform as well as you think\./,
+  );
+  assert.match(
+    rendered(change),
+    /A confirmation click is required before loading\./,
+  );
+});
+
+test("says estimate details no longer apply when an estimate note is removed", () => {
+  const estimatedOptions = {
+    ...baseOptions,
+    estimate: true,
+    contextBasis: "user-setting",
+    contextEstimate: true,
+  };
+  const change = compare(score(30_000), score(30_000), {
+    previous: estimatedOptions,
+    current: baseOptions,
+  });
+
+  assert.match(change.announcement, /Estimate details no longer apply\./);
+  assert.doesNotMatch(
+    change.announcement,
+    /Estimate details are now reported\./,
+  );
+  assert.match(rendered(change), /Estimate details no longer apply\./);
+});

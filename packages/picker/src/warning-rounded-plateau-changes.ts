@@ -67,12 +67,15 @@ export function describeWarningRoundedPlateauChange(
     previousWarning.level !== null &&
     currentWarning.level !== null &&
     !sameLevel;
+  const showWarningDetails =
+    currentWarning.level !== null &&
+    (levelTransition || previousWarning.level === null);
   const details = detailChanges(input.previous, input.current);
   const estimateChanged = previousWarning.note !== currentWarning.note;
   if (estimateChanged) {
     details.push(
       currentWarning.note === null
-        ? "Estimate details are now reported."
+        ? "Estimate details no longer apply."
         : previousWarning.note === null
           ? currentWarning.note
           : `Estimate details changed: ${currentWarning.note}`,
@@ -92,7 +95,7 @@ export function describeWarningRoundedPlateauChange(
     summary = `Displayed score changed from ${previousWarning.score} to ${currentWarning.score}; warning level is ${currentWarning.label}.`;
   }
 
-  const announcement = levelTransition
+  const announcement = showWarningDetails
     ? [
         summary,
         ...warningDetails(currentWarning),
@@ -113,7 +116,7 @@ export function describeWarningRoundedPlateauChange(
     children.push(
       el("ul", {}, ...details.map((detail) => el("li", {}, detail))),
     );
-  if (levelTransition) {
+  if (showWarningDetails) {
     for (const detail of warningDetails(currentWarning)) {
       children.push(el("p", {}, detail));
     }
