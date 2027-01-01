@@ -50,16 +50,15 @@ function compareFieldArrays(
   return 0;
 }
 
-// Sort preserved data by its contents, rather than property insertion order.
-function dataKey(value: unknown, ancestors = new Set<object>()): string {
-  if (value === null) return "null";
+type DataKey = string | DataKey[];
+
+// Store one tagged tree so nested values are not escaped again at each level.
+function dataKey(value: unknown, ancestors = new Set<object>()): DataKey {
+  if (value === null) return ["null"];
   if (typeof value === "function" || typeof value === "symbol")
     throw new TypeError("Unsupported preserved listing data");
   if (typeof value !== "object")
-    return JSON.stringify([
-      typeof value,
-      Object.is(value, -0) ? "-0" : String(value),
-    ]);
+    return [typeof value, Object.is(value, -0) ? "-0" : String(value)];
   if (ancestors.has(value)) throw new TypeError("Circular listing data");
   const prototype = Object.getPrototypeOf(value) as unknown;
   const names = Reflect.ownKeys(value);
@@ -67,7 +66,7 @@ function dataKey(value: unknown, ancestors = new Set<object>()): string {
     throw new TypeError("Unsupported preserved listing data");
   if (prototype === Date.prototype) {
     if (names.length !== 0) throw new TypeError("Unsupported Date properties");
-    return JSON.stringify(["date", String(Date.prototype.getTime.call(value))]);
+    return ["date", String(Date.prototype.getTime.call(value))];
   }
   const array = Array.isArray(value);
   if (
@@ -87,22 +86,30 @@ function dataKey(value: unknown, ancestors = new Set<object>()): string {
       throw new TypeError("Unsupported preserved listing property");
   }
   ancestors.add(value);
-  const result = array
-    ? JSON.stringify([
-        "array",
-        value.map((item: unknown) => dataKey(item, ancestors)),
-      ])
-    : JSON.stringify([
+  const result: DataKey = array
+    ? ["array", ...value.map((item: unknown) => dataKey(item, ancestors))]
+    : [
         prototype === null ? "null-prototype object" : "object",
-        properties
+        ...properties
           .sort(compare)
-          .map((name) => [
+          .flatMap((name) => [
             name,
             dataKey((value as Record<string, unknown>)[name], ancestors),
           ]),
-      ]);
+      ];
   ancestors.delete(value);
   return result;
+}
+
+function compareDataKeys(left: DataKey, right: DataKey): number {
+  if (typeof left === "string")
+    return typeof right === "string" ? compare(left, right) : -1;
+  if (typeof right === "string") return 1;
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    const order = compareDataKeys(left[index]!, right[index]!);
+    if (order !== 0) return order;
+  }
+  return left.length - right.length;
 }
 
 function stableId(value: string): string {
@@ -321,7 +328,7 @@ export function mergeListings<L extends MergeableListing>(
       .sort(
         (left, right) =>
           compareFieldArrays(fieldsByIndex[left]!, fieldsByIndex[right]!) ||
-          compare(dataKeys[left]!, dataKeys[right]!),
+          compareDataKeys(dataKeys[left]!, dataKeys[right]!),
       );
     const sortedListings = sortedIndices.map((index) => listings[index]!);
     const sortedFields = sortedIndices.map((index) => fieldsByIndex[index]!);
@@ -352,7 +359,7 @@ export function mergeListings<L extends MergeableListing>(
     return {
       signature,
       fields: sortedFields,
-      data: JSON.stringify(sortedIndices.map((index) => dataKeys[index]!)),
+      data: sortedIndices.map((index) => dataKeys[index]!),
       value: {
         id: stableId(signature),
         name,
@@ -369,7 +376,7 @@ export function mergeListings<L extends MergeableListing>(
       const order = compareFieldArrays(a[index]!, b[index]!);
       if (order !== 0) return order;
     }
-    return a.length - b.length || compare(left.data, right.data);
+    return a.length - b.length || compareDataKeys(left.data, right.data);
   });
   const usedIds = new Map<string, number>();
   return merged.map(({ value }) => {

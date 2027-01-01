@@ -326,17 +326,20 @@ async function readLinkBytes(
 
   for (let redirects = 0; ; redirects++) {
     let response: Response;
+    let request: Promise<Response> | undefined;
     try {
-      response = await raceAbort(
-        deps.fetch(currentUrl.href, {
-          redirect: "manual",
-          credentials: "omit",
-          signal: deadline.signal,
-        }),
-        deadline.signal,
-      );
+      request = deps.fetch(currentUrl.href, {
+        redirect: "manual",
+        credentials: "omit",
+        signal: deadline.signal,
+      });
+      response = await raceAbort(request, deadline.signal);
     } catch (error) {
       if (error === ABORTED || deadline.signal.aborted) {
+        void request?.then(
+          (lateResponse) => cancelBody(lateResponse.body),
+          () => {},
+        );
         return { ok: false, result: abortResult(deadline) };
       }
       return {
@@ -347,6 +350,9 @@ async function readLinkBytes(
 
     if (REDIRECT_STATUSES.has(response.status)) {
       await cancelBody(response.body);
+      if (deadline.signal.aborted) {
+        return { ok: false, result: abortResult(deadline) };
+      }
       if (redirects >= MAX_REDIRECTS) {
         return {
           ok: false,
