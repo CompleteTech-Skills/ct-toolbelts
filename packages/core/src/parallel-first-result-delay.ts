@@ -138,7 +138,17 @@ export function summarizeParallelFirstResultDelay<R>(
     const arrivals = new Map(
       timing.arrivals.map((arrival) => [arrival.page, arrival.at]),
     );
-    for (const step of source.steps) {
+    let stepsInOrder = source.steps;
+    for (let index = 1; index < source.steps.length; index += 1) {
+      if (source.steps[index].page < source.steps[index - 1].page) {
+        stepsInOrder = [...source.steps].sort(
+          (left, right) => left.page - right.page,
+        );
+        break;
+      }
+    }
+    let previousPageAt: number | undefined;
+    for (const step of stepsInOrder) {
       const at = arrivals.get(step.page);
       if (at === undefined) {
         missingTimingSources.push(source.source);
@@ -150,6 +160,12 @@ export function summarizeParallelFirstResultDelay<R>(
           `Page arrival follows terminal time for ${source.source}.`,
         );
       }
+      if (previousPageAt !== undefined && at < previousPageAt) {
+        throw new RangeError(
+          `Page arrival precedes earlier page arrival for ${source.source}.`,
+        );
+      }
+      previousPageAt = at;
       if (step.newResultCount > 0)
         usable.push({ source: source.source, page: step.page, at });
     }

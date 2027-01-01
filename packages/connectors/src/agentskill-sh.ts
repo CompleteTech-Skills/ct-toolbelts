@@ -109,8 +109,9 @@ export function createAgentskillShConnector(options: {
           candidate.repo =
             `github.com/${item.githubOwner}/${item.githubRepo}`.toLowerCase();
           if (typeof item.githubPath === "string") {
-            const path = item.githubPath.replace(/(?:^|\/)SKILL\.md$/i, "");
-            candidate.path = path || ".";
+            candidate.path = /^SKILL\.md$/i.test(item.githubPath)
+              ? "."
+              : item.githubPath.replace(/\/SKILL\.md$/i, "");
           }
         }
         const scores: { label: string; value: number; max?: number }[] = [];

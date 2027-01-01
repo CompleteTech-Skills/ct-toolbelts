@@ -60,19 +60,42 @@ function memoryStore(pins: readonly SavedPin[]): PinStore {
   });
 }
 
-function sameProject(a: string | null, b: string | null): boolean {
-  if (a === null || b === null) return a === b;
-  return process.platform === "win32"
-    ? a.toLowerCase() === b.toLowerCase()
-    : a === b;
+// The store and the requested sessions both supply resolved paths.
+function projectKey(project: string | null): string | null {
+  return project !== null && process.platform === "win32"
+    ? project.toLowerCase()
+    : project;
 }
 
-function samePin(a: SavedPin, b: SavedPin): boolean {
-  return (
-    a.belt === b.belt &&
-    a.agent === b.agent &&
-    sameProject(a.project, b.project)
-  );
+function indexPins(pins: readonly SavedPin[], belt?: string) {
+  const byAgent = new Map<PinAgent, Map<string | null, number[]>>();
+  for (const [position, pin] of pins.entries()) {
+    if (belt !== undefined && pin.belt !== belt) continue;
+    let scopes = byAgent.get(pin.agent);
+    if (!scopes) {
+      scopes = new Map();
+      byAgent.set(pin.agent, scopes);
+    }
+    const key = projectKey(pin.project);
+    const positions = scopes.get(key);
+    if (positions) positions.push(position);
+    else scopes.set(key, [position]);
+  }
+
+  // Merge the two ordered lists so a project pin can precede a global pin.
+  return function* applicable(agent: PinAgent, project: string | null) {
+    const scopes = byAgent.get(agent);
+    if (!scopes) return;
+    const global = scopes.get(null) ?? [];
+    const local =
+      project === null ? [] : (scopes.get(projectKey(project)) ?? []);
+    let i = 0;
+    for (const position of local) {
+      while (i < global.length && global[i] < position) yield pins[global[i++]];
+      yield pins[position];
+    }
+    while (i < global.length) yield pins[global[i++]];
+  };
 }
 
 /** Preview a sequence of pin removals against a private in-memory pin store. */
@@ -85,13 +108,21 @@ export async function previewPinRemovalSequence(
     typeof input.belt !== "string" ||
     !Array.isArray(input.agents) ||
     !Array.isArray(input.projects) ||
-    !Array.isArray(input.removals) ||
-    input.agents.length === 0 ||
-    new Set(input.agents).size !== input.agents.length ||
-    input.agents.some(
+    !Array.isArray(input.removals)
+  ) {
+    throw new TypeError("Pin removal sequence input is invalid");
+  }
+
+  // Validate every requested session, including holes in sparse arrays.
+  const agents = [...input.agents];
+  const paths = [...input.projects];
+  if (
+    agents.length === 0 ||
+    new Set(agents).size !== agents.length ||
+    agents.some(
       (agent) => !["claude-code", "codex", "antigravity", "pi"].includes(agent),
     ) ||
-    input.projects.some(
+    paths.some(
       (project) =>
         typeof project !== "string" ||
         project.includes("\0") ||
@@ -106,79 +137,62 @@ export async function previewPinRemovalSequence(
 
   const store = input.store;
   const belt = input.belt;
-  const agents = [...input.agents];
-  const projects = input.projects.map((path) => resolve(path));
+  const projects = [null, ...new Set(paths.map((path) => resolve(path)))];
   const removals = input.removals.map((pin) => ({
     belt: pin.belt,
     agent: pin.agent,
     project: pin.project,
   }));
 
-  const original = await store.list();
-  const simulated = memoryStore(original);
+  const simulated = memoryStore(await store.list());
+  let inventory = await simulated.list();
+  let suppliers = indexPins(inventory, belt);
+
+  function sessionStep(
+    agent: PinAgent,
+    project: string | null,
+    step: number,
+  ): PinRemovalSessionStep {
+    const suppliedBy = Array.from(suppliers(agent, project), (pin) => ({
+      ...pin,
+    }));
+    return { step, available: suppliedBy.length > 0, suppliedBy };
+  }
+
   const sessions: PinRemovalSession[] = [];
   for (const agent of agents) {
-    for (const project of [null, ...new Set(projects)]) {
-      const belts = await simulated.forSession(agent, project);
-      const available = belts.includes(belt);
+    for (const project of projects) {
+      const initial = sessionStep(agent, project, 0);
       sessions.push({
         agent,
         project,
-        initiallyAvailable: available,
+        initiallyAvailable: initial.available,
         firstMissingStep: null,
-        steps: [
-          {
-            step: 0,
-            available,
-            suppliedBy: original
-              .filter(
-                (pin) =>
-                  pin.belt === belt &&
-                  pin.agent === agent &&
-                  (pin.project === null || sameProject(pin.project, project)),
-              )
-              .map((pin) => ({ ...pin })),
-          },
-        ],
+        steps: [initial],
       });
     }
   }
 
   const steps: PinRemovalSequenceStep[] = [];
   for (const [index, selection] of removals.entries()) {
-    const before = await Promise.all(
-      sessions.map(async (session) =>
-        (await simulated.forSession(session.agent, session.project)).includes(
-          belt,
-        ),
-      ),
-    );
     const removed = await simulated.unpin(selection);
-    const remaining = await simulated.list();
+    if (removed) {
+      inventory = await simulated.list();
+      suppliers = indexPins(inventory, belt);
+    }
+    const step = index + 1;
     const lostSessions: PinRemovalSequenceStep["lostSessions"] = [];
-    for (const [sessionIndex, session] of sessions.entries()) {
-      const belts = await simulated.forSession(session.agent, session.project);
-      const available = belts.includes(belt);
-      if (before[sessionIndex] && !available) {
-        lostSessions.push({ agent: session.agent, project: session.project });
-        session.firstMissingStep ??= index + 1;
+    for (const session of sessions) {
+      const { agent, project } = session;
+      const next = sessionStep(agent, project, step);
+      if (session.steps[index].available && !next.available) {
+        lostSessions.push({ agent, project });
+        session.firstMissingStep ??= step;
       }
-      session.steps.push({
-        step: index + 1,
-        available,
-        suppliedBy: remaining
-          .filter(
-            (pin) =>
-              pin.belt === belt &&
-              pin.agent === session.agent &&
-              (pin.project === null ||
-                sameProject(pin.project, session.project)),
-          )
-          .map((pin) => ({ ...pin })),
-      });
+      session.steps.push(next);
     }
     steps.push({
-      step: index + 1,
+      step,
       selection: { ...selection },
       removed,
       redundant: lostSessions.length === 0,
@@ -186,12 +200,11 @@ export async function previewPinRemovalSequence(
     });
   }
 
-  const finalCoverage = await Promise.all(
-    sessions.map(async ({ agent, project }) => ({
-      agent,
-      project,
-      belts: await simulated.forSession(agent, project),
-    })),
-  );
+  const remaining = indexPins(inventory);
+  const finalCoverage = sessions.map(({ agent, project }) => {
+    const belts = new Set<string>();
+    for (const pin of remaining(agent, project)) belts.add(pin.belt);
+    return { agent, project, belts: [...belts] };
+  });
   return { sessions, steps, finalCoverage };
 }

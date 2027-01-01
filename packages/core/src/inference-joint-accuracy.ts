@@ -10,6 +10,8 @@ export type JointAccuracyExample = {
 
 export type JointAccuracyField = "category" | "tasks" | "useCases";
 
+type FailureCombination = { fields: JointAccuracyField[]; count: number };
+
 export type JointAccuracyRow = {
   id: string;
   eligibleFields: JointAccuracyField[];
@@ -35,7 +37,7 @@ export type InferenceJointAccuracy = {
   };
   fieldMetrics: ReturnType<typeof measureInference>;
   rows: JointAccuracyRow[];
-  failureCombinations: { fields: JointAccuracyField[]; count: number }[];
+  failureCombinations: FailureCombination[];
 };
 
 const fields = ["category", "tasks", "useCases"] as const;
@@ -55,16 +57,8 @@ function emptyMetrics(): ReturnType<typeof measureInference> {
 export function measureInferenceJointAccuracy(
   examples: readonly JointAccuracyExample[],
 ): InferenceJointAccuracy {
-  const fieldExamples: JointAccuracyExample[] = examples.map((example) => {
-    const eligible: JointAccuracyExample = { ...example };
-    for (const field of fields) {
-      if (example.entry[field]?.origin === "stated") delete eligible[field];
-    }
-    return eligible;
-  });
-
-  const fieldMetrics =
-    examples.length === 0 ? emptyMetrics() : measureInference(fieldExamples);
+  const fieldMetrics = emptyMetrics();
+  const combinations = new Map<string, FailureCombination>();
   const totals = {
     rows: examples.length,
     eligibleRows: 0,
@@ -77,19 +71,39 @@ export function measureInferenceJointAccuracy(
     wrongFields: 0,
     abstainedFields: 0,
   };
-  const rows: JointAccuracyRow[] = examples.map((example, index) => {
-    const metrics = measureInference([fieldExamples[index]!]);
-    const eligibleFields = fields.filter(
-      (field) =>
-        example[field] !== undefined &&
-        example.entry[field]?.origin !== "stated",
-    );
-    const wrongFields = eligibleFields.filter(
-      (field) => metrics[field].wrong > 0,
-    );
-    const abstainedFields = eligibleFields.filter(
-      (field) => metrics[field].leftEmpty > 0,
-    );
+  const rows: JointAccuracyRow[] = examples.map((example) => {
+    const eligible = { ...example };
+    for (const field of fields) {
+      if (eligible.entry[field]?.origin === "stated") delete eligible[field];
+    }
+
+    const metrics = measureInference([eligible]);
+    const eligibleFields: JointAccuracyField[] = [];
+    const wrongFields: JointAccuracyField[] = [];
+    const abstainedFields: JointAccuracyField[] = [];
+    const failed: JointAccuracyField[] = [];
+    for (const field of fields) {
+      const { correct, wrong, leftEmpty, unlabelled } = metrics[field];
+      const aggregate = fieldMetrics[field];
+      aggregate.correct += correct;
+      aggregate.wrong += wrong;
+      aggregate.leftEmpty += leftEmpty;
+      aggregate.unlabelled += unlabelled;
+
+      if (unlabelled) continue;
+      eligibleFields.push(field);
+      if (wrong) wrongFields.push(field);
+      if (leftEmpty) abstainedFields.push(field);
+      if (wrong || leftEmpty) failed.push(field);
+    }
+
+    if (failed.length > 0) {
+      const key = failed.join(",");
+      const existing = combinations.get(key);
+      if (existing) existing.count++;
+      else combinations.set(key, { fields: failed, count: 1 });
+    }
+
     const outcome: JointAccuracyRow["outcome"] =
       eligibleFields.length === 0
         ? "no-eligible-fields"
@@ -100,8 +114,7 @@ export function measureInferenceJointAccuracy(
             : "exact";
 
     totals.eligibleFields += eligibleFields.length;
-    totals.correctFields +=
-      eligibleFields.length - wrongFields.length - abstainedFields.length;
+    totals.correctFields += eligibleFields.length - failed.length;
     totals.wrongFields += wrongFields.length;
     totals.abstainedFields += abstainedFields.length;
     if (eligibleFields.length === 0) totals.zeroEligibleRows++;
@@ -111,40 +124,26 @@ export function measureInferenceJointAccuracy(
     else if (outcome === "only-abstentions") totals.onlyAbstentionRows++;
 
     return {
-      id: example.entry.id,
-      eligibleFields: [...eligibleFields],
+      id: eligible.entry.id,
+      eligibleFields,
       eligibleFieldCount: eligibleFields.length,
       outcome,
-      wrongFields: [...wrongFields],
-      abstainedFields: [...abstainedFields],
+      wrongFields,
+      abstainedFields,
     };
   });
-
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    const failed = fields.filter(
-      (field) =>
-        row.wrongFields.includes(field) || row.abstainedFields.includes(field),
-    );
-    if (failed.length === 0) continue;
-    const key = JSON.stringify(failed);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
 
   return {
     totals,
     fieldMetrics,
     rows,
-    failureCombinations: [...counts]
-      .map(([key, count]) => ({
-        fields: JSON.parse(key) as JointAccuracyField[],
-        count,
-      }))
+    failureCombinations: [...combinations]
       .sort(
-        (a, b) =>
+        ([keyA, a], [keyB, b]) =>
           b.count - a.count ||
           a.fields.length - b.fields.length ||
-          JSON.stringify(a.fields).localeCompare(JSON.stringify(b.fields)),
-      ),
+          (keyA < keyB ? -1 : keyA > keyB ? 1 : 0),
+      )
+      .map(([, combination]) => combination),
   };
 }

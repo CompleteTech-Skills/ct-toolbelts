@@ -20,11 +20,9 @@ const agents: readonly PinAgent[] = [
   "pi",
 ];
 
-function sameProject(a: string | null, b: string | null): boolean {
-  if (a === null || b === null) return a === b;
-  return process.platform === "win32"
-    ? a.toLowerCase() === b.toLowerCase()
-    : a === b;
+function projectKey(path: string): string {
+  const normalized = resolve(path);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
 function scopeText(projectPin: boolean, everySessionPin: boolean): string {
@@ -36,73 +34,73 @@ function scopeText(projectPin: boolean, everySessionPin: boolean): string {
 
 /** Compare one belt's effective pin across the supplied agent/project sessions. */
 export async function pinSessionComparisonGrid(
-  store: PinStore,
+  store: Pick<PinStore, "list">,
   input: PinSessionComparisonInput,
 ): Promise<PickerView> {
   if (!input || typeof input !== "object" || typeof input.belt !== "string") {
     throw new TypeError("Pin comparison input is invalid");
   }
-  if (
-    !Array.isArray(input.agents) ||
-    input.agents.some((agent) => !agents.includes(agent)) ||
-    new Set(input.agents).size !== input.agents.length ||
-    !Array.isArray(input.projects) ||
-    input.projects.some(
-      (project) =>
-        !project ||
-        typeof project.label !== "string" ||
-        typeof project.path !== "string" ||
-        !isAbsolute(project.path),
-    )
-  ) {
+  if (!Array.isArray(input.agents) || !Array.isArray(input.projects)) {
     throw new TypeError("Pin comparison sessions are invalid");
   }
 
-  const saved = await store.list();
-  const beltPins = saved.filter((pin) => pin.belt === input.belt);
-  const sessions: Array<{
-    agent: PinAgent;
-    project: PinComparisonProject | null;
-  }> = [];
+  const { belt } = input;
+  const scopesByAgent = new Map<PinAgent, Set<string | null>>();
   for (const agent of input.agents) {
-    sessions.push({ agent, project: null });
-    for (const project of input.projects) sessions.push({ agent, project });
+    if (!agents.includes(agent) || scopesByAgent.has(agent)) {
+      throw new TypeError("Pin comparison sessions are invalid");
+    }
+    scopesByAgent.set(agent, new Set());
+  }
+
+  const projects: { label: string; key: string | null }[] = [
+    { label: "No project", key: null },
+  ];
+  for (const project of input.projects) {
+    if (
+      !project ||
+      typeof project.label !== "string" ||
+      typeof project.path !== "string" ||
+      project.path.includes("\0") ||
+      !isAbsolute(project.path)
+    ) {
+      throw new TypeError("Pin comparison sessions are invalid");
+    }
+    projects.push({
+      label: `${project.label} — ${project.path}`,
+      key: projectKey(project.path),
+    });
+  }
+
+  for (const pin of await store.list()) {
+    if (pin.belt !== belt) continue;
+    scopesByAgent
+      .get(pin.agent)
+      ?.add(pin.project === null ? null : projectKey(pin.project));
   }
 
   const rows: ViewNode[] = [];
   let found = false;
-  for (const session of sessions) {
-    const effective = (
-      await store.forSession(session.agent, session.project?.path ?? null)
-    ).includes(input.belt);
-    const projectPin =
-      session.project !== null &&
-      beltPins.some(
-        (pin) =>
-          pin.agent === session.agent &&
-          sameProject(pin.project, resolve(session.project!.path)),
+  for (const [agent, scopes] of scopesByAgent) {
+    const everySessionPin = scopes.has(null);
+    for (const { label, key } of projects) {
+      const projectPin = key !== null && scopes.has(key);
+      const effective = projectPin || everySessionPin;
+      if (effective) found = true;
+      rows.push(
+        el(
+          "tr",
+          {},
+          el("th", { scope: "row" }, label),
+          el("td", {}, agent),
+          el("td", {}, effective ? belt : "—"),
+          el("td", {}, scopeText(projectPin, everySessionPin)),
+        ),
       );
-    const everySessionPin = beltPins.some(
-      (pin) => pin.agent === session.agent && pin.project === null,
-    );
-    if (effective) found = true;
-    const projectLabel =
-      session.project === null
-        ? "No project"
-        : `${session.project.label} — ${session.project.path}`;
-    rows.push(
-      el(
-        "tr",
-        {},
-        el("th", { scope: "row" }, projectLabel),
-        el("td", {}, session.agent),
-        el("td", {}, effective ? input.belt : "—"),
-        el("td", {}, scopeText(projectPin, everySessionPin)),
-      ),
-    );
+    }
   }
 
-  const body: ViewNode[] = [el("p", {}, `Pin coverage for ${input.belt}.`)];
+  const body: ViewNode[] = [el("p", {}, `Pin coverage for ${belt}.`)];
   if (!found) {
     body.push(
       el(

@@ -152,33 +152,16 @@ function lookupOrigin(
   return { repo, path };
 }
 
-/**
- * Build LoadedSkill inputs for chooseAuthor from local command history and
- * currently supplied skill metadata.
- *
- * Each qualifying user skill load event is matched to the repository and path
- * known at that command, keeping separate histories when the same display name
- * refers to different skills over time. Belt records themselves, automatic
- * reloads, non-load events, and unresolved identities are ignored. Visibility
- * and eligibility facts from metadata are passed through unchanged.
- */
-export function buildAuthorLoadedSkills(o: {
-  history: readonly AuthorHistoryCommand[];
-  metadata: readonly AuthorSkillMetadata[];
-}): LoadedSkill[] {
-  if (!o || typeof o !== "object") {
-    throw new TypeError("Input must be an object.");
-  }
-  if (!Array.isArray(o.history)) {
-    throw new TypeError("Command history must be an array.");
-  }
-  const metadataByKey = indexMetadata(o.metadata);
+function collectAuthorLoadedSkills(
+  history: readonly AuthorHistoryCommand[],
+  metadataByKey: Map<string, AuthorSkillMetadata>,
+): LoadedSkill[] {
   const counts = new Map<
     string,
     { repo: string; path: string; loads: number }
   >();
 
-  for (const command of o.history) {
+  for (const command of history) {
     if (!command || typeof command !== "object" || Array.isArray(command)) {
       throw new TypeError("Command history entry must be an object.");
     }
@@ -238,6 +221,30 @@ export function buildAuthorLoadedSkills(o: {
 }
 
 /**
+ * Build LoadedSkill inputs for chooseAuthor from local command history and
+ * currently supplied skill metadata.
+ *
+ * Each qualifying user skill load event is matched to the repository and path
+ * known at that command, keeping separate histories when the same display name
+ * refers to different skills over time. Belt records themselves, automatic
+ * reloads, non-load events, and unresolved identities are ignored. Visibility
+ * and eligibility facts from metadata are passed through unchanged.
+ */
+export function buildAuthorLoadedSkills(o: {
+  history: readonly AuthorHistoryCommand[];
+  metadata: readonly AuthorSkillMetadata[];
+}): LoadedSkill[] {
+  if (!o || typeof o !== "object") {
+    throw new TypeError("Input must be an object.");
+  }
+  if (!Array.isArray(o.history)) {
+    throw new TypeError("Command history must be an array.");
+  }
+  const metadataByKey = indexMetadata(o.metadata);
+  return collectAuthorLoadedSkills(o.history, metadataByKey);
+}
+
+/**
  * Derive LoadedSkill inputs from local command history and supplied metadata,
  * then delegate author selection to chooseAuthor without altering eligibility.
  */
@@ -248,10 +255,22 @@ export function chooseAuthorFromHistory(o: {
   notNow: readonly string[];
   ownOrganizations: readonly OwnOrganization[];
 }): AuthorChoice | null {
-  const skills = buildAuthorLoadedSkills({
-    history: o.history,
-    metadata: o.metadata,
-  });
+  if (!o || typeof o !== "object") {
+    throw new TypeError("Input must be an object.");
+  }
+  if (!Array.isArray(o.history)) {
+    throw new TypeError("Command history must be an array.");
+  }
+  const metadataByKey = indexMetadata(o.metadata);
+  const nonPublicRepos = new Set<string>();
+  for (const meta of metadataByKey.values()) {
+    if (meta.visibility !== "public") {
+      nonPublicRepos.add(meta.repo);
+    }
+  }
+  const skills = collectAuthorLoadedSkills(o.history, metadataByKey).filter(
+    (skill) => !nonPublicRepos.has(skill.repo),
+  );
   return chooseAuthor({
     skills,
     starred: o.starred,
