@@ -1,45 +1,48 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { resolvePublisherCommitFacts } from "../packages/core/src/publisher-commit-facts.ts";
 import { previewTrustCoverage } from "../packages/picker/src/trust-coverage-preview.ts";
 import { trustTargetFromPublisher } from "../packages/picker/src/trust-target-from-publisher.ts";
 import { readTrustScopeSelection } from "../packages/picker/src/trust-scope-review.ts";
 
 const repo = "github.com/acme/skills";
 const commit = "a".repeat(40);
+const tip = "b".repeat(40);
+const providers = [
+  {
+    id: "acme",
+    name: "Acme",
+    organization: "acme",
+    organizationId: 101,
+  },
+  {
+    id: "acme-mirror",
+    name: "Acme Mirror",
+    organization: "acme-mirror",
+    organizationId: 202,
+  },
+];
 
-function ownershipFacts(repository, revision, providerId = "acme") {
-  return {
-    identity: {
-      status: "official",
-      provider: {
-        id: providerId,
-        name: "Acme",
-        organization: providerId,
-        organizationId: 101,
-      },
-      repository,
-      movedFrom: null,
-    },
-    membership: {
-      status: "verified",
+async function ownershipFacts(repository, revision, owner, provider) {
+  return resolvePublisherCommitFacts(
+    { repo: repository, commit: revision, provider },
+    async () => ({
+      status: "found",
+      fullName: `${owner}/skills`,
+      owner,
+      ownerId: owner === "acme" ? 101 : owner === "acme-mirror" ? 202 : 303,
+      ownerKind: "organization",
+    }),
+    {
       repository,
       commit: revision,
-      branch: "main",
-      tip: "b".repeat(40),
+      membership: { status: "member", branch: "main", tip },
     },
-    movedFrom: null,
-    repository,
-    commit: revision,
-    trustedItemFacts: {
-      publisher: { status: "official", providerId },
-      commitOnDefaultBranch: true,
-    },
-    reasons: [],
-    grantsTrust: false,
-  };
+    providers,
+  );
 }
 
-function coverageListing(listingId, skillName, skillPath, sources, publisher) {
+function coverageListing(listingId, skillName, skillPath, sources, facts) {
   return {
     listingId,
     skillId: `${repo}:${skillPath}/SKILL.md`,
@@ -47,14 +50,14 @@ function coverageListing(listingId, skillName, skillPath, sources, publisher) {
     repo,
     path: skillPath,
     version: "1.0.0",
-    publisher,
-    commitOnDefaultBranch: true,
+    publisher: facts.trustedItemFacts.publisher,
+    commitOnDefaultBranch: facts.trustedItemFacts.commitOnDefaultBranch,
     sources,
     scan: "passed",
   };
 }
 
-test("publisher review proposals flow into provider and selected-source previews", () => {
+test("publisher review proposals flow into provider and selected-source previews", async () => {
   const skillId = `${repo}:skills/helper/SKILL.md`;
   const target = trustTargetFromPublisher({
     reviewId: "publisher-preview-review",
@@ -66,14 +69,14 @@ test("publisher review proposals flow into provider and selected-source previews
         repo,
         path: "skills/helper",
         commit,
-        facts: ownershipFacts(repo, commit),
+        facts: await ownershipFacts(repo, commit, "acme", "acme"),
       },
       {
         source: "skillsmp",
         repo,
         path: "skills/helper",
         commit,
-        facts: ownershipFacts(repo, commit),
+        facts: await ownershipFacts(repo, commit, "acme", "acme"),
       },
     ],
   });
@@ -103,31 +106,47 @@ test("publisher review proposals flow into provider and selected-source previews
   if (sourceSelection.status !== "proposed") return;
 
   const before = structuredClone(target);
+  const [helperFacts, deployFacts, mirrorFacts, disputedFacts] =
+    await Promise.all([
+      ownershipFacts(repo, commit, "acme", "acme"),
+      ownershipFacts("github.com/acme/skills", commit, "acme", "acme"),
+      ownershipFacts(
+        "github.com/acme-mirror/skills",
+        commit,
+        "acme-mirror",
+        "acme-mirror",
+      ),
+      ownershipFacts("github.com/other/skills", commit, "other", "acme"),
+    ]);
   const listings = [
     coverageListing(
       "helper",
       "Helper",
       "skills/helper",
       ["skills.sh", "skillsmp"],
-      {
-        status: "official",
-        providerId: "acme",
-        name: "Acme",
-      },
+      helperFacts,
     ),
-    coverageListing("deploy", "Deploy", "skills/deploy", ["skills.sh"], {
-      status: "official",
-      providerId: "acme",
-      name: "Acme",
-    }),
-    coverageListing("mirror", "Mirror", "skills/mirror", ["skillsmp"], {
-      status: "official",
-      providerId: "acme-mirror",
-      name: "Acme",
-    }),
-    coverageListing("disputed", "Disputed", "skills/disputed", ["skillsmp"], {
-      status: "unofficial",
-    }),
+    coverageListing(
+      "deploy",
+      "Deploy",
+      "skills/deploy",
+      ["skills.sh"],
+      deployFacts,
+    ),
+    coverageListing(
+      "mirror",
+      "Mirror",
+      "skills/mirror",
+      ["skillsmp"],
+      mirrorFacts,
+    ),
+    coverageListing(
+      "disputed",
+      "Disputed",
+      "skills/disputed",
+      ["skillsmp"],
+      disputedFacts,
+    ),
   ];
   const inputBefore = structuredClone(listings);
 
