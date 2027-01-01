@@ -627,9 +627,14 @@ test("only an unreadable file at the saved destination blocks the copy", async (
 });
 
 for (const choice of ["update", "save-as-new"]) {
-  for (const { scenario, alias, otherError } of [
+  for (const { scenario, alias, unknownCase, otherError } of [
     { scenario: "at its exact filename" },
     { scenario: "at a case alias on case-insensitive storage", alias: true },
+    {
+      scenario: "at a case alias with unknown filename rules",
+      alias: true,
+      unknownCase: true,
+    },
     { scenario: "while retaining unrelated errors", otherError: true },
   ]) {
     test(`${choice} reconciles a removed copy file ${scenario}`, async (t) => {
@@ -651,7 +656,7 @@ for (const choice of ["update", "save-as-new"]) {
         offer,
         ...listing,
         proposedName,
-        caseSensitiveFilenames: !alias,
+        ...(unknownCase ? {} : { caseSensitiveFilenames: !alias }),
         reader: {
           get: library.get,
           async list() {
@@ -685,6 +690,66 @@ for (const choice of ["update", "save-as-new"]) {
       assert.ok(listing.unreadable.includes(file));
     });
   }
+}
+
+for (const { scenario, removed, alias } of [
+  { scenario: "a missing original becomes unreadable" },
+  { scenario: "an unreadable original disappears", removed: true },
+  {
+    scenario:
+      "an unreadable original alias disappears with unknown filename rules",
+    removed: true,
+    alias: true,
+  },
+]) {
+  test(`both choices retry the listing when ${scenario}`, async (t) => {
+    const base = entry("saved", curated);
+    const offer = await sessionOffer(base);
+    const { library, root } = await fileLibrary(
+      t,
+      base,
+      alias ? caseInsensitiveFs : undefined,
+    );
+    await rm(join(root, `${base.id}.json`));
+    const file = `${alias ? base.id.toUpperCase() : base.id}.json`;
+    const path = join(root, file);
+    if (removed) await writeFile(path, "{}");
+    const initial = await library.list();
+    assert.deepEqual(initial, {
+      entries: [],
+      unreadable: removed ? [file] : [],
+    });
+    let listings = 0;
+    const impact = await previewBeltUpdateDiscovery({
+      offer,
+      proposedName,
+      ...initial,
+      reader: {
+        get: library.get,
+        readOrThrow: library.readOrThrow,
+        async list() {
+          const listing = await library.list();
+          if (++listings === 1) {
+            if (removed) await rm(path);
+            else await writeFile(path, "{}");
+          }
+          return listing;
+        },
+      },
+    });
+    const { actual, refresh } = await answerAndRefresh(
+      library,
+      offer,
+      "save-as-new",
+    );
+    assert.equal(impact.update.status, "changed");
+    assert.equal(impact.saveAsNew.status, actual.status);
+    assert.equal(refresh.status, removed ? "refreshed" : "preserved");
+    assert.equal(impact.update.pickerRefresh, refresh.status);
+    assert.equal(impact.saveAsNew.pickerRefresh, refresh.status);
+    assert.equal(impact.searchBasis, "live");
+    assert.equal(listings, 2);
+  });
 }
 
 test("an unreadable original looks missing to get but still prevents a picker refresh", async (t) => {
@@ -1020,6 +1085,9 @@ test("both choices check the shared retry against both IDs and any remaining err
     },
     { first: failedCopy, copy: "saved" },
     { first: alias, copy: "saved", caseSensitiveFilenames: false },
+    { first: alias, copy: "saved" },
+    { first: alias, copy: "unavailable" },
+    { first: alias },
     {
       first: failedCopy,
       retry: alias,

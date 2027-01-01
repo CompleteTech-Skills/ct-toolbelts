@@ -102,16 +102,31 @@ async function refreshListing(reader: DiscoveryListing["reader"]) {
   }
 }
 
+type IdRead = LibraryEntry | "missing" | "unreadable";
+
+async function readById(
+  reader: LibraryIndividualReader,
+  id: string,
+): Promise<IdRead> {
+  try {
+    return (await reader.readOrThrow(id)) ?? "missing";
+  } catch {
+    return "unreadable";
+  }
+}
+
 // list() only considers the literal ".json" suffix. A negative listing
 // cannot rule out aliases such as ".JSON" on case-insensitive storage.
 async function readOriginal(
   id: string,
   { reader, entries, unreadable, caseSensitiveFilenames }: DiscoveryListing,
-): Promise<LibraryEntry | undefined | null> {
-  if (!validId.test(id)) return undefined;
+): Promise<IdRead | null> {
+  if (!validId.test(id)) return "missing";
   if (reader) {
     try {
-      return await reader.get(id);
+      // Match replaceIfUnchanged's get() semantics for the update, but
+      // distinguish absence from malformed content for the picker refresh.
+      return (await reader.get(id)) ?? readById(reader, id);
     } catch {
       return null;
     }
@@ -123,7 +138,7 @@ async function readOriginal(
     unreadable &&
     !unreadable.includes(`${id}.json`)
   )
-    return undefined;
+    return "missing";
   return null;
 }
 
@@ -135,21 +150,11 @@ function matchesDestinationFile(
   return (includeAliases ? file.toLowerCase() : file) === `${id}.json`;
 }
 
-// Only readOrThrow distinguishes a missing file from an unreadable one.
-type DestinationRead = LibraryEntry | "missing" | "unreadable";
-type IdRead = DestinationRead | "missing-or-unreadable";
-
 async function checkDestination(
   next: LibraryEntry,
   { reader, entries, unreadable, caseSensitiveFilenames }: DiscoveryListing,
-): Promise<DestinationRead> {
-  if (reader) {
-    try {
-      return (await reader.readOrThrow(next.id)) ?? "missing";
-    } catch {
-      return "unreadable";
-    }
-  }
+): Promise<IdRead> {
+  if (reader) return readById(reader, next.id);
   const existing = entries.find(
     (entry) =>
       entry.id === next.id ||
@@ -180,18 +185,14 @@ async function checkDestination(
 
 // Check both answers before projecting either write. Only a valid copy
 // reaches put(), where we can check its exact destination by ID.
-async function previewWrites(
-  input: DiscoveryInput,
-  current: LibraryEntry | undefined | null,
-) {
+async function previewWrites(input: DiscoveryInput) {
   const { offer, proposedName } = input;
   const reviewed = offer.entry;
+  const original = await readOriginal(reviewed.id, input);
+  const current = typeof original === "string" ? undefined : original;
   const parsed = parse(reviewed.text, reviewed.origin);
   const reads = new Map<string, IdRead>();
-  reads.set(
-    reviewed.id,
-    current === null ? "unreadable" : (current ?? "missing-or-unreadable"),
-  );
+  reads.set(reviewed.id, original ?? "unreadable");
 
   function prepare(
     text: string,
@@ -283,7 +284,7 @@ async function previewWrites(
 
   const update = await answer("update");
   const saveAsNew = await answer("save-as-new");
-  return { update, saveAsNew, reads };
+  return { update, saveAsNew, reads, current };
 }
 
 function agreesWithReads(
@@ -293,10 +294,18 @@ function agreesWithReads(
 ): boolean {
   for (const [id, current] of reads) {
     const listed = listing.entries.find((entry) => entry.id === id);
+    // Without filename rules a case-only error could belong to this ID
+    // or to a separate file. Neither interpretation confirms the listing.
+    if (
+      caseSensitiveFilenames === undefined &&
+      listing.unreadable.some(
+        (file) =>
+          file !== `${id}.json` && matchesDestinationFile(file, id, true),
+      )
+    )
+      return false;
     if (typeof current === "string") {
       if (listed) return false;
-      // get() returns undefined for both a malformed and an absent original.
-      if (current === "missing-or-unreadable") continue;
       const unreadable = listing.unreadable.some((file) =>
         matchesDestinationFile(file, id, caseSensitiveFilenames === false),
       );
@@ -388,8 +397,8 @@ export async function previewBeltUpdateDiscovery({
   };
   const { name, version, origin, id } = offer.entry;
   let fresh = await refreshListing(reader);
-  const current = await readOriginal(id, input);
-  const writes = await previewWrites(input, current);
+  const writes = await previewWrites(input);
+  const { current } = writes;
   // Both choices share one retry and must agree with both ID checks.
   if (fresh && !agreesWithReads(fresh, writes.reads, caseSensitiveFilenames)) {
     fresh = await refreshListing(reader);
