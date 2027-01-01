@@ -136,6 +136,20 @@ test("interleaved same-named notices retain comparisons across a folder history 
   );
 
   const historyHtml = renderNodes([noticeRevisionChainBreaksSection(inputs)]);
+  const historyRows = [...historyHtml.matchAll(/<li>(.*?)<\/li>/g)].map(
+    (match) => match[1],
+  );
+  assert.equal(historyRows.length, inputs.length);
+  for (const [index, input] of inputs.entries()) {
+    const historyRow = historyRows[index];
+    assert.ok(historyRow.includes(input.folder));
+    assert.ok(
+      historyRow.includes(
+        `Full versions: <code>${input.notice.previousVersion}</code> to <code>${input.notice.currentVersion}</code>.`,
+      ),
+    );
+    assert.ok(historyRow.includes(`href="${input.notice.changesUrl}"`));
+  }
   const renderedLinks = [
     ...historyHtml.matchAll(/<a [^>]*href="([^"]*)"[^>]*>/g),
   ].map((match) => match[1]);
@@ -144,7 +158,11 @@ test("interleaved same-named notices retain comparisons across a folder history 
     notices.map((notice) => notice.changesUrl),
   );
   assert.match(historyHtml, /Missing transition evidence/);
-  assert.match(historyHtml, new RegExp(`${commit("b")}.*${commit("c")}`));
+  assert.ok(
+    historyRows[3].includes(
+      `the earlier notice ended at <code>${commit("b")}</code> and this notice starts at <code>${commit("c")}</code>.`,
+    ),
+  );
   assert.doesNotMatch(
     historyHtml,
     new RegExp(`href="[^"]*${commit("b")}\.\.\.${commit("c")}`),
