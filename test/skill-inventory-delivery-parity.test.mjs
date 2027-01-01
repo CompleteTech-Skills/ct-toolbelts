@@ -178,6 +178,7 @@ function makeBackend({ cacheRoot, stores, readSnapshot }) {
     async ask() {
       return "this-version";
     },
+    overrides: { list: async () => [], add: async () => {} },
     grants: stores.grants,
     origins: stores.origins,
     async contextWindow() {
