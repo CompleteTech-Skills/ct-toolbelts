@@ -139,7 +139,10 @@ test("latest first-warning prefixes and minimum whole-group deferrals agree", ()
 test("handles unequal groups, invisible definitions, tied contributions, and half-up crossings", () => {
   const initial = {
     totalContext: 1_000,
-    items: [tool(800, { loaded: false, definitionInContext: false })],
+    items: [
+      tool(800, { loaded: false, definitionInContext: false }),
+      skill(60),
+    ],
   };
   const groups = [
     { id: "wide", items: [skill(18), tool(2)] },
@@ -161,6 +164,11 @@ test("handles unequal groups, invisible definitions, tied contributions, and hal
   }));
   const input = fullInput(initial, groups);
   const bounds = calculateScoreGroupOrderBounds(initial, groups);
+  assert.ok(
+    bounds.some(
+      (bound) => bound.status === "possible" && bound.latest.prefixLength > 0,
+    ),
+  );
   for (const bound of bounds) {
     if (bound.status !== "possible" || bound.latest.prefixLength === 0)
       continue;
@@ -196,6 +204,18 @@ test("handles unequal groups, invisible definitions, tied contributions, and hal
       ) >= bound.threshold,
     );
   }
+
+  const tiedInput = {
+    totalContext: 1_000,
+    items: [skill(80), tool(10), skill(10)],
+  };
+  const tied = calculateWholeGroupDeferrals(tiedInput, 25, [
+    { id: "tie-b", itemIndexes: [1] },
+    { id: "tie-a", itemIndexes: [2] },
+  ]);
+  assert.equal(tied.status, "possible");
+  assert.equal(tied.count, 1);
+  assert.deepEqual(tied.groupIds, ["tie-a"]);
 
   for (const [threshold, baseTokens] of [
     [25, 4 * 25 - 5.2],
