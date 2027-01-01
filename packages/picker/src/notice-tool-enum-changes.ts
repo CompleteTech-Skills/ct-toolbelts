@@ -17,10 +17,12 @@ function escapeUnsafe(value: string): string {
 
 const fingerprintPattern = /^sha256:[0-9a-f]{64}$/;
 
+export type ToolEnumChoice = string | number | boolean;
+
 export type ToolEnumPropertyChange = {
   readonly name: string;
-  readonly added: readonly string[];
-  readonly removed: readonly string[];
+  readonly added: readonly ToolEnumChoice[];
+  readonly removed: readonly ToolEnumChoice[];
 };
 
 export type ToolEnumChanges = {
@@ -101,24 +103,46 @@ function inputProperties(tool: ToolDefinition): Record<string, unknown> | null {
   return properties;
 }
 
-function enumValues(value: unknown): readonly string[] | null {
+function isValidChoiceForType(type: string, choice: unknown): boolean {
+  if (type === "string") return typeof choice === "string";
+  if (type === "boolean") return typeof choice === "boolean";
+  if (type === "number")
+    return typeof choice === "number" && Number.isFinite(choice);
+  if (type === "integer")
+    return typeof choice === "number" && Number.isInteger(choice);
+  return false;
+}
+
+function enumValues(value: unknown): readonly ToolEnumChoice[] | null {
   const schema = record(value);
-  if (schema === null || schema.type !== "string") return null;
-  if (Object.keys(schema).some((key) => key !== "type" && key !== "enum")) {
-    return null;
-  }
   if (
-    !Array.isArray(schema.enum) ||
-    schema.enum.some((choice) => typeof choice !== "string")
+    schema === null ||
+    (schema.type !== "string" &&
+      schema.type !== "number" &&
+      schema.type !== "integer" &&
+      schema.type !== "boolean")
   ) {
     return null;
   }
-  const choices = schema.enum as string[];
+  if (Object.keys(schema).some((key) => key !== "type" && key !== "enum")) {
+    return null;
+  }
+  if (!Array.isArray(schema.enum)) return null;
+  const schemaType = schema.type;
+  const choices: ToolEnumChoice[] = [];
+  for (const choice of schema.enum) {
+    if (!isValidChoiceForType(schemaType, choice)) return null;
+    choices.push(
+      typeof choice === "number" && Object.is(choice, -0)
+        ? 0
+        : (choice as ToolEnumChoice),
+    );
+  }
   if (new Set(choices).size !== choices.length) return null;
   return choices;
 }
 
-/** Compare finite string choices when supplied definitions match notice fingerprints. */
+/** Compare finite scalar choices when supplied definitions match notice fingerprints. */
 export async function compareToolEnumChanges(
   notice: UpdateNotice,
   before?: ToolDefinition | null,
@@ -177,7 +201,7 @@ export async function compareToolEnumChanges(
     const priorChoices = enumValues(priorProperty);
     const currentChoices = enumValues(currentProperty);
     if (priorChoices === null || currentChoices === null) {
-      return fallback(notice, "unsupported string enum definition");
+      return fallback(notice, "unsupported scalar enum definition");
     }
     const added = currentChoices.filter(
       (choice) => !priorChoices.includes(choice),
@@ -196,7 +220,7 @@ export async function compareToolEnumChanges(
     }
   }
   if (changes.length === 0) {
-    return fallback(notice, "no changed string enum choices found");
+    return fallback(notice, "no changed enum choices found");
   }
   return Object.freeze({
     status: "detailed",
@@ -211,12 +235,25 @@ export async function compareToolEnumChanges(
   });
 }
 
-function choices(label: string, values: readonly string[]): ViewNode | null {
+function formatChoice(value: ToolEnumChoice): string {
+  if (typeof value === "string") {
+    return `${escapeUnsafe(JSON.stringify(value))} (string)`;
+  }
+  if (typeof value === "number") {
+    return `${Object.is(value, -0) ? "0" : JSON.stringify(value)} (number)`;
+  }
+  return `${value ? "true" : "false"} (boolean)`;
+}
+
+function choices(
+  label: string,
+  values: readonly ToolEnumChoice[],
+): ViewNode | null {
   if (values.length === 0) return null;
   return el(
     "p",
     {},
-    `${label}: ${values.map((value) => escapeUnsafe(JSON.stringify(value))).join(", ")}.`,
+    `${label}: ${values.map((value) => formatChoice(value)).join(", ")}.`,
   );
 }
 
@@ -254,7 +291,7 @@ export async function toolEnumChangesSection(
       el(
         "section",
         {},
-        el("h4", {}, "Allowed string choices changed"),
+        el("h4", {}, "Allowed choices changed"),
         el(
           "ul",
           {},
