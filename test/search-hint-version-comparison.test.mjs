@@ -132,3 +132,76 @@ test("empty overlap has zero comparison totals and lists both version records", 
     2,
   );
 });
+
+test("trims options and observation identities before matching versions", () => {
+  const observations = [
+    observation("1.0 ", "single-pdf-literal", "without-hint", false),
+    observation("1.0 ", "single-pdf-literal", "with-hint", true, [
+      "tool:pdf-extract",
+    ]),
+    observation("2.0", "single-pdf-literal", "without-hint", false),
+    observation("2.0", "single-pdf-literal", "with-hint", true, [
+      "tool:pdf-extract",
+    ]),
+  ].map((entry) => ({ ...entry, agent: " fixture-agent " }));
+  const report = compareSearchHintVersions({
+    expectations: SEARCH_CHOICE_SAMPLES,
+    observations,
+    agent: " fixture-agent ",
+    olderVersion: " 1.0 ",
+    newerVersion: " 2.0 ",
+  });
+  assert.equal(report.matchedTrials.length, 1);
+  assert.equal(report.metadata.agent, "fixture-agent");
+  assert.equal(report.metadata.olderVersion, "1.0");
+  assert.throws(
+    () =>
+      compareSearchHintVersions({
+        expectations: SEARCH_CHOICE_SAMPLES,
+        observations,
+        agent: "fixture-agent",
+        olderVersion: "1.0",
+        newerVersion: " 1.0 ",
+      }),
+    /must differ/,
+  );
+});
+
+test("escapes pipes and collapses newlines in unmatched markdown cells", () => {
+  const newVersion = "2|.0\nextra";
+  const report = compareSearchHintVersions({
+    expectations: SEARCH_CHOICE_SAMPLES,
+    observations: [
+      observation("1.0", "single-pdf-literal", "without-hint", false),
+      observation("1.0", "single-pdf-literal", "with-hint", true, [
+        "tool:pdf-extract",
+      ]),
+      observation(
+        newVersion,
+        "single-house-style-literal",
+        "without-hint",
+        false,
+        [],
+        {
+          trial: "trial|line\nbreak",
+        },
+      ),
+      observation(
+        newVersion,
+        "single-house-style-literal",
+        "with-hint",
+        true,
+        ["skill:house-style-lint"],
+        { trial: "trial|line\nbreak" },
+      ),
+    ],
+    agent: "fixture-agent",
+    olderVersion: "1.0",
+    newerVersion: newVersion,
+  });
+  const markdown = formatSearchHintVersionComparisonMarkdown(report);
+  assert.match(markdown, /2\\\|\.0 extra/);
+  assert.match(markdown, /trial\\\|line break/);
+  assert.match(markdown, /no fully matched counterpart in 1\.0/);
+  assert.doesNotMatch(markdown, /2\|\.0|trial\|line|\nextra|\nbreak/);
+});

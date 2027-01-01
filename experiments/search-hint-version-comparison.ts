@@ -79,6 +79,17 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function nonEmptyOption(value: unknown, label: string): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error(`${label} must be a non-empty string`);
+  }
+  return value.trim();
+}
+
+function escapeCell(value: string): string {
+  return value.replaceAll("|", "\\|").replace(/\s+/g, " ").trim();
+}
+
 function key(trial: Pick<MatchedTrial, "sampleId" | "trial">): string {
   return JSON.stringify([trial.sampleId, trial.trial]);
 }
@@ -115,23 +126,31 @@ function fromUnmatched(entry: UnmatchedTrial): UnmatchedVersionRecord {
 export function compareSearchHintVersions(
   options: VersionComparisonOptions,
 ): SearchHintVersionComparison {
-  if (options.olderVersion === options.newerVersion) {
+  const agent = nonEmptyOption(options.agent, "agent");
+  const olderVersion = nonEmptyOption(options.olderVersion, "olderVersion");
+  const newerVersion = nonEmptyOption(options.newerVersion, "newerVersion");
+  if (olderVersion === newerVersion) {
     throw new Error("olderVersion and newerVersion must differ");
   }
   const report = buildMatchedTrialsReport({
     expectations: options.expectations,
-    observations: options.observations.filter(
-      (entry) =>
-        entry.agent === options.agent &&
-        (entry.agentVersion === options.olderVersion ||
-          entry.agentVersion === options.newerVersion),
-    ),
+    observations: options.observations.filter((entry) => {
+      const entryAgent = nonEmptyOption(entry.agent, "observation.agent");
+      const entryVersion = nonEmptyOption(
+        entry.agentVersion,
+        "observation.agentVersion",
+      );
+      return (
+        entryAgent === agent &&
+        (entryVersion === olderVersion || entryVersion === newerVersion)
+      );
+    }),
   });
   const olderGroup = report.groups.find(
-    (group) => group.agentVersion === options.olderVersion,
+    (group) => group.agentVersion === olderVersion,
   );
   const newerGroup = report.groups.find(
-    (group) => group.agentVersion === options.newerVersion,
+    (group) => group.agentVersion === newerVersion,
   );
   const olderTrials = olderGroup?.matchedTrials ?? [];
   const newerTrials = newerGroup?.matchedTrials ?? [];
@@ -165,7 +184,7 @@ export function compareSearchHintVersions(
         trial: trial.trial,
         condition: "without-hint",
         reason: "missing-version",
-        detail: `no fully matched counterpart in ${options.newerVersion}`,
+        detail: `no fully matched counterpart in ${newerVersion}`,
       });
   }
   for (const trial of newerTrials) {
@@ -177,7 +196,7 @@ export function compareSearchHintVersions(
         trial: trial.trial,
         condition: "without-hint",
         reason: "missing-version",
-        detail: `no fully matched counterpart in ${options.olderVersion}`,
+        detail: `no fully matched counterpart in ${olderVersion}`,
       });
   }
   unmatched.sort(
@@ -210,9 +229,9 @@ export function compareSearchHintVersions(
       holdNote: "HOLD pending #186 and #86.",
       syntheticNotice:
         "Offline calculation only. Any observations in tests are invented fixtures, not agent measurements.",
-      agent: options.agent,
-      olderVersion: options.olderVersion,
-      newerVersion: options.newerVersion,
+      agent,
+      olderVersion,
+      newerVersion,
     },
     common: counts(commonOlder),
     older: counts(commonOlder),
@@ -233,7 +252,7 @@ export function formatSearchHintVersionComparisonMarkdown(
     report.metadata.holdNote,
     report.metadata.syntheticNotice,
     "",
-    `Agent: ${agent}; versions: ${olderVersion} and ${newerVersion}.`,
+    `Agent: ${escapeCell(agent)}; versions: ${escapeCell(olderVersion)} and ${escapeCell(newerVersion)}.`,
     "",
     "Gained/lost searches and gained/lost acceptable selections are separate counts.",
     "",
@@ -263,7 +282,7 @@ export function formatSearchHintVersionComparisonMarkdown(
     );
     for (const entry of report.unmatched)
       lines.push(
-        `| ${entry.agentVersion} | ${entry.sampleId} | ${entry.trial ?? "—"} | ${entry.condition} | ${entry.reason} | ${entry.detail} |`,
+        `| ${escapeCell(entry.agentVersion)} | ${escapeCell(entry.sampleId)} | ${escapeCell(entry.trial ?? "—")} | ${entry.condition} | ${entry.reason} | ${escapeCell(entry.detail)} |`,
       );
   }
   return `${lines.join("\n")}\n`;
