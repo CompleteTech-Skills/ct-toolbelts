@@ -1,5 +1,7 @@
 import {
   createContextPromptFlow,
+  withContextReport,
+  withContextUpdate,
   type ContextPromptRequest,
   type ContextPromptState,
 } from "./context-prompt-flow.ts";
@@ -37,10 +39,36 @@ type Preview = {
   selectedItemIds: readonly string[];
   callback: Parameters<ContextPreviewSkipAndEdit["suspend"]>[2];
   flow: ReturnType<typeof createContextPromptFlow>;
-  state: ContextPromptState;
+  state?: ContextPromptState;
   promptOpen: boolean;
   busy: boolean;
+  callbackPending: boolean;
 };
+
+function changeIds(change: NonNullable<ContextPromptRequest["change"]>) {
+  return change.type === "unload"
+    ? change.ids
+    : change.items.map((item) => item.id);
+}
+
+function previewUpdate(current: Preview, latest: ContextPromptRequest) {
+  const original = current.request.change;
+  const next = latest.change;
+  if (next) {
+    const expected = new Set(
+      original ? changeIds(original) : current.selectedItemIds,
+    );
+    const ids = changeIds(next);
+    if (
+      (original && original.type !== next.type) ||
+      ids.length !== expected.size ||
+      ids.some((id) => !expected.has(id))
+    ) {
+      return withContextReport(current.request, latest);
+    }
+  }
+  return withContextUpdate(current.request, latest);
+}
 
 function sameKey(left: ContextKey, right: ContextKey): boolean {
   return left.agent === right.agent && left.model === right.model;
@@ -54,17 +82,23 @@ export function createContextPreviewSkipAndEdit(
   return {
     async suspend(request, selectedItemIds, callback) {
       const flow = createContextPromptFlow(store);
-      const state = await flow.open(request);
-      preview = {
+      const current: Preview = {
         key: { ...request.key },
         request,
         selectedItemIds: [...selectedItemIds],
         callback,
         flow,
-        state,
-        promptOpen: state.shouldPrompt,
+        state: undefined,
+        promptOpen: false,
         busy: false,
+        callbackPending: false,
       };
+      preview = current;
+      const state = await flow.open(request);
+      if (preview === current) {
+        current.state = flow.refresh(current.request);
+        current.promptOpen = current.state.shouldPrompt;
+      }
       return state;
     },
 
@@ -74,16 +108,17 @@ export function createContextPreviewSkipAndEdit(
         return preview.flow.refresh(request);
       }
       if (preview.busy) throw new Error("The context preview is being resumed");
-      const next = request ?? preview.request;
+      const current = preview;
+      const next = request ? previewUpdate(current, request) : current.request;
       const flow = createContextPromptFlow(store);
       const state = await flow.edit(next);
-      if (preview && sameKey(preview.key, next.key)) {
-        preview.request = next;
-        preview.flow = flow;
-        preview.state = state;
-        preview.promptOpen = true;
+      if (preview === current && !current.busy) {
+        const latest = current.request;
+        current.flow = flow;
+        current.state = flow.refresh(latest);
+        current.promptOpen = true;
       }
-      return state;
+      return preview === current ? current.state! : state;
     },
 
     refresh(request) {
@@ -91,8 +126,8 @@ export function createContextPreviewSkipAndEdit(
         throw new Error("No context preview is available to refresh");
       if (!sameKey(preview.key, request.key))
         return preview.flow.refresh(request);
-      preview.request = request;
-      preview.state = preview.flow.refresh(request);
+      preview.request = previewUpdate(preview, request);
+      preview.state = preview.flow.refresh(preview.request);
       return preview.state;
     },
 
@@ -103,9 +138,21 @@ export function createContextPreviewSkipAndEdit(
       if (latestRequest && !sameKey(current.key, latestRequest.key)) {
         return { state: current.flow.refresh(latestRequest), resumed: false };
       }
-      if (!current.promptOpen || current.busy) {
-        return { state: current.state, resumed: false };
+      if (current.callbackPending) {
+        if (preview !== current) return null;
+        const state = current.state!;
+        await current.callback({
+          selectedItemIds: [...current.selectedItemIds],
+          state,
+        });
+        current.callbackPending = false;
+        return { state, resumed: true };
       }
+      if (!current.promptOpen || current.busy) {
+        return { state: current.state!, resumed: false };
+      }
+      if (latestRequest)
+        current.request = previewUpdate(current, latestRequest);
       const invalid = current.flow.validate(values);
       if (invalid) {
         current.state = invalid;
@@ -113,23 +160,28 @@ export function createContextPreviewSkipAndEdit(
       }
       current.busy = true;
       try {
-        const state = await current.flow.handle(
-          values,
-          latestRequest ?? current.request,
-        );
+        const state = await current.flow.handle(values, current.request);
+        if (preview !== current) return null;
         current.state = state;
         if (state.problem !== null) return { state, resumed: false };
 
         // Reopen only to read the applied answer. A skipped answer is closed
         // by the normal prompt flow, so it cannot trigger a second question.
-        const request = latestRequest ?? current.request;
-        current.request = request;
-        current.state = await current.flow.open(request);
+        const request = current.request;
+        if (!state.cancelled) {
+          current.state = await current.flow.open(request);
+          if (preview !== current) return null;
+        } else {
+          current.state = state;
+        }
         current.promptOpen = false;
+        current.callbackPending = true;
         await current.callback({
           selectedItemIds: [...current.selectedItemIds],
           state: current.state,
         });
+        if (preview !== current) return null;
+        current.callbackPending = false;
         return { state: current.state, resumed: true };
       } finally {
         current.busy = false;
