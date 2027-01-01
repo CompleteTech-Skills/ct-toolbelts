@@ -123,18 +123,24 @@ export function estimatePairedAgentSpread(
     })
     .map((key) => {
       const group = groups.get(key)!;
-      const duplicates = group.rows.some(
-        (row) =>
-          group.rows.filter((other) => other.agent === row.agent).length > 1,
-      );
-      const unmatchedText = group.contexts.size > 1;
-      const shared = !duplicates && !unmatchedText;
       const byAgent = new Map<string, PairedAgentObservation[]>();
       for (const row of group.rows) {
-        const rows = byAgent.get(row.agent) ?? [];
-        rows.push(row);
-        byAgent.set(row.agent, rows);
+        const rows = byAgent.get(row.agent);
+        if (rows) {
+          rows.push(row);
+        } else {
+          byAgent.set(row.agent, [row]);
+        }
       }
+      let duplicates = false;
+      for (const rows of byAgent.values()) {
+        if (rows.length > 1) {
+          duplicates = true;
+          break;
+        }
+      }
+      const unmatchedText = group.contexts.size > 1;
+      const shared = !duplicates && !unmatchedText;
 
       const agents = [...byAgent.entries()]
         .sort(([left], [right]) => compareText(left, right))
