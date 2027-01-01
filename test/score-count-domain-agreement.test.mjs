@@ -92,12 +92,19 @@ test("all score entry points agree at and around the safe count limit", async (t
 });
 
 test("display adjustment is applied before the shared safe-count check", () => {
-  const value = input(MAX, [{ kind: "skill", tokens: 0, loaded: true }], {
-    totalContext: 1000,
-  });
+  const value = input(
+    MAX,
+    [{ kind: "skill", tokens: 7, loaded: true, resident: true }],
+    {
+      totalContext: 1000,
+    },
+  );
   assert.throws(() => calculateLoadScore(value), RangeError);
   assert.throws(() => exactLoadScoreRaw(value), RangeError);
-  assert.equal(calculateLoadScore(value, -1).itemCount, MAX);
+  assert.throws(() => calculateResidentTokenTotal(value), RangeError);
+  const adjusted = calculateLoadScore(value, -1);
+  assert.equal(adjusted.itemCount, MAX);
+  assert.equal(adjusted.tokensUsed, 7);
 });
 
 test("keeps exact example fractions and half-up display levels", () => {

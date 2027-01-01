@@ -123,16 +123,6 @@ function measuredResidentTokens(input: LoadScoreInput): Fraction {
       ? 0
       : nonNegativeFinite("residentTokens", input.residentTokens);
   const unlistedCount = safeResidentCount(input.residentCount ?? 0);
-  const listedResidentCount = input.items.reduce(
-    (count, item) =>
-      count +
-      (item.resident &&
-      (itemIsPresent(item) || item.residentTokens !== undefined)
-        ? 1n
-        : 0n),
-    0n,
-  );
-  validateCombinedCount(unlistedCount, listedResidentCount);
   if (unlistedCount === 0 && unlisted > 0) {
     throw new RangeError(
       "residentTokens must be zero when residentCount is zero",
@@ -157,6 +147,17 @@ function measuredResidentTokens(input: LoadScoreInput): Fraction {
 
 /** Returns the resident tokens included in the score's available capacity. */
 export function calculateResidentTokenTotal(input: LoadScoreInput): number {
+  const unlistedCount = safeResidentCount(input.residentCount ?? 0);
+  const listedResidentCount = input.items.reduce(
+    (count, item) =>
+      count +
+      (item.resident &&
+      (itemIsPresent(item) || item.residentTokens !== undefined)
+        ? 1n
+        : 0n),
+    0n,
+  );
+  validateCombinedCount(unlistedCount, listedResidentCount);
   return finiteFractionToNumber(
     "residentTokens",
     measuredResidentTokens(input),
