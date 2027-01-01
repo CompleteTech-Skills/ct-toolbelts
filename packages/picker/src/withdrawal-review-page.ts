@@ -1,6 +1,5 @@
 import type { NoticeCacheReopen } from "../../core/src/notice-cache-reopen.ts";
 import {
-  libraryNoticeOverview,
   readLibraryNoticeOverviewAction,
   type LibraryBeltEntry,
   type LibraryNoticeOverviewInput,
@@ -21,18 +20,24 @@ export async function withdrawalReviewPage(
   input: WithdrawalReviewPageInput,
   values: ActionValues = {},
 ): Promise<LibraryNoticeScreen> {
-  if (!(input.now instanceof Date) || !Number.isFinite(input.now.getTime())) {
+  const { cache, now, maxAgeMs } = input;
+  const startedAt = now instanceof Date ? now.getTime() : Number.NaN;
+  if (!Number.isFinite(startedAt)) {
     throw new TypeError("now must be a valid Date");
   }
+
+  // The caller can reuse the library and form values while checks are pending.
+  const entries = structuredClone(input.entries);
+  const action = structuredClone(values);
   const uniquePairs = new Map<string, { belt: string; version: string }>();
-  for (const entry of input.entries) {
+  for (const entry of entries) {
     const key = JSON.stringify([entry.beltName, entry.version]);
     if (!uniquePairs.has(key)) {
       uniquePairs.set(key, { belt: entry.beltName, version: entry.version });
     }
   }
   const results = await Promise.all(
-    [...uniquePairs.values()].map((pair) => input.cache.check(pair)),
+    [...uniquePairs.values()].map((pair) => cache.check(pair)),
   );
   const saved = results.reduce<NoticeSnapshot | null>((latest, result) => {
     const candidate = result.saved;
@@ -49,12 +54,12 @@ export async function withdrawalReviewPage(
     if (!result.refreshed || result.saved === null) return latest;
     return Math.max(latest, Date.parse(result.saved.checkedAt));
   }, Number.NEGATIVE_INFINITY);
-  const evaluatedAt = Math.max(input.now.getTime(), newestCheckedAt);
+  const evaluatedAt = Math.max(startedAt, newestCheckedAt);
   const overviewInput: LibraryNoticeOverviewInput = {
-    entries: input.entries,
+    entries,
     saved,
     now: new Date(evaluatedAt),
-    maxAgeMs: input.maxAgeMs,
+    maxAgeMs,
   };
-  return readLibraryNoticeOverviewAction(values, overviewInput);
+  return readLibraryNoticeOverviewAction(action, overviewInput);
 }

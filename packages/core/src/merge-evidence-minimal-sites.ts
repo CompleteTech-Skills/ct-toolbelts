@@ -295,15 +295,53 @@ export function explainMinimalSiteEvidence<L extends MergeableListing>(
   }
 
   const excludedSources = [...excludedSourceSet].sort(compare);
+  if (launchRaw.length === 0) {
+    return {
+      sources: [...FIRST_RELEASE_SOURCES],
+      presentSources: [],
+      excludedSources,
+      excludedRowCount,
+      replayedSubsetCount: 0,
+      results: [],
+    };
+  }
+
+  // Run the ordinary full merge of the launch listings so report IDs and
+  // group membership match it exactly (including duplicate-ID suffixes).
+  const fullMerge = mergeListings(launchRaw);
+  const fullOrderPoolsByRef = new Map<L, number[]>();
+  let nextFullOrder = 0;
+  for (const group of fullMerge) {
+    for (const item of group.listings) {
+      const pool = fullOrderPoolsByRef.get(item) ?? [];
+      pool.push(nextFullOrder);
+      fullOrderPoolsByRef.set(item, pool);
+      nextFullOrder += 1;
+    }
+  }
+
   const trackingKey = makeTrackingKey(launchRaw);
 
-  // Assign deterministic occurrence indices invariant to input permutations.
+  // Assign deterministic occurrence indices invariant to input permutations,
+  // breaking ties with the full merge's canonical ordering.
   const sortable = launchRaw
-    .map((listing) => ({
-      listing,
-      sortKey: listingSortKey(listing),
-    }))
-    .sort((left, right) => compare(left.sortKey, right.sortKey));
+    .map((listing) => {
+      const pool = fullOrderPoolsByRef.get(listing);
+      const fullOrder = pool?.shift();
+      if (fullOrder === undefined) {
+        throw new Error("Missing listing in full merge ordering");
+      }
+      return {
+        listing,
+        sortKey: listingSortKey(listing),
+        fullOrder,
+      };
+    })
+    .sort(
+      (left, right) =>
+        compare(left.sortKey, right.sortKey) ||
+        left.fullOrder - right.fullOrder,
+    );
 
   const trackedListings: TrackedListing<L>[] = sortable.map((entry, index) => ({
     occurrenceIndex: index,
@@ -313,11 +351,15 @@ export function explainMinimalSiteEvidence<L extends MergeableListing>(
   }));
 
   const byOccurrence = new Map<number, TrackedListing<L>>();
+  const occurrencePoolsByRef = new Map<L, number[]>();
   const wrappedListings: L[] = [];
   const presentSourceSet = new Set<FirstReleaseSource>();
 
   for (const tracked of trackedListings) {
     byOccurrence.set(tracked.occurrenceIndex, tracked);
+    const pool = occurrencePoolsByRef.get(tracked.listing) ?? [];
+    pool.push(tracked.occurrenceIndex);
+    occurrencePoolsByRef.set(tracked.listing, pool);
     presentSourceSet.add(tracked.source);
     wrappedListings.push({
       ...tracked.listing,
@@ -361,27 +403,18 @@ export function explainMinimalSiteEvidence<L extends MergeableListing>(
     return originByOccurrence;
   };
 
-  if (presentSources.length === 0) {
-    return {
-      sources: [...FIRST_RELEASE_SOURCES],
-      presentSources: [],
-      excludedSources,
-      excludedRowCount,
-      replayedSubsetCount: 0,
-      results: [],
-    };
-  }
-
-  // Baseline merge uses all present launch sources.
-  const baselineMerged = mergeListings(wrappedListings);
+  // Associate each full-merge group with its listing occurrence indices.
   const results: ResultMinimalSiteEvidence<L>[] = [];
 
-  for (const rawGroup of baselineMerged) {
-    const { merged: baselineGroup, occurrenceIndices } = unwrapGroup(
-      rawGroup,
-      trackingKey,
-      byOccurrence,
-    );
+  for (const fullGroup of fullMerge) {
+    const occurrenceIndices = fullGroup.listings.map((item) => {
+      const pool = occurrencePoolsByRef.get(item);
+      const occurrenceIndex = pool?.shift();
+      if (occurrenceIndex === undefined) {
+        throw new Error("Missing occurrence index for full merge group");
+      }
+      return occurrenceIndex;
+    });
     const hiddenIndices = occurrenceIndices
       .filter(
         (occurrenceIndex) =>
@@ -391,7 +424,7 @@ export function explainMinimalSiteEvidence<L extends MergeableListing>(
 
     if (hiddenIndices.length === 0) continue;
 
-    const baselineSnapshot = readOriginSnapshot(baselineGroup);
+    const baselineSnapshot = readOriginSnapshot(fullGroup);
     const hiddenListings: HiddenListingMinimalSites<L>[] = [];
 
     for (const occurrenceIndex of hiddenIndices) {
@@ -486,12 +519,10 @@ export function explainMinimalSiteEvidence<L extends MergeableListing>(
       });
     }
 
-    // Recompute a stable result ID from the unwrapped merged group.
-    const unwrappedResult = mergeListings(baselineGroup.listings)[0]!;
     results.push({
-      resultId: unwrappedResult.id,
-      name: baselineGroup.name,
-      foundOn: [...baselineGroup.foundOn] as FirstReleaseSource[],
+      resultId: fullGroup.id,
+      name: fullGroup.name,
+      foundOn: [...fullGroup.foundOn] as FirstReleaseSource[],
       origin:
         baselineSnapshot.status === "resolved" ? baselineSnapshot.origin : null,
       status: baselineSnapshot.status,

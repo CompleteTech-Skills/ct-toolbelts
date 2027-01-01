@@ -160,38 +160,48 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
         return Promise.resolve(buildSnapshot(current, round));
       }
 
-      const startTimer = nextOptions?.startTimer ?? options.startTimer;
+      // A timer or source can call next() synchronously during dispatch.
+      // Publish the promise first, then start the round in this same turn.
       let joined = false;
-      const continuation = continueSourcePages(
-        sourceList,
-        baseInput,
-        cloneState(current),
-        {
-          timeLimitMs,
-          ...(startTimer === undefined ? {} : { startTimer }),
-          ...(nextOptions?.signal === undefined
-            ? {}
-            : { signal: nextOptions.signal }),
-        },
-      );
+      let resolveRound!: (snapshot: SearchPageSnapshot<R>) => void;
+      let rejectRound!: (error: unknown) => void;
+      const run = new Promise<SearchPageSnapshot<R>>((resolve, reject) => {
+        resolveRound = resolve;
+        rejectRound = reject;
+      });
+      joinInFlight = () => {
+        joined = true;
+        return run;
+      };
 
-      async function finishRound(): Promise<SearchPageSnapshot<R>> {
+      async function advance(): Promise<void> {
         try {
-          const candidate = cloneState(await continuation);
+          const startTimer = nextOptions?.startTimer ?? options.startTimer;
+          const continuation = await continueSourcePages(
+            sourceList,
+            baseInput,
+            cloneState(current),
+            {
+              timeLimitMs,
+              ...(startTimer === undefined ? {} : { startTimer }),
+              ...(nextOptions?.signal === undefined
+                ? {}
+                : { signal: nextOptions.signal }),
+            },
+          );
+          const candidate = cloneState(continuation);
           const snapshot = buildSnapshot(candidate, round + 1, joined);
           current = candidate;
           round = snapshot.round;
-          return snapshot;
+          resolveRound(snapshot);
+        } catch (error) {
+          rejectRound(error);
         } finally {
           joinInFlight = undefined;
         }
       }
 
-      const run = finishRound();
-      joinInFlight = () => {
-        joined = true;
-        return run;
-      };
+      void advance();
       return run;
     },
   };

@@ -285,9 +285,17 @@ export function createHeadReader(o: {
     const inflight = pending.get(key);
     if (inflight) return cloneHead(await inflight);
 
-    const task = (async () => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let resolveTask!: (head: GitHead) => void;
+    let rejectTask!: (error: unknown) => void;
+    const task = new Promise<GitHead>((resolve, reject) => {
+      resolveTask = resolve;
+      rejectTask = reject;
+    });
+    pending.set(key, task);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    void (async () => {
       try {
         let response: FetchResponseLike;
         try {
@@ -331,25 +339,24 @@ export function createHeadReader(o: {
             value: cloneHead(head),
             expiresAt: o.now() + keepMs,
           });
-        return head;
+        resolveTask(head);
       } catch (error) {
-        if (error instanceof GitHubSnapshotError) throw error;
-        throw new GitHubSnapshotError(
-          controller.signal.aborted ? "offline" : "bad-response",
-          controller.signal.aborted
-            ? "GitHub request timed out"
-            : "GitHub response could not be read",
-        );
+        if (error instanceof GitHubSnapshotError) rejectTask(error);
+        else
+          rejectTask(
+            new GitHubSnapshotError(
+              controller.signal.aborted ? "offline" : "bad-response",
+              controller.signal.aborted
+                ? "GitHub request timed out"
+                : "GitHub response could not be read",
+            ),
+          );
       } finally {
         clearTimeout(timer);
+        if (pending.get(key) === task) pending.delete(key);
       }
     })();
 
-    pending.set(key, task);
-    try {
-      return cloneHead(await task);
-    } finally {
-      pending.delete(key);
-    }
+    return cloneHead(await task);
   };
 }
