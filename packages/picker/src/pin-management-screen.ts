@@ -12,6 +12,10 @@ import {
   type ViewNode,
 } from "./picker-view.ts";
 import type { PickerHandlers } from "./picker-server.ts";
+import {
+  explainPinRemovalAfter,
+  explainPinRemovalPreview,
+} from "./pin-screen-overlap.ts";
 
 const agents: readonly PinAgent[] = [
   "claude-code",
@@ -169,11 +173,13 @@ function pinView(
   } else {
     for (const pin of pins) {
       const label = pinLabel(pin, context.project);
+      const preview = explainPinRemovalPreview(pins, pin, context);
       body.push(
         actionForm(
           "pin-remove",
           { pin: pinKey(pin) },
           el("span", {}, label),
+          el("span", { class: "pin-overlap" }, ` (${preview.summary})`),
           el(
             "button",
             { type: "submit", "aria-label": `Unpin ${label}` },
@@ -288,7 +294,20 @@ export function createPinManagementScreen(
           return update("That pin is no longer available.");
         }
         await store.unpin(target);
-        return update(`Unpinned ${pinLabel(target, boundContext.project)}.`);
+        let refreshed: SavedPin[] | null;
+        try {
+          refreshed = await store.list();
+        } catch {
+          refreshed = null;
+        }
+        const overlap = explainPinRemovalAfter(refreshed, target, boundContext);
+        return renderUpdate(
+          pinView(
+            boundContext,
+            refreshed,
+            `Unpinned ${pinLabel(target, boundContext.project)}. ${overlap.summary}`,
+          ),
+        );
       },
       "pin-cancel": async () => ({
         title: "Manage pinned belts",
