@@ -30,8 +30,9 @@ export type ItemEstimateSelectionReport = {
   bySource: SourceEstimateSelection[];
 };
 
-function distribution(values: number[]): EstimateSelectionDistribution {
-  const sorted = [...values].sort((a, b) => a - b);
+function distributionFromSorted(
+  sorted: readonly number[],
+): EstimateSelectionDistribution {
   const middle = Math.floor(sorted.length / 2);
   const medianEstimatedTokens =
     sorted.length === 0
@@ -39,12 +40,94 @@ function distribution(values: number[]): EstimateSelectionDistribution {
       : sorted.length % 2 === 1
         ? sorted[middle]!
         : (sorted[middle - 1]! + sorted[middle]!) / 2;
+  let estimatedTokens = 0;
+  for (const value of sorted) {
+    estimatedTokens += value;
+  }
   return {
     itemCount: sorted.length,
-    estimatedTokens: sorted.reduce((sum, value) => sum + value, 0),
+    estimatedTokens,
     medianEstimatedTokens,
     maximumEstimatedTokens: sorted.length === 0 ? null : sorted.at(-1)!,
   };
+}
+
+function advanceToBandStart(
+  sorted: readonly number[],
+  startIndex: number,
+  lowerInclusive: number,
+): number {
+  let index = startIndex;
+  while (index < sorted.length && sorted[index]! < lowerInclusive) {
+    index += 1;
+  }
+  return index;
+}
+
+function advancePastBand(
+  sorted: readonly number[],
+  startIndex: number,
+  upperExclusive: number | null,
+): number {
+  let index = startIndex;
+  while (
+    index < sorted.length &&
+    (upperExclusive === null || sorted[index]! < upperExclusive)
+  ) {
+    index += 1;
+  }
+  return index;
+}
+
+function countSortedBands(
+  sortedMeasured: readonly number[],
+  sortedUnmeasured: readonly number[],
+  edges: readonly number[],
+): EstimateSelectionBand[] {
+  const bands: EstimateSelectionBand[] = [];
+  let measuredIndex = 0;
+  let unmeasuredIndex = 0;
+
+  for (let index = 0; index <= edges.length; index += 1) {
+    const lowerInclusive = index === 0 ? 0 : edges[index - 1]!;
+    const upperExclusive = index < edges.length ? edges[index]! : null;
+
+    measuredIndex = advanceToBandStart(
+      sortedMeasured,
+      measuredIndex,
+      lowerInclusive,
+    );
+    const measuredEnd = advancePastBand(
+      sortedMeasured,
+      measuredIndex,
+      upperExclusive,
+    );
+    const measuredCount = measuredEnd - measuredIndex;
+    measuredIndex = measuredEnd;
+
+    unmeasuredIndex = advanceToBandStart(
+      sortedUnmeasured,
+      unmeasuredIndex,
+      lowerInclusive,
+    );
+    const unmeasuredEnd = advancePastBand(
+      sortedUnmeasured,
+      unmeasuredIndex,
+      upperExclusive,
+    );
+    const unmeasuredCount = unmeasuredEnd - unmeasuredIndex;
+    unmeasuredIndex = unmeasuredEnd;
+
+    bands.push({
+      lowerInclusive,
+      upperExclusive,
+      measuredCount,
+      unmeasuredCount,
+      hasMeasuredExample: measuredCount > 0,
+    });
+  }
+
+  return bands;
 }
 
 function validateBandEdges(edges: readonly number[]): number[] {
@@ -81,32 +164,25 @@ export function compareItemEstimateSelection(
 
   const bySource = [...sourceItems.keys()].sort().map((source) => {
     const items = sourceItems.get(source)!;
-    const measured = items
-      .filter((item) => item.status === "measured")
-      .map((item) => item.estimatedTokens);
-    const unmeasured = items
-      .filter((item) => item.status === "unknown")
-      .map((item) => item.estimatedTokens);
-    const measuredDistribution = distribution(measured);
-    const unmeasuredDistribution = distribution(unmeasured);
+    const measured: number[] = [];
+    const unmeasured: number[] = [];
+    for (const item of items) {
+      if (item.status === "measured") {
+        measured.push(item.estimatedTokens);
+      } else {
+        unmeasured.push(item.estimatedTokens);
+      }
+    }
+    measured.sort((a, b) => a - b);
+    unmeasured.sort((a, b) => a - b);
+
+    const measuredDistribution = distributionFromSorted(measured);
+    const unmeasuredDistribution = distributionFromSorted(unmeasured);
     const totalEstimatedTokens =
       measuredDistribution.estimatedTokens +
       unmeasuredDistribution.estimatedTokens;
-    const boundaries = [0, ...edges];
-    const bands = boundaries.map((lowerInclusive, index) => {
-      const upperExclusive = edges[index] ?? null;
-      const inBand = (value: number): boolean =>
-        value >= lowerInclusive &&
-        (upperExclusive === null || value < upperExclusive);
-      const measuredCount = measured.filter(inBand).length;
-      return {
-        lowerInclusive,
-        upperExclusive,
-        measuredCount,
-        unmeasuredCount: unmeasured.filter(inBand).length,
-        hasMeasuredExample: measuredCount > 0,
-      };
-    });
+    const bands = countSortedBands(measured, unmeasured, edges);
+
     return {
       source,
       measured: measuredDistribution,
