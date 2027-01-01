@@ -222,7 +222,20 @@ function accessibleLabel(
     }
   }
 
-  if (tag !== "input" && tag !== "select") {
+  if (tag === "input") {
+    const inputType = (attribute(node, "type") ?? "text").toLowerCase();
+    if (
+      inputType === "submit" ||
+      inputType === "reset" ||
+      inputType === "button"
+    ) {
+      const value = normalizeWhitespace(attribute(node, "value") ?? "");
+      if (value !== "") return value;
+    } else if (inputType === "image") {
+      const alt = normalizeWhitespace(attribute(node, "alt") ?? "");
+      if (alt !== "") return alt;
+    }
+  } else if (tag !== "select") {
     const text = textOf(node.children);
     if (text !== "") return text;
   }
