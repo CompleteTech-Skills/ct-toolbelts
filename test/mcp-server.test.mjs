@@ -1092,7 +1092,7 @@ test("code mode counts returned tool definitions once across repeated loads", as
   assert.equal(Object.keys(context).length, 1);
 });
 
-test("session lock coordinates separate processes without a timing window", async (t) => {
+test("session lock blocks competing requests across processes", async (t) => {
   const { spawn } = await import("node:child_process");
   const root = await mkdtemp(join(tmpdir(), "s-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -1148,11 +1148,18 @@ test("session lock coordinates separate processes without a timing window", asyn
       requestFinished = true;
       return result;
     });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(requestFinished, false, "the second process waits for the lock");
-  child.stdin.end("release\n");
-  await request;
-  await ended;
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(
+      requestFinished,
+      false,
+      "the second process waits for the lock",
+    );
+  } finally {
+    child.stdin.end("release\n");
+    await request;
+    await ended;
+  }
   const { openSession } =
     await import("../packages/server/src/session-state.ts");
   assert.deepEqual(
