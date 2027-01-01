@@ -1,4 +1,4 @@
-import type { SearchAllResult } from "./parallel-search.ts";
+import type { FoundSource, SearchAllResult } from "./parallel-search.ts";
 
 export type SearchRetryRecoveryObservation<R> =
   | { attempt: number; status: "omitted" }
@@ -29,56 +29,78 @@ export type SearchRetryEmptyRecovery<R> = {
 export function compareSearchRetryEmptyRecoveries<R>(
   snapshots: readonly SearchAllResult<R>[],
 ): SearchRetryEmptyRecovery<R>[] {
-  const firstSkipped = new Map<string, number>();
-  for (const [attempt, snapshot] of snapshots.entries()) {
+  const recoveries = new Map<string, SearchRetryEmptyRecovery<R>>();
+
+  for (let attempt = 0; attempt < snapshots.length; attempt++) {
+    const snapshot = snapshots[attempt]!;
+    const skippedBySource = new Map<string, string>();
     for (const skipped of snapshot.skipped) {
-      if (!firstSkipped.has(skipped.source)) {
-        firstSkipped.set(skipped.source, attempt);
+      const source = skipped.source;
+      if (skippedBySource.has(source)) continue;
+      skippedBySource.set(source, skipped.reason);
+      if (!recoveries.has(source)) {
+        recoveries.set(source, {
+          source,
+          firstSkippedAttempt: attempt,
+          history: [],
+        });
       }
     }
-  }
 
-  return [...firstSkipped].map(([source, firstSkippedAttempt]) => {
-    const history: SearchRetryRecoveryObservation<R>[] = [];
-    let firstAnswer: SearchRetryEmptyRecovery<R>["firstAnswer"];
-    let firstNonemptyAnswer: SearchRetryEmptyRecovery<R>["firstNonemptyAnswer"];
+    if (recoveries.size === 0) continue;
 
-    for (
-      let attempt = firstSkippedAttempt;
-      attempt < snapshots.length;
-      attempt++
-    ) {
-      const snapshot = snapshots[attempt]!;
-      const skipped = snapshot.skipped.find((entry) => entry.source === source);
-      if (skipped) {
-        history.push({ attempt, status: "skipped", reason: skipped.reason });
+    const foundBySource = new Map<string, FoundSource<R>>();
+    for (const found of snapshot.found) {
+      const source = found.source;
+      if (
+        recoveries.has(source) &&
+        !skippedBySource.has(source) &&
+        !foundBySource.has(source)
+      ) {
+        foundBySource.set(source, found);
+      }
+    }
+
+    for (const [source, recovery] of recoveries) {
+      const reason = skippedBySource.get(source);
+      if (reason !== undefined) {
+        recovery.history.push({ attempt, status: "skipped", reason });
         continue;
       }
 
-      const found = snapshot.found.find((entry) => entry.source === source);
-      if (!found) {
-        history.push({ attempt, status: "omitted" });
+      const found = foundBySource.get(source);
+      if (found === undefined) {
+        recovery.history.push({ attempt, status: "omitted" });
         continue;
       }
 
+      const results = found.results;
       const answer = {
         attempt,
         status: "answered" as const,
-        empty: found.results.length === 0,
-        results: [...found.results],
+        empty: results.length === 0,
+        results: [...results],
         more: found.more,
       };
-      history.push(answer);
-      firstAnswer ??= answer;
-      if (!answer.empty) firstNonemptyAnswer ??= answer;
+      recovery.history.push(answer);
+      recovery.firstAnswer ??= answer;
+      if (!answer.empty) recovery.firstNonemptyAnswer ??= answer;
     }
+  }
 
-    return {
+  return [...recoveries.values()].map(
+    ({
+      source,
+      firstSkippedAttempt,
+      firstAnswer,
+      firstNonemptyAnswer,
+      history,
+    }) => ({
       source,
       firstSkippedAttempt,
       ...(firstAnswer === undefined ? {} : { firstAnswer }),
       ...(firstNonemptyAnswer === undefined ? {} : { firstNonemptyAnswer }),
       history,
-    };
-  });
+    }),
+  );
 }
