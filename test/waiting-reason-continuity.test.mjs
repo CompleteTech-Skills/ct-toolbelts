@@ -162,6 +162,111 @@ test("groups by exact itemId and operation in request order and preserves every 
   assert.doesNotMatch(html, /Already decided/);
 });
 
+test("refusing a later download leaves the older unanswered request earlier", () => {
+  let now = "2026-12-01T10:00:00.000Z";
+  const queue = makeQueue({ now: () => new Date(now) });
+  const first = queue.add(makeRequest());
+  now = "2026-12-01T10:01:00.000Z";
+  const second = queue.add(makeRequest({ version: "2.0.0" }));
+  const previous = captureWaitingReasonSnapshot(queue);
+  now = "2026-12-01T10:02:00.000Z";
+  queue.answer(second.id, "no", "person");
+  const current = captureWaitingReasonSnapshot(queue);
+  const continuity = buildWaitingReasonContinuity(current, { previous });
+  const [group] = continuity.groups;
+  assert.equal(group.latestAskedAt, second.askedAt);
+  assert.deepEqual(group.mostRecentlyRequestedVersions, ["2.0.0"]);
+  assert.equal(group.tiesLatestTimestamp, false);
+  assert.deepEqual(
+    group.entries.map((entry) => entry.request),
+    [first],
+  );
+  assert.equal(group.entries[0].predatesMostRecentlyRequested, true);
+  assert.equal(group.entries[0].isMostRecentlyRequested, false);
+  assert.deepEqual(group.countsByKind, { approval: 1, score: 0, flagged: 0 });
+  assert.equal(group.earlierCount, 1);
+  assert.equal(continuity.totalWaiting, 1);
+  assert.equal(continuity.totalEarlier, 1);
+  assert.equal(continuity.noLongerWaiting[0].outcome, "refused");
+
+  const view = waitingReasonContinuityView(continuity);
+  assert.match(view.announcement, /1 earlier,/);
+  const html = renderPage(view);
+  assert.ok(
+    html.includes(
+      "Most recently requested version: 2.0.0 at " + second.askedAt,
+    ),
+  );
+  assert.match(html, /Version 1\.0\.0 · Earlier unanswered question/);
+  assert.match(html, /version 2\.0\.0 .*now marked refused/);
+  assert.deepEqual(queue.list(), current);
+});
+
+test("approving either simultaneous request keeps both versions tied for latest", () => {
+  for (const index of [0, 1]) {
+    const queue = makeQueue();
+    const requests = ["1.0.0", "2.0.0"].map((version) =>
+      queue.add(makeRequest({ version })),
+    );
+    queue.answer(requests[index].id, "yes", "person");
+    const continuity = buildWaitingReasonContinuity(queue.list());
+    const [group] = continuity.groups;
+    assert.equal(group.tiesLatestTimestamp, true);
+    assert.deepEqual(group.mostRecentlyRequestedVersions, ["1.0.0", "2.0.0"]);
+    assert.equal(continuity.totalWaiting, 1);
+    assert.equal(continuity.totalEarlier, 0);
+    const [entry] = group.entries;
+    assert.deepEqual(entry.request, requests[1 - index]);
+    assert.equal(entry.isMostRecentlyRequested, true);
+    assert.equal(entry.tiesLatestTimestamp, true);
+    const html = renderPage(waitingReasonContinuityView(continuity));
+    assert.ok(
+      html.includes(
+        `Tied for most recently requested time (${entry.request.askedAt}): 1.0.0, 2.0.0`,
+      ),
+    );
+    assert.match(html, /· Tied for most recently requested time/);
+    assert.ok(!html.includes(requests[index].id));
+  }
+});
+
+test("answered requests can tie earlier and latest times without adding rows or groups", () => {
+  const answered = makeRequest({
+    id: "answered",
+    itemName: "Previous name",
+    kind: "flagged",
+    status: "approved",
+    answeredAt: "2026-12-01T10:05:00.000Z",
+  });
+  const latest = {
+    ...answered,
+    id: "latest",
+    version: "2.0.0",
+    askedAt: "2026-12-01T10:02:00.000Z",
+  };
+  const other = { ...answered, askedAt: "2026-12-01T10:03:00.000Z" };
+  const waiting = makeRequest();
+  const continuity = buildWaitingReasonContinuity([
+    { ...other, id: "other-operation", operation: "load" },
+    { ...other, id: "other-item", itemId: waiting.itemId + " " },
+    latest,
+    answered,
+    waiting,
+    { ...latest, id: "same-version", kind: "score" },
+  ]);
+  assert.equal(continuity.groups.length, 1);
+  const [group] = continuity.groups;
+  assert.equal(group.itemName, waiting.itemName);
+  assert.equal(group.latestAskedAt, latest.askedAt);
+  assert.equal(group.tiesLatestTimestamp, true);
+  assert.deepEqual(group.mostRecentlyRequestedVersions, ["2.0.0"]);
+  assert.deepEqual(group.countsByKind, { approval: 1, score: 0, flagged: 0 });
+  assert.equal(group.earlierCount, 1);
+  assert.equal(group.entries.length, 1);
+  assert.equal(group.entries[0].tiesLatestTimestamp, false);
+  assert.match(group.entries[0].label, /Earlier unanswered question .*tied/);
+});
+
 test("handles interleaved versions in request order without claiming newest release", () => {
   const input = [
     makeRequest({

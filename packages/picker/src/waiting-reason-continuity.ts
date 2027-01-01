@@ -10,7 +10,7 @@ export type WaitingReasonContinuityEntry = {
   readonly request: WaitingRequest;
   /** Present when the reason distinguishes this row from a missing question. */
   readonly exactReason?: string;
-  /** One-based position of the distinct request time within the group. */
+  /** One-based position of the distinct unanswered request time within the group. */
   readonly requestOrder: number;
   readonly askedAtMs: number;
   readonly isMostRecentlyRequested: boolean;
@@ -344,30 +344,13 @@ export function buildWaitingReasonContinuity(
     }
   }
 
-  const grouped = new Map<
-    string,
-    {
-      itemId: string;
-      itemName: string;
-      operation: WaitingRequest["operation"];
-      items: { request: WaitingRequest; askedAtMs: number }[];
-    }
-  >();
-
+  // Answering a question changes its visibility, but not when it was asked.
+  const grouped = new Map<string, typeof currentEntries>();
   for (const item of currentEntries) {
-    if (item.request.status !== "waiting") continue;
     const key = groupKey(item.request.itemId, item.request.operation);
-    let bucket = grouped.get(key);
-    if (bucket === undefined) {
-      bucket = {
-        itemId: item.request.itemId,
-        itemName: item.request.itemName,
-        operation: item.request.operation,
-        items: [],
-      };
-      grouped.set(key, bucket);
-    }
-    bucket.items.push(item);
+    const bucket = grouped.get(key);
+    if (bucket === undefined) grouped.set(key, [item]);
+    else bucket.push(item);
   }
 
   const groups: WaitingReasonContinuityGroup[] = [];
@@ -375,7 +358,11 @@ export function buildWaitingReasonContinuity(
   let totalEarlier = 0;
 
   for (const bucket of grouped.values()) {
-    const ordered = [...bucket.items].sort(
+    const firstWaiting = bucket.find(
+      (item) => item.request.status === "waiting",
+    );
+    if (!firstWaiting) continue;
+    const ordered = bucket.sort(
       (left, right) =>
         left.askedAtMs - right.askedAtMs ||
         compareCodeUnits(left.request.id, right.request.id),
@@ -389,19 +376,22 @@ export function buildWaitingReasonContinuity(
     let earlierCount = 0;
     let requestOrder = 0;
 
-    const entries: WaitingReasonContinuityEntry[] = ordered.map(
-      (item, index) => {
-        counts[item.request.kind] += 1;
-        // IDs stabilize display within a tie but cannot establish chronology.
-        const tiesPrevious = ordered[index - 1]?.askedAtMs === item.askedAtMs;
-        const tied =
-          tiesPrevious || ordered[index + 1]?.askedAtMs === item.askedAtMs;
-        if (!tiesPrevious) requestOrder += 1;
+    const entries: WaitingReasonContinuityEntry[] = [];
+    for (const [index, item] of ordered.entries()) {
+      const isMostRecentlyRequested = item.askedAtMs === latestAskedAtMs;
+      if (isMostRecentlyRequested) latestVersionSet.add(item.request.version);
+      if (item.request.status !== "waiting") continue;
 
-        const isMostRecentlyRequested = item.askedAtMs === latestAskedAtMs;
-        if (isMostRecentlyRequested) latestVersionSet.add(item.request.version);
-        else earlierCount += 1;
-        return Object.freeze({
+      counts[item.request.kind] += 1;
+      if (!isMostRecentlyRequested) earlierCount += 1;
+      if (entries.at(-1)?.askedAtMs !== item.askedAtMs) requestOrder += 1;
+
+      // IDs stabilize display within a tie but cannot establish chronology.
+      const tied =
+        ordered[index - 1]?.askedAtMs === item.askedAtMs ||
+        ordered[index + 1]?.askedAtMs === item.askedAtMs;
+      entries.push(
+        Object.freeze({
           request: item.request,
           ...(changedReasonIds.has(item.request.id)
             ? { exactReason: displayIdentifier(item.request.reason) }
@@ -412,9 +402,9 @@ export function buildWaitingReasonContinuity(
           tiesLatestTimestamp: isMostRecentlyRequested && tied,
           predatesMostRecentlyRequested: !isMostRecentlyRequested,
           label: entryLabel(isMostRecentlyRequested, tied),
-        });
-      },
-    );
+        }),
+      );
+    }
 
     const mostRecentlyRequestedVersions = Object.freeze(
       [...latestVersionSet].sort(compareCodeUnits),
@@ -424,13 +414,13 @@ export function buildWaitingReasonContinuity(
 
     groups.push(
       Object.freeze({
-        itemId: bucket.itemId,
-        itemName: bucket.itemName,
-        operation: bucket.operation,
+        itemId: firstWaiting.request.itemId,
+        itemName: firstWaiting.request.itemName,
+        operation: firstWaiting.request.operation,
         entries: Object.freeze(entries),
         mostRecentlyRequestedVersions,
         latestAskedAt,
-        tiesLatestTimestamp: entries[entries.length - 1]!.tiesLatestTimestamp,
+        tiesLatestTimestamp: ordered.at(-2)?.askedAtMs === latestAskedAtMs,
         earlierCount,
         countsByKind: Object.freeze(counts),
       }),
