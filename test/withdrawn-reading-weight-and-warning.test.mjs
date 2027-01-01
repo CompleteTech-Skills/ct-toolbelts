@@ -19,14 +19,12 @@ const reading = (id, measuredTokens) => ({
   observationId: `observation-${id}`,
   measuredTokens,
 });
-const estimatedTokens = (text) => Math.ceil([...text].length / 4);
-
 test("equal estimated-weight coverage does not prove the first measured warning crossing", () => {
   // These are arithmetic examples, not measurements or claims about real agents.
   const expandedInstructions = "🧭abcde"; // 6 Unicode code points -> 2 estimated tokens
-  const lookedUpText = "界xyz12"; // 6 Unicode code points -> 2 estimated tokens
+  const lookedUpText = "🧭abc"; // 4 code points -> 1 estimated token; 5 UTF-16 units -> 2
   const laterExpandedInstructions = "🪶mnopq"; // 6 Unicode code points -> 2 estimated tokens
-  const shortLookup = "λab"; // 3 Unicode code points -> 1 estimated token
+  const shortLookup = "λabcd"; // 5 Unicode code points -> 2 estimated tokens
   const deliveries = [
     observation("before-crossing", expandedInstructions),
     observation("crossing", lookedUpText),
@@ -49,15 +47,6 @@ test("equal estimated-weight coverage does not prove the first measured warning 
     reading("crossing", 30),
     reading("measured-zero", 0),
   ];
-
-  assert.deepEqual(
-    deliveries.map(({ context }) => estimatedTokens(context)),
-    [2, 2, 2, 1],
-  );
-  assert.equal(estimatedTokens(expandedInstructions), 2);
-  assert.equal(estimatedTokens(lookedUpText), 2);
-  assert.equal(estimatedTokens(laterExpandedInstructions), 2);
-  assert.equal(estimatedTokens(shortLookup), 1);
 
   const analyze = (beforeReadings, nextReadings) =>
     analyzeEstimateWarningEvidenceRevisions({
@@ -153,29 +142,35 @@ test("equal estimated-weight coverage does not prove the first measured warning 
     withdrawnAndReplacedReadings,
   );
   assert.deepEqual(
-    beforePairing.items.map(({ id, status, measuredTokens }) => [
-      id,
-      status,
-      measuredTokens,
-    ]),
+    beforePairing.items.map(
+      ({ id, status, estimatedTokens, measuredTokens }) => [
+        id,
+        status,
+        estimatedTokens,
+        measuredTokens,
+      ],
+    ),
     [
-      ["before-crossing", "paired", 0],
-      ["crossing", "paired", 30],
-      ["after-crossing", "unmatched-delivery", null],
-      ["measured-zero", "paired", 0],
+      ["before-crossing", "paired", 2, 0],
+      ["crossing", "paired", 1, 30],
+      ["after-crossing", "unmatched-delivery", 2, null],
+      ["measured-zero", "paired", 2, 0],
     ],
   );
   assert.deepEqual(
-    afterPairing.items.map(({ id, status, measuredTokens }) => [
-      id,
-      status,
-      measuredTokens,
-    ]),
+    afterPairing.items.map(
+      ({ id, status, estimatedTokens, measuredTokens }) => [
+        id,
+        status,
+        estimatedTokens,
+        measuredTokens,
+      ],
+    ),
     [
-      ["before-crossing", "missing-measurement", null],
-      ["crossing", "paired", 30],
-      ["after-crossing", "paired", 0],
-      ["measured-zero", "paired", 0],
+      ["before-crossing", "missing-measurement", 2, null],
+      ["crossing", "paired", 1, 30],
+      ["after-crossing", "paired", 2, 0],
+      ["measured-zero", "paired", 2, 0],
     ],
   );
   assert.equal(withdrawn.syntheticNote.includes("Synthetic data"), true);
