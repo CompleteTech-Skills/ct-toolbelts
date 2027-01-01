@@ -1,5 +1,7 @@
 import type { NoticeUnreadChangeInput } from "./notice-unread-change-return.ts";
 import {
+  OPEN_CHANGE_COMPARISON_ACTION,
+  RETURN_TO_CHANGE_LIST_ACTION,
   applyNoticeUnreadChangeReturnAction,
   createNoticeUnreadChangeReturn,
   refreshNoticeUnreadChanges,
@@ -14,6 +16,23 @@ import type { PickerHandlers } from "./picker-server.ts";
 export type UpdateNoticeSnapshotReader = () =>
   | readonly NoticeUnreadChangeInput[]
   | Promise<readonly NoticeUnreadChangeInput[]>;
+
+function captureSubmission(values: ActionValues): ActionValues {
+  if (values === null || typeof values !== "object" || Array.isArray(values)) {
+    return {};
+  }
+
+  function copySingleField(key: string): readonly string[] {
+    if (!Object.hasOwn(values, key)) return [];
+    const field = values[key];
+    return Array.isArray(field) && field.length === 1 ? [field[0]] : [];
+  }
+
+  const action = copySingleField("action");
+  return action[0] === OPEN_CHANGE_COMPARISON_ACTION
+    ? { action, change: copySingleField("change") }
+    : { action };
+}
 
 /** Connect the unread update warning model to the local picker page. */
 export function createUpdateNoticePageActions(
@@ -40,6 +59,16 @@ export function createUpdateNoticePageActions(
     state = refreshNoticeUnreadChanges(state, snapshot);
   }
 
+  function handleAction(values: ActionValues) {
+    // The caller may reuse the form while earlier requests or this read are pending.
+    const submitted = captureSubmission(values);
+    return serialized(async () => {
+      await reconcile();
+      state = applyNoticeUnreadChangeReturnAction(state, submitted);
+      return renderNoticeUnreadChangeReturnUpdate(state);
+    });
+  }
+
   return {
     page: () =>
       serialized(async () => {
@@ -49,18 +78,8 @@ export function createUpdateNoticePageActions(
     script: PICKER_SCRIPT,
     style: PICKER_STYLE,
     actions: {
-      "open-change-comparison": (values: ActionValues) =>
-        serialized(async () => {
-          await reconcile();
-          state = applyNoticeUnreadChangeReturnAction(state, values);
-          return renderNoticeUnreadChangeReturnUpdate(state);
-        }),
-      "return-to-change-list": (values: ActionValues) =>
-        serialized(async () => {
-          await reconcile();
-          state = applyNoticeUnreadChangeReturnAction(state, values);
-          return renderNoticeUnreadChangeReturnUpdate(state);
-        }),
+      [OPEN_CHANGE_COMPARISON_ACTION]: handleAction,
+      [RETURN_TO_CHANGE_LIST_ACTION]: handleAction,
     },
   };
 }
