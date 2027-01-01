@@ -6,7 +6,11 @@ export type ReplayRequestTrace = {
 
 export type ReplayRequestResynchronizationDifference = {
   kind:
-    "changed-request" | "missing-request" | "missing-retry" | "inserted-retry";
+    | "changed-request"
+    | "missing-request"
+    | "inserted-request"
+    | "missing-retry"
+    | "inserted-retry";
   leftPosition: number;
   rightPosition: number;
   fields: ("route" | "query" | "owner" | "limit" | "page")[];
@@ -72,8 +76,9 @@ function differingFields(left: RequestShape, right: RequestShape) {
     const a = left[field];
     const b = right[field];
     return Array.isArray(a)
-      ? a.length !== (b as string[]).length ||
-          a.some((value, index) => value !== (b as string[])[index])
+      ? !Array.isArray(b) ||
+          a.length !== b.length ||
+          a.some((value, index) => value !== b[index])
       : a !== b;
   });
 }
@@ -200,7 +205,7 @@ export function diagnoseReplayRequestResynchronization(
           (request) => differingFields(request, b[prefix - 1]).length === 0,
         )
         ? "inserted-retry"
-        : "missing-request";
+        : "inserted-request";
   } else kind = "changed-request";
 
   return {

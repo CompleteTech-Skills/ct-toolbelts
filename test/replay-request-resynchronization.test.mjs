@@ -182,3 +182,47 @@ test("matching traces report no difference", () => {
     },
   );
 });
+
+test("distinguishes inserted and missing requests before a match and at the end", () => {
+  for (const [shorter, longer, resynchronizedAt] of [
+    [[1, 3], [1, 2, 3], { leftPosition: 2, rightPosition: 3 }],
+    [[1], [1, 2], null],
+    [[], [2], null],
+  ]) {
+    const a = trace(shorter.map(request));
+    const b = trace(longer.map(request));
+    const inserted = diagnoseReplayRequestResynchronization(a, b);
+    const missing = diagnoseReplayRequestResynchronization(b, a);
+    assert.equal(inserted.difference.kind, "inserted-request");
+    assert.equal(missing.difference.kind, "missing-request");
+    assert.deepEqual(inserted.resynchronizedAt, resynchronizedAt);
+    assert.deepEqual(
+      missing.resynchronizedAt,
+      resynchronizedAt === null
+        ? null
+        : {
+            leftPosition: resynchronizedAt.rightPosition,
+            rightPosition: resynchronizedAt.leftPosition,
+          },
+    );
+  }
+});
+
+test("compares explicit query values against absence in both directions", () => {
+  const absent = trace(["https://catalog.example.test/search"]);
+  for (const url of [
+    "https://catalog.example.test/search?q=",
+    "https://catalog.example.test/search?q=x",
+  ]) {
+    const present = trace([url]);
+    for (const [left, right] of [
+      [absent, present],
+      [present, absent],
+    ]) {
+      assert.deepEqual(
+        diagnoseReplayRequestResynchronization(left, right).difference.fields,
+        ["query"],
+      );
+    }
+  }
+});
