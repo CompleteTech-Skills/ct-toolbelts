@@ -200,13 +200,15 @@ export function createToolBackend(deps: ToolBackendDeps): {
     const saved = await deps.grants.find("skill", id);
     let decision = decide(saved);
     if (decision.outcome === "paused") {
-      const why = check.findings
-        .filter((f) => f.severity === "high" || f.severity === "critical")
-        .slice(0, 3)
-        .map((f) => plainLine(f.message, 160));
+      // Only our own names for what was found: the rest can quote the server.
+      const why = new Set(
+        check.findings
+          .filter((f) => f.severity === "high" || f.severity === "critical")
+          .map((f) => f.rule),
+      );
       outcome.set(name, {
         waiting: false,
-        message: `${name} is paused, because its description did not pass the check and was not loaded. ${why.join(" ")} Tell the user.`,
+        message: `${name} is paused, because its description did not pass the check and was not loaded. It found: ${[...why].join(", ")}. Tell the user.`,
       });
       return "hold";
     }
