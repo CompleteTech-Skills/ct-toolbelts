@@ -41,16 +41,35 @@ export type Located = { value: unknown; line: number };
 const schema = JSON.parse(
   readFileSync(new URL("./belt.schema.json", import.meta.url), "utf8"),
 ) as Record<string, any>;
-let locations = new Map<string, number>();
-const location = (field: string, fallback: number) =>
-  locations.get(field) ?? fallback;
-const rootLocation = (field: string, fallback: number) =>
-  locations.get(`$root:${field}`) ?? fallback;
-const fieldLocation = (field: string, fallback: number) =>
-  locations.get(field) ??
+type LocationContext = {
+  locations: Map<string, number>;
+};
+const createLocationContext = (): LocationContext => ({
+  locations: new Map([["$", 1]]),
+});
+const resetLocationContext = (context: LocationContext): void => {
+  context.locations.clear();
+  context.locations.set("$", 1);
+};
+const clearLocationContext = (context: LocationContext): void => {
+  context.locations.clear();
+};
+const location = (context: LocationContext, field: string, fallback: number) =>
+  context.locations.get(field) ?? fallback;
+const rootLocation = (
+  context: LocationContext,
+  field: string,
+  fallback: number,
+) => context.locations.get(`$root:${field}`) ?? fallback;
+const fieldLocation = (
+  context: LocationContext,
+  field: string,
+  fallback: number,
+) =>
+  context.locations.get(field) ??
   (field.includes(".") || field.includes("[")
     ? fallback
-    : rootLocation(field, fallback));
+    : rootLocation(context, field, fallback));
 const rootFieldName = (field: string) =>
   /[.\[]/.test(field) ? JSON.stringify(field) : field;
 
@@ -168,6 +187,7 @@ function scalar(
   raw: string,
   line: number,
   field: string,
+  context: LocationContext,
   inFlow = false,
 ): Located {
   const s = trimYaml(raw);
@@ -187,7 +207,7 @@ function scalar(
         "Maximum nesting depth exceeded.",
         "Reduce nesting to 12 levels or fewer.",
       );
-    return flow(s, line, field);
+    return flow(s, line, field, context);
   }
   if (s.startsWith("'") || s.startsWith('"')) {
     try {
@@ -238,7 +258,12 @@ function scalar(
   return { value: s, line };
 }
 
-function flow(raw: string, line: number, field: string): Located {
+function flow(
+  raw: string,
+  line: number,
+  field: string,
+  context: LocationContext,
+): Located {
   let i = 0;
   const ws = () => {
     while (/[ \t\n]/.test(raw[i] ?? "")) i++;
@@ -247,7 +272,7 @@ function flow(raw: string, line: number, field: string): Located {
   const value = (path: string, fieldLine?: number): unknown => {
     ws();
     const valueLine = lineAt(i);
-    locations.set(path, fieldLine ?? valueLine);
+    context.locations.set(path, fieldLine ?? valueLine);
     const c = raw[i];
     if (c === "[" || c === "{") {
       const array = c === "[";
@@ -278,6 +303,7 @@ function flow(raw: string, line: number, field: string): Located {
               trimYaml(raw.slice(start, i)),
               lineAt(i),
               path,
+              context,
               true,
             ).value;
           }
@@ -320,7 +346,7 @@ function flow(raw: string, line: number, field: string): Located {
         "Multiline scalars are not supported.",
         "Use a single-line scalar.",
       );
-    return scalar(plain, valueLine, path, true).value;
+    return scalar(plain, valueLine, path, context, true).value;
   };
   const quoted = (path: string): string => {
     const startLine = lineAt(i);
@@ -357,7 +383,7 @@ function flow(raw: string, line: number, field: string): Located {
         "Multiline scalars are not supported.",
         "Use a single-line scalar.",
       );
-    return scalar(text, startLine, path).value as string;
+    return scalar(text, startLine, path, context).value as string;
   };
   try {
     const result = value(field);
@@ -376,14 +402,23 @@ function flow(raw: string, line: number, field: string): Located {
 }
 
 export function parseBeltSource(text: string): Located {
-  locations = new Map([["$", 1]]);
+  const context = createLocationContext();
+  try {
+    return parseSource(text, context);
+  } finally {
+    clearLocationContext(context);
+  }
+}
+
+function parseSource(text: string, context: LocationContext): Located {
+  resetLocationContext(context);
   const source = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   try {
-    checkJsonKeys(source);
+    checkJsonKeys(source, context);
     return { value: JSON.parse(source), line: 1 };
   } catch (error) {
     if (error && typeof error === "object" && "line" in error) throw error;
-    locations = new Map([["$", 1]]);
+    resetLocationContext(context);
     /* YAML subset below */
   }
   const lines: Line[] = [];
@@ -455,7 +490,7 @@ export function parseBeltSource(text: string): Located {
         const row = lines[pos++]!;
         const rest = row.text.slice(1).replace(/^ +/, "");
         const itemPath = `${field}[${out.length}]`;
-        locations.set(itemPath, row.n);
+        context.locations.set(itemPath, row.n);
         if (!rest) {
           if (pos < lines.length && lines[pos]!.indent > indent)
             out.push(parseBlock(lines[pos]!.indent, itemPath, depth + 1).value);
@@ -472,14 +507,14 @@ export function parseBeltSource(text: string): Located {
         const colon = findColon(rest);
         if (colon >= 0 && !rest.startsWith("[") && !rest.startsWith("{")) {
           const obj: Record<string, unknown> = {};
-          const key = keyName(rest.slice(0, colon), row.n, field);
+          const key = keyName(rest.slice(0, colon), row.n, field, context);
           const firstPath = childPath(itemPath, key);
           let val = trimYaml(rest.slice(colon + 1));
-          locations.set(firstPath, row.n);
+          context.locations.set(firstPath, row.n);
           const siblingIndent = row.indent + row.text.indexOf(rest);
           val = gatherFlow(val, row.n);
           obj[key] = val
-            ? scalar(val, row.n, firstPath).value
+            ? scalar(val, row.n, firstPath, context).value
             : pos < lines.length && lines[pos]!.indent > indent
               ? parseBlock(lines[pos]!.indent, firstPath, depth + 1).value
               : null;
@@ -503,7 +538,12 @@ export function parseBeltSource(text: string): Located {
                 "Write key: value on this line.",
               );
             pos++;
-            const ck = keyName(child.text.slice(0, ci), child.n, field);
+            const ck = keyName(
+              child.text.slice(0, ci),
+              child.n,
+              field,
+              context,
+            );
             const path = childPath(itemPath, ck);
             if (Object.hasOwn(obj, ck))
               fail(
@@ -513,10 +553,10 @@ export function parseBeltSource(text: string): Located {
                 "Keep only one value for this key.",
               );
             let cv = trimYaml(child.text.slice(ci + 1));
-            locations.set(path, child.n);
+            context.locations.set(path, child.n);
             cv = gatherFlow(cv, child.n);
             obj[ck] = cv
-              ? scalar(cv, child.n, path).value
+              ? scalar(cv, child.n, path, context).value
               : pos < lines.length &&
                   (lines[pos]!.indent > childIndent ||
                     (lines[pos]!.indent === childIndent &&
@@ -528,7 +568,7 @@ export function parseBeltSource(text: string): Located {
           out.push(obj);
         } else {
           const valueText = gatherFlow(rest, row.n);
-          out.push(scalar(valueText, row.n, itemPath).value);
+          out.push(scalar(valueText, row.n, itemPath, context).value);
         }
       }
       return { value: out, line };
@@ -549,9 +589,9 @@ export function parseBeltSource(text: string): Located {
           "Expected a mapping entry.",
           "Write key: value on this line.",
         );
-      const key = keyName(row.text.slice(0, colon), row.n, field);
+      const key = keyName(row.text.slice(0, colon), row.n, field, context);
       const f = childPath(field, key);
-      locations.set(field === "$" ? `$root:${key}` : f, row.n);
+      context.locations.set(field === "$" ? `$root:${key}` : f, row.n);
       if (Object.hasOwn(out, key))
         fail(
           row.n,
@@ -562,7 +602,7 @@ export function parseBeltSource(text: string): Located {
       const rest = trimYaml(row.text.slice(colon + 1));
       if (rest) {
         const valueText = gatherFlow(rest, row.n);
-        out[key] = scalar(valueText, row.n, f).value;
+        out[key] = scalar(valueText, row.n, f, context).value;
       } else if (pos < lines.length && lines[pos]!.indent > indent)
         out[key] = parseBlock(lines[pos]!.indent, f, depth + 1).value;
       else if (
@@ -587,7 +627,7 @@ export function parseBeltSource(text: string): Located {
   return parsed;
 }
 
-function checkJsonKeys(source: string): void {
+function checkJsonKeys(source: string, context: LocationContext): void {
   let i = 0;
   const lineAt = trackLines(source, 1);
   const ws = () => {
@@ -606,7 +646,7 @@ function checkJsonKeys(source: string): void {
   };
   const value = (field: string, locationKey = field, line?: number): void => {
     ws();
-    locations.set(locationKey, line ?? lineAt(i));
+    context.locations.set(locationKey, line ?? lineAt(i));
     if (source[i] === "{") {
       i++;
       ws();
@@ -735,8 +775,13 @@ function findColon(s: string): number {
   });
   return found;
 }
-function keyName(s: string, line: number, field: string): string {
-  const v = scalar(trimYaml(s), line, field).value;
+function keyName(
+  s: string,
+  line: number,
+  field: string,
+  context: LocationContext,
+): string {
+  const v = scalar(trimYaml(s), line, field, context).value;
   if (typeof v !== "string" || v === "__proto__")
     fail(
       line,
@@ -754,8 +799,9 @@ function validate(
   line: number,
   mode: "local" | "portable",
   problems: BeltProblem[],
+  context: LocationContext,
 ): void {
-  line = fieldLocation(field, line);
+  line = fieldLocation(context, field, line);
   if (rule.$ref) {
     const target =
       rule.$ref === "#"
@@ -763,11 +809,12 @@ function validate(
         : rule.$ref.startsWith("#/$defs/")
           ? schema.$defs[rule.$ref.slice(8)]
           : undefined;
-    if (target) validate(value, target, field, line, mode, problems);
+    if (target) validate(value, target, field, line, mode, problems, context);
     return;
   }
   if (rule.allOf) {
-    for (const r of rule.allOf) validate(value, r, field, line, mode, problems);
+    for (const r of rule.allOf)
+      validate(value, r, field, line, mode, problems, context);
     return;
   }
   if (rule.type === "object") {
@@ -786,8 +833,8 @@ function validate(
         problems.push({
           line:
             field === "$"
-              ? rootLocation(k, line)
-              : location(childPath(field, k), line),
+              ? rootLocation(context, k, line)
+              : location(context, childPath(field, k), line),
           field: field === "$" ? rootFieldName(k) : `${field}.${k}`,
           message: "Unknown field.",
           fix: "Remove this field or use a field in the belt format.",
@@ -809,6 +856,7 @@ function validate(
           line,
           mode,
           problems,
+          context,
         );
     if (rule.not?.required?.every((k: string) => Object.hasOwn(obj, k)))
       problems.push({
@@ -859,7 +907,7 @@ function validate(
         const first = seen.get(key);
         if (first)
           problems.push({
-            line: location(currentField, line),
+            line: location(context, currentField, line),
             field: currentField,
             message: "Duplicate entry.",
             fix: `Keep the first entry at ${first.field} (line ${first.line}) and remove this duplicate.`,
@@ -867,12 +915,12 @@ function validate(
         else
           seen.set(key, {
             field: currentField,
-            line: location(currentField, line),
+            line: location(context, currentField, line),
           });
       });
     }
     value.forEach((v, i) =>
-      validate(v, rule.items, `${field}[${i}]`, line, mode, problems),
+      validate(v, rule.items, `${field}[${i}]`, line, mode, problems, context),
     );
     return;
   }
@@ -936,10 +984,11 @@ function validate(
         target?.properties?.kind?.const === kind && typeof kind === "string"
       );
     });
-    if (branch) validate(value, branch, field, line, mode, problems);
+    if (branch) validate(value, branch, field, line, mode, problems, context);
     else
       problems.push({
-        line: kind !== undefined ? location(`${field}.kind`, line) : line,
+        line:
+          kind !== undefined ? location(context, `${field}.kind`, line) : line,
         field: kind !== undefined ? `${field}.kind` : field,
         message: "Item kind is unknown or invalid.",
         fix: "Use a valid skill or tool server item.",
@@ -947,24 +996,35 @@ function validate(
   }
 }
 
+const MAX_BELT_BYTES = 256 * 1024;
+
+function parseCheckedBeltSource(
+  text: string,
+  context: LocationContext,
+): Located {
+  if (new TextEncoder().encode(text).length > MAX_BELT_BYTES)
+    fail(
+      1,
+      "$",
+      "Belt exceeds the maximum size.",
+      "Keep the file at or below 256 KiB.",
+    );
+  const result = parseSource(text, context);
+  assertDataDepth(result.value, "$", 1, result.line, context);
+  return result;
+}
+
 export function readBelt(
   text: string,
   mode: "local" | "portable",
 ): ReadBeltResult {
+  const context = createLocationContext();
   const problems: BeltProblem[] = [];
   let parsed: Located | undefined;
   try {
-    if (new TextEncoder().encode(text).length > 256 * 1024)
-      fail(
-        1,
-        "$",
-        "Belt exceeds the maximum size.",
-        "Keep the file at or below 256 KiB.",
-      );
-    const result = parseBeltSource(text);
+    const result = parseCheckedBeltSource(text, context);
     parsed = result;
-    assertDataDepth(result.value, "$", 1, result.line);
-    validate(result.value, schema, "$", result.line, mode, problems);
+    validate(result.value, schema, "$", result.line, mode, problems, context);
     const root = result.value as any;
     if (root && Array.isArray(root.items)) {
       const repos = new Map<string, { field: string; line: number }>();
@@ -979,7 +1039,7 @@ export function readBelt(
             const first = repos.get(id);
             if (first)
               problems.push({
-                line: location(field, result.line),
+                line: location(context, field, result.line),
                 field,
                 message: "Skill repository and path are repeated.",
                 fix: `Keep the first entry at ${first.field} (line ${first.line}) and remove this duplicate.`,
@@ -987,7 +1047,7 @@ export function readBelt(
             else
               repos.set(id, {
                 field,
-                line: location(field, result.line),
+                line: location(context, field, result.line),
               });
           }
         }
@@ -997,7 +1057,7 @@ export function readBelt(
             const first = servers.get(item.server);
             if (first)
               problems.push({
-                line: location(field, result.line),
+                line: location(context, field, result.line),
                 field,
                 message: "Server name is repeated.",
                 fix: `Keep the first server at ${first.field} (line ${first.line}) and give this server a unique name.`,
@@ -1005,7 +1065,7 @@ export function readBelt(
             else
               servers.set(item.server, {
                 field,
-                line: location(field, result.line),
+                line: location(context, field, result.line),
               });
           }
           const names = new Map<string, { field: string; line: number }>();
@@ -1022,7 +1082,7 @@ export function readBelt(
               const first = names.get(tool.name);
               if (first)
                 problems.push({
-                  line: location(field, result.line),
+                  line: location(context, field, result.line),
                   field,
                   message: "Tool name is repeated on this server.",
                   fix: `Keep the first tool at ${first.field} (line ${first.line}) and give this tool a unique name.`,
@@ -1030,7 +1090,7 @@ export function readBelt(
               else
                 names.set(tool.name, {
                   field,
-                  line: location(field, result.line),
+                  line: location(context, field, result.line),
                 });
             });
         }
@@ -1046,6 +1106,8 @@ export function readBelt(
         message: "Belt text could not be parsed.",
         fix: "Use JSON or the supported YAML subset.",
       });
+  } finally {
+    clearLocationContext(context);
   }
   return problems.length || !parsed
     ? { ok: false, problems }
@@ -1057,6 +1119,7 @@ function assertDataDepth(
   field: string,
   depth: number,
   line: number,
+  context: LocationContext,
 ): void {
   if (depth > 12)
     fail(
@@ -1067,7 +1130,7 @@ function assertDataDepth(
     );
   if (Array.isArray(value))
     value.forEach((entry, index) =>
-      assertDataDepth(entry, `${field}[${index}]`, depth + 1, line),
+      assertDataDepth(entry, `${field}[${index}]`, depth + 1, line, context),
     );
   else if (value && typeof value === "object")
     for (const [key, entry] of Object.entries(value))
@@ -1076,20 +1139,18 @@ function assertDataDepth(
         field === "$" ? key : `${field}.${key}`,
         depth + 1,
         line,
+        context,
       );
 }
 
 /** Run the reader's parse, size, and nesting stages without schema validation. */
 export function ensureBeltSourceParseable(text: string): void {
-  if (new TextEncoder().encode(text).length > 256 * 1024)
-    fail(
-      1,
-      "$",
-      "Belt exceeds the maximum size.",
-      "Keep the file at or below 256 KiB.",
-    );
-  const result = parseBeltSource(text);
-  assertDataDepth(result.value, "$", 1, result.line);
+  const context = createLocationContext();
+  try {
+    parseCheckedBeltSource(text, context);
+  } finally {
+    clearLocationContext(context);
+  }
 }
 
 function canonical(value: unknown): string {
