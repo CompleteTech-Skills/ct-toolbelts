@@ -145,6 +145,8 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
         }
 
         let refreshed = await readOffer();
+        let failedResult:
+          Awaited<ReturnType<typeof submitUpdateBeltChoice>> | undefined;
         if (refreshed.status === "offered" && refreshed.snapshot === snapshot) {
           const result = await submitUpdateBeltChoice(
             offer,
@@ -159,6 +161,7 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
               view: updateBeltStatusView(result),
             };
           }
+          failedResult = result;
 
           // A failed write can outlive the loaded version or the session gains.
           // Keep the reviewed copy only while this session can still save it.
@@ -210,10 +213,17 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
         snapshot = refreshed.snapshot;
         belt = parseOfferBelt(offer);
         if (!belt) return { status: "missing-belt", view: null };
-        view = updateBeltView(offer, {
-          message:
-            "Session additions changed. Review this revised offer and choose again.",
-        });
+        view = failedResult
+          ? updateBeltFollowupView(
+              offer,
+              values,
+              failedResult,
+              requiresFreshOffer,
+            )
+          : updateBeltView(offer, {
+              message:
+                "Session additions changed. Review this revised offer and choose again.",
+            });
       }
     },
   };

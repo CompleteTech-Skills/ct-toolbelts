@@ -383,6 +383,43 @@ test("a taken save-as-new name stays in the dialog until a free name is saved", 
   );
 });
 
+test("session changes after a copy collision keep the attempted name and collision message", async () => {
+  const f = fixture();
+  f.entries.set("library-reserved-copy", {
+    ...f.original,
+    id: "library-reserved-copy",
+    name: "busy",
+    text: JSON.stringify({ ...base, name: "busy" }),
+  });
+  const put = f.library.put;
+  f.library.put = async (...args) => {
+    const result = await put(...args);
+    f.session = {
+      ...f.session,
+      events: [...f.session.events, itemEvent("load", f.b)],
+      candidates: [
+        ...f.session.candidates,
+        { ref: f.b, item: skill("newly-added", "skills/newly-added") },
+      ],
+    };
+    return result;
+  };
+  let prompts = 0;
+  const result = await dialogFor(f, (view) => {
+    prompts++;
+    if (prompts === 1) return promptChoice("save-as-new", "busy");
+    const html = renderPage(view);
+    assert.match(html, /value="busy"/);
+    assert.match(html, /That belt name is already taken\./);
+    assert.match(view.announcement, /That belt name is already taken\./);
+    assert.match(html, /newly-added/);
+    return promptChoice("save-as-new", "corrected");
+  }).present();
+  assert.equal(result.status, "saved");
+  assert.equal(prompts, 2);
+  assert.equal(f.writes, 2);
+});
+
 test("an invalid save-as-new name stays in the dialog until corrected", async () => {
   const f = fixture();
   let prompts = 0;

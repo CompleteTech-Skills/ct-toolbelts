@@ -194,7 +194,6 @@ export function createUpdateOfferPageLifecycle(
       if (state === "closed") return;
       if (!presentationShown) {
         presentationShown = true;
-        lastOutcome = null;
         queuedQuestions -= 1;
       }
       currentView = view;
@@ -204,6 +203,7 @@ export function createUpdateOfferPageLifecycle(
     async savePrompt(view, question, eligibleItems, submit) {
       queuedQuestions -= 1;
       let message = "The save question could not be completed.";
+      let shouldWake = false;
       try {
         while (state !== "closed") {
           state = "prompt";
@@ -235,11 +235,16 @@ export function createUpdateOfferPageLifecycle(
             if (result.status === "saved") {
               lastOutcome = result;
               message = outcomeMessage(result);
+              shouldWake = true;
             } else {
               message =
                 result.status === "opt-out"
                   ? "Save questions are turned off for this project."
                   : "Nothing was saved.";
+              shouldWake =
+                result.status === "opt-out" ||
+                (result.status === "not-saved" &&
+                  values.choice?.[0] === "save");
             }
             return values;
           } finally {
@@ -253,7 +258,7 @@ export function createUpdateOfferPageLifecycle(
           state = "complete";
           currentView = statusView(message, queuedQuestions > 0);
           // Confirm a committed save without waiting for the next offer's read.
-          if (lastOutcome?.status === "saved" || queuedQuestions === 0) {
+          if (shouldWake || queuedQuestions === 0) {
             changed();
           }
         }
@@ -312,6 +317,7 @@ export function createUpdateOfferPageLifecycle(
     ) {
       await waitForChange();
     }
+    if (state === "offer") lastOutcome = null;
     return currentView;
   };
 

@@ -737,6 +737,32 @@ test("a round save confirmation also leads to the next queued save question", as
   });
 });
 
+test("a queued project opt-out returns its confirmation before the next save question", async () => {
+  await withTempLibrary(async ({ library, offer }) => {
+    const { lifecycle, shown } = pendingSavePage(library, offer);
+    const dialog = createRoundSaveDialog({ prompt: lifecycle.prompt, library });
+    const first = dialog.present(ordinaryQuestion, ordinaryEligibleItems);
+    await shown;
+    const second = dialog.present(
+      { ...ordinaryQuestion, suggestedName: "another-belt" },
+      ordinaryEligibleItems,
+    );
+    const response = await lifecycle.actions[SAVE_QUESTION_ACTION]({
+      action: [SAVE_QUESTION_ACTION],
+      choice: ["never-in-project"],
+    });
+    assert.deepEqual(await first, { choice: "never-in-project" });
+    assert.match(response.main, /turned off for this project/);
+    assert.match(response.announcement, /turned off for this project/);
+    assert.match(response.main, /Continue/);
+    await lifecycle.actions[SAVE_QUESTION_ACTION]({
+      action: [SAVE_QUESTION_ACTION],
+      choice: ["not-now"],
+    });
+    assert.deepEqual(await second, { choice: "not-now" });
+  });
+});
+
 test("closing during a round save waits for the submitted write to finish", async () => {
   await withTempLibrary(async ({ library, offer }) => {
     const { lifecycle, shown } = pendingSavePage(library, offer);
