@@ -169,19 +169,25 @@ for (const action of ["save-context-size", "skip-context-size"]) {
     assert.equal(accepted.problem, null);
     assert.deepEqual(accepted.saved, saved);
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const refused = await stale.handle(submission);
-      assert.equal(refused.problem, refusal);
-      assert.equal(refused.view.announcement, refusal);
-      assert.deepEqual(refused.saved, saved);
-      assert.equal(
-        refused.freeSpaceLabel,
-        "Free space: 48000 tokens (estimate)",
-      );
-      if (saving) assert.match(renderNodes(refused.view.body), /value="32000"/);
-      assert.deepEqual(await store.get(key), saved);
-      assert.equal(values.size, 1);
-    }
+    const refused = await stale.handle(submission);
+    assert.equal(refused.problem, refusal);
+    assert.equal(refused.view.announcement, refusal);
+    assert.deepEqual(refused.saved, saved);
+    assert.equal(refused.freeSpaceLabel, "Free space: 48000 tokens (estimate)");
+    if (saving) assert.match(renderNodes(refused.view.body), /value="32000"/);
+    assert.match(renderNodes(refused.view.body), /cancel-context-size/);
+    assert.deepEqual(await store.get(key), saved);
+    assert.equal(values.size, 1);
+
+    const cancelled = await stale.handle({
+      ...pair,
+      action: ["cancel-context-size"],
+      editId: [refused.view.editId],
+    });
+    assert.equal(cancelled.problem, null);
+    assert.equal(cancelled.shouldPrompt, false);
+    assert.equal(cancelled.view, null);
+    assert.deepEqual(cancelled.saved, saved);
 
     const reopened = await stale.open(prompt);
     assert.equal(reopened.problem, null);

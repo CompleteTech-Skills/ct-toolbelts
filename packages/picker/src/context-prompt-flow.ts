@@ -441,6 +441,17 @@ export function createContextPromptFlow(
       if (!applied) {
         const latest = await store.get(prompt.request.key);
         prompt.saved = latest;
+        const alreadyApplied =
+          answer.state === latest.state &&
+          (answer.state === "skipped" ||
+            (latest.state === "set" && answer.tokens === latest.tokens));
+        if (alreadyApplied) {
+          if (firstAnswer) prompt.firstAnswerPending = false;
+          prompt.status = "closed";
+          prompt.editId = undefined;
+          prompt.correction = undefined;
+          return buildState(prompt);
+        }
         prompt.editId ??= randomUUID();
         const problem =
           answer.state === "set"
