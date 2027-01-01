@@ -167,7 +167,7 @@ test("declined requests reissue with fresh IDs across reopen and snapshot restor
   assert.equal(explicitlySelected.request.id, secondReissue.id);
   assert.match(
     agentWaitingMessage(explicitlySelected.request),
-    /Writer Skill is waiting for the user/,
+    /Writer Skill \(version .*\) is waiting for the user/,
   );
   assert.match(agentWaitingMessage(explicitlySelected.request), /not loaded/i);
 
