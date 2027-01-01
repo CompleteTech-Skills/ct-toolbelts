@@ -84,40 +84,45 @@ export async function* streamOfflineSkillFolderFiles(
 
     const identity = identityOf(request);
     const cached = await cachedPin(request, options);
-    for (let start = 0; start < request.files.length; start += batchSize) {
-      const batch: OfflineFolderFileResult[] = [];
-      const end = Math.min(start + batchSize, request.files.length);
-      for (let fileIndex = start; fileIndex < end; fileIndex += 1) {
-        const path = request.files[fileIndex]!;
-        if (!cached) {
-          batch.push({
-            requestIndex,
-            fileIndex,
-            identity,
-            path,
-            status: "missing-pin",
-          });
-        } else if (!cached.files.includes(path)) {
-          batch.push({
-            requestIndex,
-            fileIndex,
-            identity,
-            path,
-            status: "missing-file",
-          });
-        } else {
-          const bytes = await readFile(join(cached.path, ...path.split("/")));
-          batch.push({
-            requestIndex,
-            fileIndex,
-            identity,
-            path,
-            status: "read",
-            bytes: new Uint8Array(bytes),
-          });
+    const cachedFiles = cached ? new Set(cached.files) : undefined;
+    try {
+      for (let start = 0; start < request.files.length; start += batchSize) {
+        const batch: OfflineFolderFileResult[] = [];
+        const end = Math.min(start + batchSize, request.files.length);
+        for (let fileIndex = start; fileIndex < end; fileIndex += 1) {
+          const path = request.files[fileIndex]!;
+          if (!cached || !cachedFiles) {
+            batch.push({
+              requestIndex,
+              fileIndex,
+              identity,
+              path,
+              status: "missing-pin",
+            });
+          } else if (!cachedFiles.has(path)) {
+            batch.push({
+              requestIndex,
+              fileIndex,
+              identity,
+              path,
+              status: "missing-file",
+            });
+          } else {
+            const bytes = await readFile(join(cached.path, ...path.split("/")));
+            batch.push({
+              requestIndex,
+              fileIndex,
+              identity,
+              path,
+              status: "read",
+              bytes: new Uint8Array(bytes),
+            });
+          }
         }
+        for (const result of batch) yield result;
       }
-      for (const result of batch) yield result;
+    } finally {
+      cachedFiles?.clear();
     }
   }
 }
