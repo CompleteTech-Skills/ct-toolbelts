@@ -10,42 +10,59 @@ type SourcePage = {
   more: boolean;
 };
 
+type ListingState = {
+  pages: ReadonlyMap<string, SourcePage>;
+  skippedBySource: ReadonlyMap<string, SkippedSource>;
+};
+
 /** Keeps the latest page from each source for one search query. */
 export class CrossPageListings {
-  private readonly pages = new Map<string, SourcePage>();
-  private readonly skippedBySource = new Map<string, SkippedSource>();
+  private state: ListingState = {
+    pages: new Map(),
+    skippedBySource: new Map(),
+  };
 
-  /** Adds or replaces the source pages returned by one search batch. */
+  /** Publishes the whole batch only after copying and merging succeed. */
   add(batch: SearchAllResult<SourceListing>): CombinedSearchResults {
+    const pages = new Map(this.state.pages);
+    const skippedBySource = new Map(this.state.skippedBySource);
     for (const found of batch.found) {
-      this.pages.set(found.source, {
+      pages.set(found.source, {
         results: found.results.map(cloneListing),
         more: found.more,
       });
-      this.skippedBySource.delete(found.source);
+      skippedBySource.delete(found.source);
     }
     for (const skipped of batch.skipped) {
-      this.skippedBySource.set(skipped.source, { ...skipped });
+      skippedBySource.set(skipped.source, { ...skipped });
     }
-    return this.snapshot();
+
+    const next = { pages, skippedBySource };
+    const combined = combinePages(next);
+    this.state = next;
+    return combined;
   }
 
   /** Recomputes merged identity and current paging from all retained source pages. */
   snapshot(): CombinedSearchResults {
-    const search: SearchAllResult<SourceListing> = {
-      found: [...this.pages]
-        .sort(([left], [right]) => compare(left, right))
-        .map(([source, page]) => ({
-          source,
-          results: page.results.map(cloneListing),
-          more: page.more,
-        })),
-      skipped: [...this.skippedBySource.values()].map((entry) => ({
-        ...entry,
-      })),
-    };
-    return combineSearchResults(search);
+    return combinePages(this.state);
   }
+}
+
+function combinePages({
+  pages,
+  skippedBySource,
+}: ListingState): CombinedSearchResults {
+  return combineSearchResults({
+    found: [...pages]
+      .sort(([left], [right]) => compare(left, right))
+      .map(([source, page]) => ({
+        source,
+        results: page.results.map(cloneListing),
+        more: page.more,
+      })),
+    skipped: [...skippedBySource.values()],
+  });
 }
 
 const cloneListing = (listing: SourceListing): SourceListing =>
