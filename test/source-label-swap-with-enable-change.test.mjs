@@ -14,6 +14,16 @@ function render(view) {
   return renderNodes(view.body);
 }
 
+function sourceSection(html, id) {
+  const section = [
+    ...html.matchAll(
+      /<section aria-label="Name history for source ([^"]+)">([\s\S]*?)<\/section>/g,
+    ),
+  ].find(([, sourceId]) => sourceId === id);
+  assert.ok(section, `missing name history section for source ${id}`);
+  return section[2];
+}
+
 test("a label swap keeps rename and enabled changes attached to source IDs through fallback", async () => {
   const builtIn = {
     list: structuredClone(BUILT_IN_SOURCES),
@@ -64,24 +74,26 @@ test("a label swap keeps rename and enabled changes attached to source IDs throu
       states: [builtIn, applied.state, accepted],
     }),
   );
-  assert.match(continuity, new RegExp(`Source ID ${first.id}`));
-  assert.match(
-    continuity,
-    new RegExp(`Names observed by this ID: ${firstName} → ${secondName}`),
+  const firstSection = sourceSection(continuity, first.id);
+  assert.ok(
+    firstSection.includes(
+      `Names observed by this ID: ${firstName} → ${secondName}.`,
+    ),
   );
-  assert.match(continuity, new RegExp(`Source ID ${second.id}`));
-  assert.match(
-    continuity,
-    new RegExp(`Names observed by this ID: ${secondName} → ${firstName}`),
+  const secondSection = sourceSection(continuity, second.id);
+  assert.ok(
+    secondSection.includes(
+      `Names observed by this ID: ${secondName} → ${firstName}.`,
+    ),
   );
-  assert.match(continuity, /Source ID new-source-reusing-label/);
-  assert.match(
-    continuity,
-    new RegExp(`Names observed by this ID: ${firstName}\\.`),
+  const newcomerSection = sourceSection(continuity, "new-source-reusing-label");
+  assert.ok(
+    newcomerSection.includes(`Names observed by this ID: ${firstName}.`),
   );
-  assert.match(
-    continuity,
-    /This is a different source; the IDs are not treated as equivalent/,
+  assert.ok(
+    newcomerSection.includes(
+      `This is a different source; the IDs are not treated as equivalent`,
+    ),
   );
 
   const changed = sourceReviewEnabledChangesView({
