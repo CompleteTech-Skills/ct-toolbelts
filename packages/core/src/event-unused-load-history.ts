@@ -59,11 +59,12 @@ function copyItem(value: unknown): ItemRef {
   return Object.freeze({ kind: kind as ItemRef["kind"], id });
 }
 
-function readEvent(value: unknown): SessionEvent {
+/** Validate and copy one event. The caller checks its place in the history. */
+export function readEvent(value: unknown): SessionEvent {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
   const source = value as Record<string, unknown>;
-  if (typeof source.type !== "string") invalid();
   const type = source.type;
+  if (typeof type !== "string") invalid();
   const expected =
     type === "round-end"
       ? ["type", "time", "round"]
@@ -86,8 +87,9 @@ function readEvent(value: unknown): SessionEvent {
   if (type === "round-end") return Object.freeze({ type, ...base });
   const item = copyItem(source.item);
   if (type === "load") {
-    if (source.cause !== "user" && source.cause !== "automatic") invalid();
-    return Object.freeze({ type, item, cause: source.cause, ...base });
+    const cause = source.cause;
+    if (cause !== "user" && cause !== "automatic") invalid();
+    return Object.freeze({ type, item, cause, ...base });
   }
   return Object.freeze({ type: type as "use" | "unload", item, ...base });
 }

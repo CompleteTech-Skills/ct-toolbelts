@@ -1,5 +1,6 @@
 import { createEventLogRoundSeek } from "./event-log-round-seek.ts";
 import { summarizeReloadUseOrigin } from "./event-reload-use-origin.ts";
+import { readEvent } from "./event-unused-load-history.ts";
 import type { ItemRef, LoadCause, SessionEvent } from "./session-events.ts";
 import type { ReloadUseOriginSummary } from "./event-reload-use-origin.ts";
 import type { RoundSeekResult } from "./event-log-round-seek.ts";
@@ -41,11 +42,6 @@ function itemKey(item: ItemRef): string {
   return `${item.kind}\0${item.id}`;
 }
 
-function copyEvent(event: SessionEvent): SessionEvent {
-  if (event.type === "round-end") return Object.freeze({ ...event });
-  return Object.freeze({ ...event, item: Object.freeze({ ...event.item }) });
-}
-
 /**
  * Read one round with its reload origin, using only the session prefix through
  * that round. A load includes the immediately preceding lifetime's cause and
@@ -58,18 +54,28 @@ export function createEventSeekReloadOrigin(
   const prefix: SessionEvent[] = [];
   const seek = createEventLogRoundSeek([]);
   const completionOffsets = new Map<number, number>();
+  const loaded = new Set<string>();
   let lastCompleted: {
     readonly round: number;
     readonly result: RoundReloadOriginResult;
   } | null = null;
 
-  function append(event: SessionEvent): void {
-    const copy = copyEvent(event);
-    prefix.push(copy);
-    seek.append(copy);
-    if (copy.type === "round-end" && !completionOffsets.has(copy.round)) {
-      completionOffsets.set(copy.round, prefix.length);
+  function append(raw: SessionEvent): void {
+    const event = readEvent(raw);
+    const currentRound = completionOffsets.size + 1;
+    if (
+      event.round !== currentRound ||
+      (event.type === "use" && !loaded.has(itemKey(event.item)))
+    ) {
+      throw new TypeError("Invalid session event");
     }
+
+    prefix.push(event);
+    seek.append(event);
+    if (event.type === "load") loaded.add(itemKey(event.item));
+    else if (event.type === "unload") loaded.delete(itemKey(event.item));
+    else if (event.type === "round-end")
+      completionOffsets.set(event.round, prefix.length);
   }
 
   for (const event of history) append(event);
