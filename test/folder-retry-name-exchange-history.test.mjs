@@ -222,10 +222,7 @@ test("retries a name exchange and recovers intermediate history offline", async 
     retried.map(({ status }) => status),
     ["read", "read", "read", "read", "read", "read", "read", "read"],
   );
-  assert.deepEqual(
-    reads.filter((entry) => entry === `${mainB.folder}@${mainB.commit}`),
-    [`${mainB.folder}@${mainB.commit}`],
-  );
+  assert.deepEqual(reads, [`${mainB.folder}@${mainB.commit}`]);
   assert.deepEqual(Buffer.from(retried[2].bytes), alphaB);
   assert.deepEqual(Buffer.from(retried[3].bytes), betaB);
 
