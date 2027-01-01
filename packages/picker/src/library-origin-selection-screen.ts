@@ -103,6 +103,7 @@ function viewFor(
       actionForm(
         LIBRARY_ORIGIN_SELECT_ACTION,
         {
+          originalMissing: "yes",
           candidateId: candidate.id,
           candidateOrigin: candidate.origin,
           candidateStoredAt: candidate.storedAt,
@@ -149,6 +150,7 @@ function viewFor(
         actionForm(
           LIBRARY_ORIGIN_SELECT_ACTION,
           {
+            originalMissing: result.status === "alternative" ? "yes" : "no",
             candidateId: choice.id,
             candidateOrigin: choice.origin,
             candidateStoredAt: choice.storedAt,
@@ -193,23 +195,33 @@ export function createLibraryOriginSelectionScreen(
     throw new TypeError("A library reader is required");
   }
 
+  async function snapshot() {
+    try {
+      const listing = await library.list();
+      const latest = await reconcileLibraryRevisionSelection(selected, {
+        list: async () => listing,
+      });
+      return {
+        latest,
+        choices: listing.entries.filter(
+          (entry) => entry.name === selected.name,
+        ),
+      };
+    } catch {
+      const latest: LibraryRevisionSelection = {
+        status: "incomplete",
+        reason: "read-failed",
+        unreadable: [],
+      };
+      return { latest, choices: [] };
+    }
+  }
+
   async function currentView(
     message: string | null = null,
   ): Promise<PickerView> {
-    let choices: readonly LibraryEntry[] = [];
-    try {
-      choices = (await library.list()).entries.filter(
-        (entry) => entry.name === selected.name,
-      );
-    } catch {
-      // The revision reconciliation below supplies the readable failure state.
-    }
-    return viewFor(
-      selected,
-      await reconcileLibraryRevisionSelection(selected, library),
-      message,
-      choices,
-    );
+    const { latest, choices } = await snapshot();
+    return viewFor(selected, latest, message, choices);
   }
 
   let inspectionSnapshot: readonly LibraryEntry[] | null = null;
@@ -228,7 +240,7 @@ export function createLibraryOriginSelectionScreen(
         },
       };
     }
-    const latest = await reconcileLibraryRevisionSelection(selected, library);
+    const { latest, choices } = await snapshot();
     const displayed: Omit<LibraryEntry, "text"> & { textSha256: string } = {
       id: one(values, "candidateId") ?? "",
       origin: one(values, "candidateOrigin") === "saved" ? "saved" : "imported",
@@ -240,12 +252,12 @@ export function createLibraryOriginSelectionScreen(
     const checkedChoice =
       latest.status === "incomplete"
         ? undefined
-        : (await library.list()).entries.find(
-            (entry) =>
-              entry.id === displayed.id && entry.name === selected.name,
-          );
+        : choices.find((entry) => entry.id === displayed.id);
+    const originalMissing = one(values, "originalMissing");
     if (
       action === LIBRARY_ORIGIN_SELECT_ACTION &&
+      (originalMissing === "no" ||
+        (originalMissing === "yes" && latest.status === "alternative")) &&
       checkedChoice &&
       matchesDisplayedEntry(checkedChoice, displayed)
     ) {
@@ -260,7 +272,10 @@ export function createLibraryOriginSelectionScreen(
       latest.status === "incomplete"
         ? "The library could not be fully checked. No copy was selected."
         : "The library changed during review. Check the current copy and submit again.";
-    return { status: "review", view: viewFor(selected, latest, message) };
+    return {
+      status: "review",
+      view: viewFor(selected, latest, message, choices),
+    };
   }
 
   async function action(values: ActionValues) {

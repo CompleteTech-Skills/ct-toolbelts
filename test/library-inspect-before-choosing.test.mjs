@@ -91,6 +91,7 @@ test("inspect same-version content differences, return refreshed, then select", 
   assert.match(returned.main, /replaced or changed during inspection/);
   const selected = await screen.submit(
     values(LIBRARY_ORIGIN_SELECT_ACTION, {
+      originalMissing: "no",
       candidateId: edited.id,
       candidateOrigin: edited.origin,
       candidateStoredAt: edited.storedAt,
