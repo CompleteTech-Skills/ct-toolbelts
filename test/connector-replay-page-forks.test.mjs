@@ -26,10 +26,20 @@ const listing = (metadata) => ({
   scores: [{ label: "fit", value: metadata.score, max: metadata.scale }],
   categories: [metadata.category],
 });
-const exchange = (input, status, body) => ({
+const fixtureUrl = {
+  originalFirst: `${endpoint}?q=same+words&limit=10&page=1`,
+  filteredFirst: `${endpoint}?q=same+words&owner=alice&limit=10&page=1`,
+  resizedFirst: `${endpoint}?q=same+words&limit=4&page=1`,
+  originalRateLimited: `${endpoint}?q=same+words&limit=10&page=2`,
+  originalTerminal: `${endpoint}?q=same+words&limit=10&page=3`,
+  originalRetry: `${endpoint}?q=same+words&limit=10&page=2`,
+  resizedSecond: `${endpoint}?q=same+words&limit=4&page=2`,
+  filteredSecond: `${endpoint}?q=same+words&owner=alice&limit=10&page=2`,
+};
+const exchange = (url, status, body) => ({
   request: {
     method: "GET",
-    url: requestUrl(input),
+    url,
     auth: "none",
   },
   response: { status, body },
@@ -122,21 +132,7 @@ test("offline replay keeps interleaved continuation branches isolated", async ()
   });
   const fixture = {
     exchanges: [
-      exchange(atPage(original, 1), 200, {
-        items: [
-          listing({
-            provider: "Original First",
-            version: "orig-1",
-            score: 4,
-            scale: 10,
-            category: "original-category",
-          }),
-        ],
-        more: true,
-        dropped: 0,
-        total: { count: 31, exact: false },
-      }),
-      exchange(atPage(filtered, 1), 200, {
+      exchange(fixtureUrl.filteredFirst, 200, {
         items: [
           listing({
             provider: "Alice First",
@@ -150,7 +146,7 @@ test("offline replay keeps interleaved continuation branches isolated", async ()
         dropped: 1,
         total: { count: 11, exact: true },
       }),
-      exchange(atPage(resized, 1), 200, {
+      exchange(fixtureUrl.resizedFirst, 200, {
         items: [
           listing({
             provider: "Small Page First",
@@ -164,18 +160,32 @@ test("offline replay keeps interleaved continuation branches isolated", async ()
         dropped: 0,
         total: { count: 17, exact: false },
       }),
-      exchange(atPage(original, 2), 429, {
+      exchange(fixtureUrl.originalFirst, 200, {
+        items: [
+          listing({
+            provider: "Original First",
+            version: "orig-1",
+            score: 4,
+            scale: 10,
+            category: "original-category",
+          }),
+        ],
+        more: true,
+        dropped: 0,
+        total: { count: 31, exact: false },
+      }),
+      exchange(fixtureUrl.originalRateLimited, 429, {
         error: { code: "SLOW_DOWN" },
       }),
-      exchange(atPage(filtered, 2), 200, pageBody(expected.filtered)),
-      exchange(atPage(resized, 2), 200, pageBody(expected.resized)),
-      exchange(atPage(original, 2), 200, pageBody(expected.original)),
-      exchange(atPage(original, 3), 200, {
+      exchange(fixtureUrl.originalRetry, 200, pageBody(expected.original)),
+      exchange(fixtureUrl.originalTerminal, 200, {
         items: [],
         more: false,
         dropped: 0,
         total: { count: 31, exact: false },
       }),
+      exchange(fixtureUrl.resizedSecond, 200, pageBody(expected.resized)),
+      exchange(fixtureUrl.filteredSecond, 200, pageBody(expected.filtered)),
     ],
   };
   const { connector, replay } = makeConnector(fixture);
@@ -203,7 +213,7 @@ test("offline replay keeps interleaved continuation branches isolated", async ()
   assert.equal(originalFirst.more, true);
   assert.equal(originalFirst.dropped, 0);
   assert.deepEqual(originalFirst.total, { count: 31, exact: false });
-  assert.deepEqual(replay.remainingPositions, [2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(replay.remainingPositions, [1, 2, 4, 5, 6, 7, 8]);
 
   const filteredFirst = await connector.search(filtered);
   assert.equal(filteredFirst.ok, true);
@@ -211,7 +221,7 @@ test("offline replay keeps interleaved continuation branches isolated", async ()
   assert.equal(filteredFirst.more, true);
   assert.equal(filteredFirst.dropped, 1);
   assert.deepEqual(filteredFirst.total, { count: 11, exact: true });
-  assert.deepEqual(replay.remainingPositions, [3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(replay.remainingPositions, [2, 4, 5, 6, 7, 8]);
 
   const resizedFirst = await connector.search(resized);
   assert.equal(resizedFirst.ok, true);
@@ -221,19 +231,23 @@ test("offline replay keeps interleaved continuation branches isolated", async ()
   assert.deepEqual(resizedFirst.total, { count: 17, exact: false });
   assert.deepEqual(replay.remainingPositions, [4, 5, 6, 7, 8]);
 
+  await assert.rejects(
+    connector.search({ text: "same words", owner: "bob", limit: 10, page: 2 }),
+    UnexpectedRequestError,
+  );
+  assert.deepEqual(replay.remainingPositions, [4, 5, 6, 7, 8]);
+  await assert.rejects(
+    connector.search({ text: "same words", limit: 5, page: 2 }),
+    UnexpectedRequestError,
+  );
+  assert.deepEqual(replay.remainingPositions, [4, 5, 6, 7, 8]);
+
   assert.deepEqual(await connector.search(atPage(original, 2)), {
     ok: false,
     kind: "limit-reached",
     message: "The source rate limit was reached.",
   });
   assert.deepEqual(replay.remainingPositions, [5, 6, 7, 8]);
-
-  assertBranch(await connector.search(atPage(filtered, 2)), expected.filtered);
-  assert.deepEqual(replay.remainingPositions, [6, 7, 8]);
-  assertBranch(await connector.search(atPage(resized, 2)), expected.resized);
-  assert.deepEqual(replay.remainingPositions, [7, 8]);
-  assertBranch(await connector.search(atPage(original, 2)), expected.original);
-  assert.deepEqual(replay.remainingPositions, [8]);
 
   const emptyTerminal = await connector.search(atPage(original, 3));
   assert.deepEqual(emptyTerminal, {
@@ -243,17 +257,16 @@ test("offline replay keeps interleaved continuation branches isolated", async ()
     dropped: 0,
     total: { count: 31, exact: false },
   });
+  assert.deepEqual(replay.remainingPositions, [5, 7, 8]);
+
+  assertBranch(await connector.search(atPage(filtered, 2)), expected.filtered);
+  assert.deepEqual(replay.remainingPositions, [5, 7]);
+  assertBranch(await connector.search(atPage(resized, 2)), expected.resized);
+  assert.deepEqual(replay.remainingPositions, [5]);
+  assertBranch(await connector.search(atPage(original, 2)), expected.original);
   assert.deepEqual(replay.remainingPositions, []);
   assert.equal(replay.remainingCount, 0);
   assert.doesNotThrow(() => replay.assertComplete());
 
-  await assert.rejects(
-    connector.search({ text: "same words", owner: "bob", limit: 10, page: 2 }),
-    UnexpectedRequestError,
-  );
-  await assert.rejects(
-    connector.search({ text: "same words", limit: 5, page: 2 }),
-    UnexpectedRequestError,
-  );
   assert.deepEqual(replay.remainingPositions, []);
 });
