@@ -32,6 +32,11 @@ function uniqueFields(matches: readonly FieldMatch[], word: string) {
   return fields;
 }
 
+function queryMatches(matches: readonly FieldMatch[]): FieldMatch[] {
+  // Kind is not searchable text, so its filter annotation is never query evidence.
+  return matches.filter((match) => match.field !== "kind");
+}
+
 /** Compare complete visible evidence for the same text over two filter states. */
 export function queryLastWitnessOnFilterChange(
   entries: readonly IndexEntry[],
@@ -51,9 +56,17 @@ export function queryLastWitnessOnFilterChange(
   ];
   const before = searchAllIndexHits(entries, text, beforeFilters);
   const after = searchAllIndexHits(entries, text, afterFilters);
-  const beforePage = locateKeywordEvidence(before.hits, queryWords, pageSize);
+  const beforeHits = before.hits.map((hit) => ({
+    ...hit,
+    matched: queryMatches(hit.matched),
+  }));
+  const afterHits = after.hits.map((hit) => ({
+    ...hit,
+    matched: queryMatches(hit.matched),
+  }));
+  const beforePage = locateKeywordEvidence(beforeHits, queryWords, pageSize);
   const afterPage = locateKeywordEvidence(
-    after.hits,
+    afterHits,
     beforePage.words.map((item) => item.word),
     pageSize,
   );
@@ -63,11 +76,11 @@ export function queryLastWitnessOnFilterChange(
       .map((item) => item.word),
   );
   const afterWords = new Set(
-    after.hits.flatMap((hit) => hit.matched.map((match) => match.word)),
+    afterHits.flatMap((hit) => hit.matched.map((match) => match.word)),
   );
   const afterFirstPageWords = new Set(afterPage.firstPageWords);
   const afterFirstPageIds = new Set(
-    after.hits.slice(0, pageSize).map((hit) => hit.id),
+    afterHits.slice(0, pageSize).map((hit) => hit.id),
   );
   const afterIds = new Set(after.hits.map((hit) => hit.id));
   const hiddenRanked = rankIndexEntries(entries, {
@@ -84,11 +97,11 @@ export function queryLastWitnessOnFilterChange(
       beforePage.firstPageWords.includes(word) &&
       !afterFirstPageWords.has(word);
     if (!lostLast && !lostFirstPage) continue;
-    const previousMatches = before.hits.flatMap((hit) =>
+    const previousMatches = beforeHits.flatMap((hit) =>
       hit.matched.filter((match) => match.word === word),
     );
     const beforeWitness = beforePage.words.find((item) => item.word === word);
-    const displacedHit = before.hits.find(
+    const displacedHit = beforeHits.find(
       (hit) =>
         hit.matched.some((match) => match.word === word) &&
         (lostLast
@@ -97,7 +110,7 @@ export function queryLastWitnessOnFilterChange(
     );
     if (displacedHit === undefined) continue;
     const hiddenWitness = hiddenRanked.find((hit) =>
-      hit.matched.some((match) => match.word === word),
+      queryMatches(hit.matched).some((match) => match.word === word),
     );
     changes.push({
       word,

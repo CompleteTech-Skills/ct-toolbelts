@@ -74,3 +74,23 @@ test("reversing the filter reports the reverse evidence movement", () => {
     report.changes.every((change) => change.evidenceSurvivesAmongHiddenMatches),
   );
 });
+
+test("does not treat an overlapping kind filter as query evidence", () => {
+  const skill = item("skill-beacon", "security", "Beacon");
+  const tool = {
+    ...item("tool-beacon", "security", "Beacon"),
+    kind: marked("tool"),
+  };
+
+  const report = queryLastWitnessOnFilterChange(
+    [skill, tool],
+    "skill beacon",
+    { kind: "skill" },
+    { kind: "tool" },
+    1,
+  );
+
+  assert.equal(report.beforeTotal, 1);
+  assert.equal(report.afterTotal, 1);
+  assert.deepEqual(report.changes, []);
+});
