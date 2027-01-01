@@ -38,7 +38,21 @@ type DatasetReport = {
   reconciliation: { labelled: number; outcomes: number };
 };
 
-const pronouns = new Set(["it", "them"]);
+// Keep this case-sensitive: task objects preserve source capitalization, and
+// an initialism such as "IT" is not a pronoun.
+const unresolvedReferenceWords = new Set([
+  "it",
+  "them",
+  "this",
+  "these",
+  "those",
+  "its",
+]);
+
+function startsWithUnresolvedReference(object: string): boolean {
+  const firstWord = object.trimStart().split(/\s+/, 1)[0];
+  return firstWord !== undefined && unresolvedReferenceWords.has(firstWord);
+}
 
 function measureDataset(
   examples: readonly PronounTaskObjectExample[],
@@ -75,7 +89,7 @@ function measureDataset(
         outcome = "abstention";
       } else if (
         matchingVerb.some((candidate) =>
-          pronouns.has(candidate.object.toLowerCase()),
+          startsWithUnresolvedReference(candidate.object),
         )
       ) {
         outcome = "unresolved-pronoun";

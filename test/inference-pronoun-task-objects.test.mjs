@@ -38,6 +38,21 @@ const synthetic = [
     task("summarize", "invoices and receipts"),
   ),
   labeled(
+    "pronoun-it-context",
+    "Converts report.docx to PDF. Summarizes it for readers.",
+    task("summarize", "report.docx"),
+  ),
+  labeled(
+    "pronoun-them-context",
+    "Checks invoices and receipts. Summarizes them into one page.",
+    task("summarize", "invoices and receipts"),
+  ),
+  labeled(
+    "pronoun-it-language",
+    "Converts report.docx to PDF. Summarizes it in French.",
+    task("summarize", "report.docx"),
+  ),
+  labeled(
     "distractor",
     "Archives archive.zip. Converts report.docx to PDF. Summarizes it.",
     task("summarize", "report.docx"),
@@ -62,10 +77,10 @@ const synthetic = [
 test("classifies each synthetic second-action case and reconciles totals", () => {
   const report = measureInferencePronounTaskObjects({ synthetic, genuine: [] });
 
-  assert.equal(report.synthetic.listings, 8);
+  assert.equal(report.synthetic.listings, 11);
   assert.deepEqual(report.synthetic.counts, {
     exact: 1,
-    unresolvedPronoun: 4,
+    unresolvedPronoun: 7,
     wrongObjectGuess: 1,
     otherMismatch: 0,
     abstention: 1,
@@ -77,6 +92,9 @@ test("classifies each synthetic second-action case and reconciles totals", () =>
       ["repeat-file", "exact"],
       ["pronoun-it", "unresolved-pronoun"],
       ["pronoun-them", "unresolved-pronoun"],
+      ["pronoun-it-context", "unresolved-pronoun"],
+      ["pronoun-them-context", "unresolved-pronoun"],
+      ["pronoun-it-language", "unresolved-pronoun"],
       ["distractor", "unresolved-pronoun"],
       ["two-antecedents", "unresolved-pronoun"],
       ["missing-description", "abstention"],
@@ -84,10 +102,44 @@ test("classifies each synthetic second-action case and reconciles totals", () =>
       ["unlabelled", "unlabelled"],
     ],
   );
-  assert.equal(report.synthetic.reconciliation.labelled, 7);
-  assert.equal(report.synthetic.reconciliation.outcomes, 7);
+  assert.equal(report.synthetic.reconciliation.labelled, 10);
+  assert.equal(report.synthetic.reconciliation.outcomes, 10);
   assert.equal(report.genuine.listings, 0);
   assert.equal(report.genuine.reconciliation.labelled, 0);
+});
+
+test("recognizes demonstrative and possessive references by first word only", () => {
+  const references = [
+    "this in French",
+    "these files",
+    "those records",
+    "its contents",
+  ];
+  const report = measureInferencePronounTaskObjects({
+    synthetic: references.map((object, index) => ({
+      id: `reference-${index}`,
+      entry: entry(`reference-${index}`, `Summarizes ${object}.`),
+      expected: task("summarize", "report.docx"),
+    })),
+    genuine: [],
+  });
+
+  assert.deepEqual(
+    report.synthetic.results.map(({ outcome }) => outcome),
+    Array(4).fill("unresolved-pronoun"),
+  );
+
+  const initialism = measureInferencePronounTaskObjects({
+    synthetic: [
+      {
+        id: "initialism",
+        entry: entry("initialism", "Summarizes IT for readers."),
+        expected: task("summarize", "report.docx"),
+      },
+    ],
+    genuine: [],
+  });
+  assert.equal(initialism.synthetic.results[0].outcome, "wrong-object-guess");
 });
 
 test("keeps source-stated task lists in a separate control group", () => {
