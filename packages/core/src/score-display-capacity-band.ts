@@ -22,6 +22,11 @@ export type ScoreDisplayCapacityBand =
 
 const MAX_CAPACITY = Number.MAX_SAFE_INTEGER;
 
+function displayTenths(display: string): bigint {
+  const [whole, fractional = "0"] = display.split(".");
+  return BigInt(whole) * 10n + BigInt(fractional);
+}
+
 /** Find the whole positive capacities that preserve the current displayed score. */
 export function calculateScoreDisplayCapacityBand(
   input: LoadScoreInput,
@@ -39,14 +44,15 @@ export function calculateScoreDisplayCapacityBand(
     };
   }
 
-  const target = Number(current.display);
+  const target = displayTenths(current.display);
   const scoreAt = (capacity: number): string =>
     calculateLoadScore({
       ...input,
       totalContext: input.freeContext === undefined ? capacity : undefined,
       freeContext: input.freeContext === undefined ? undefined : capacity,
     }).display;
-  const valueAt = (capacity: number): number => Number(scoreAt(capacity));
+  const valueAt = (capacity: number): bigint =>
+    displayTenths(scoreAt(capacity));
 
   let high = 1;
   while (valueAt(high) > target) {
@@ -71,11 +77,10 @@ export function calculateScoreDisplayCapacityBand(
     };
   }
 
-  const asymptoticDisplay = String(current.itemCount / 2);
   if (
     current.tokensUsed === 0 ||
     (input.multiplier ?? 5) === 0 ||
-    target === Number(asymptoticDisplay)
+    target === BigInt(current.itemCount) * 5n
   ) {
     return {
       status: "unbounded",

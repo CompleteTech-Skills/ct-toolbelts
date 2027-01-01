@@ -76,6 +76,26 @@ test("uses custom multipliers and keeps measurement residents fixed", () => {
   );
 });
 
+test("preserves tenths for very large resident counts", () => {
+  const input = {
+    items: [],
+    residentCount: 8_000_000_000_000_000,
+    residentTokens: 1,
+    totalContext: 2000,
+  };
+  const band = calculateScoreDisplayCapacityBand(input);
+  assert.deepEqual(band, {
+    status: "bounded",
+    display: "4000000000000000.1",
+    lowerCapacity: 1667,
+    upperCapacity: 5000,
+  });
+  assert.equal(atCapacity(input, band.lowerCapacity).display, band.display);
+  assert.equal(atCapacity(input, band.upperCapacity).display, band.display);
+  assert.notEqual(atCapacity(input, 1666).display, band.display);
+  assert.notEqual(atCapacity(input, 5001).display, band.display);
+});
+
 test("reports unknown, unbounded, and zero-capacity cases explicitly", () => {
   assert.deepEqual(
     calculateScoreDisplayCapacityBand({ items: tools(2, 100) }),
