@@ -13,6 +13,8 @@ import {
 } from "./update-offer-origin-trace.ts";
 
 const VALID_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const MAX_BELT_BYTES = 256 * 1024;
+const textEncoder = new TextEncoder();
 
 export type UpdateLimitChoiceComparison = {
   readonly readOnly: true;
@@ -56,21 +58,32 @@ export function compareUpdateLimitChoices(options: {
 }): UpdateLimitChoiceComparison {
   const { belt, offer, candidates, proposedName } = options;
   const limits = updateOfferLimitDetails(belt, offer);
+  const updateCandidate = beltUpdateDestination(offer, belt);
+  const forkCandidate = beltUpdateDestination(offer, belt, proposedName);
+  const updateTooLarge =
+    textEncoder.encode(updateCandidate.text).byteLength > MAX_BELT_BYTES;
+  const forkTooLarge =
+    textEncoder.encode(forkCandidate.text).byteLength > MAX_BELT_BYTES;
+  const exceededLimits = [...limits.exceeded];
+  if (updateTooLarge && forkTooLarge) exceededLimits.push("belt-bytes");
   const sharedBlocked = limits.exceeded.length > 0;
   const updateProblem =
     offer.updateUnavailableReason ??
-    (sharedBlocked ? `shared-format-limit:${limits.exceeded.join(",")}` : null);
+    (sharedBlocked
+      ? `shared-format-limit:${limits.exceeded.join(",")}`
+      : updateTooLarge
+        ? "shared-format-limit:belt-bytes"
+        : null);
   const nameProblem = !VALID_NAME.test(proposedName)
     ? "invalid-name"
     : proposedName === offer.entry.name ||
         (options.existingNames ?? []).includes(proposedName)
       ? "name-conflict"
       : null;
-  const updateDestination =
-    updateProblem === null ? beltUpdateDestination(offer, belt) : null;
+  const updateDestination = updateProblem === null ? updateCandidate : null;
   const forkDestination =
-    nameProblem === null && !sharedBlocked
-      ? beltUpdateDestination(offer, belt, proposedName)
+    nameProblem === null && !sharedBlocked && !forkTooLarge
+      ? forkCandidate
       : null;
 
   return {
@@ -82,7 +95,7 @@ export function compareUpdateLimitChoices(options: {
       version: offer.entry.version,
       text: offer.entry.text,
     },
-    shared: { exceededLimits: limits.exceeded, limits },
+    shared: { exceededLimits, limits },
     update: {
       available: updateDestination !== null,
       name: offer.entry.name,

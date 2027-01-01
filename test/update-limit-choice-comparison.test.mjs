@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { offerBeltUpdate } from "../packages/core/src/belt-update-offer.ts";
+import {
+  beltUpdateDestination,
+  offerBeltUpdate,
+} from "../packages/core/src/belt-update-offer.ts";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
 import { compareUpdateLimitChoices } from "../packages/picker/src/update-limit-choice-comparison.ts";
 
 const FP = (char) => `sha256:${char.repeat(64)}`;
@@ -70,6 +74,44 @@ test("shared item limit blocks both destinations and remains separate", () => {
   assert.equal(result.saveAsNew.available, false);
   assert.equal(result.saveAsNew.nameProblem, null);
   assert.equal(result.originalRecord.text, before.text);
+});
+
+test("shared byte limit blocks oversized update and fork previews", () => {
+  const original = belt([skill(0)]);
+  const added = Array.from({ length: 49 }, (_, serverIndex) => ({
+    kind: "tool",
+    server: `server-${serverIndex}`,
+    package: `npm:@example/server-${serverIndex}@1.0.0`,
+    tools: Array.from({ length: 50 }, (_, toolIndex) => ({
+      name: `tool-${String(toolIndex).padStart(3, "0")}-${"x".repeat(120)}`,
+      fingerprint: FP("a"),
+    })),
+  }));
+  const entry = entryFor(original);
+  const offer = offerBeltUpdate(entry, original, added);
+  assert.ok(offer);
+  const updateText = beltUpdateDestination(offer, original).text;
+  const forkText = beltUpdateDestination(offer, original, "forked-belt").text;
+  const result = compareUpdateLimitChoices({
+    belt: original,
+    offer,
+    candidates: [],
+    proposedName: "forked-belt",
+  });
+
+  assert.equal(
+    new TextEncoder().encode(updateText).byteLength > 256 * 1024,
+    true,
+  );
+  assert.equal(
+    new TextEncoder().encode(forkText).byteLength > 256 * 1024,
+    true,
+  );
+  assert.equal(readBelt(updateText, "portable").ok, false);
+  assert.equal(readBelt(forkText, "portable").ok, false);
+  assert.ok(result.shared.exceededLimits.includes("belt-bytes"));
+  assert.equal(result.update.available, false);
+  assert.equal(result.saveAsNew.available, false);
 });
 
 test("valid fork previews the same gains and leaves the original record intact", () => {
