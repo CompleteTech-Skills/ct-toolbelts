@@ -44,15 +44,24 @@ function createFixture(fetchImpl) {
     }
   }
   class Form extends Element {
-    constructor(action = "") {
+    constructor(action = "", targets = {}) {
       super({ tagName: "FORM" });
       this.actionValue = action;
+      this.targets = Object.entries(targets).map(([name, value]) => ({
+        name,
+        value,
+      }));
       this.elements = [];
     }
     querySelector(selector) {
       return selector === 'input[name="action"]'
         ? { value: this.actionValue }
         : null;
+    }
+    querySelectorAll(selector) {
+      return selector === 'input[type="hidden"][name]'
+        ? [{ name: "action", value: this.actionValue }, ...this.targets]
+        : [];
     }
   }
   class FormDataDouble {
@@ -195,6 +204,36 @@ test("a reused id in a different action form falls back to the heading", async (
     type: "submit",
     name: "confirm",
     value: "yes",
+    form: oldForm,
+  });
+
+  await fixture.submit();
+
+  assert.equal(fixture.document.activeElement, fixture.heading);
+  assert.deepEqual(fixture.focusCalls, ["heading"]);
+});
+
+test("a reused id with a different hidden action target falls back to the heading", async () => {
+  let fixture;
+  fixture = createFixture(async () => {
+    const form = new fixture.Form("view-belt", { belt: "belt-b" });
+    fixture.setControls({
+      "view-belt-0": new fixture.Element({
+        id: "view-belt-0",
+        tagName: "BUTTON",
+        type: "submit",
+        form,
+      }),
+    });
+    return response(
+      '<form><input type="hidden" name="action" value="view-belt"><input type="hidden" name="belt" value="belt-b"><button id="view-belt-0">View belt: B</button></form>',
+    );
+  });
+  const oldForm = new fixture.Form("view-belt", { belt: "belt-a" });
+  fixture.document.activeElement = new fixture.Element({
+    id: "view-belt-0",
+    tagName: "BUTTON",
+    type: "submit",
     form: oldForm,
   });
 

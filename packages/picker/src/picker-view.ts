@@ -491,12 +491,18 @@ function controlIdentity(node) {
   const type = String(node.type ?? "").toLowerCase();
   const form = typeof node.closest === "function" ? node.closest("form") : null;
   const action = form?.querySelector?.('input[name="action"]')?.value ?? null;
+  const targets = Array.from(
+    form?.querySelectorAll?.('input[type="hidden"][name]') ?? [],
+  )
+    .filter((input) => input.name !== "action")
+    .map((input) => [String(input.name), String(input.value)]);
   const isButton = tag === "button" || (tag === "input" && ["button", "submit", "reset", "image"].includes(type));
   return {
     tag,
     type,
     name: String(node.name ?? ""),
     action: action === null ? null : String(action),
+    targets,
     buttonValue: isButton ? String(node.value ?? "") : null,
   };
 }
@@ -505,6 +511,7 @@ function hasCompatibleIdentity(previous, candidate) {
   const next = controlIdentity(candidate);
   return next !== null && previous.tag === next.tag && previous.type === next.type &&
     previous.name === next.name && previous.action === next.action &&
+    JSON.stringify(previous.targets) === JSON.stringify(next.targets) &&
     previous.buttonValue === next.buttonValue;
 }
 document.addEventListener("submit", async (event) => {
