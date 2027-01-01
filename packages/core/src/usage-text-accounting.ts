@@ -21,12 +21,73 @@ export type UsageTextAccounting = {
 type ItemText = {
   codePoints: number;
   lastCodeUnit?: number;
+  /** Non-prefix fragments retained from additional/part events or shifted matches. */
   represented: Set<string>;
   parts: Map<string, Set<string>>;
   residentCodePoints?: number;
+  /**
+   * Latest `textMode: "current"` snapshot. Extending current snapshots keep
+   * only this single string plus integer UTF-16 prefix lengths below, so
+   * storage is O(|currentText| + distinct delivered prefix lengths) instead of
+   * retaining every full snapshot string (O(sum of snapshot lengths)).
+   */
   currentText?: string;
+  /** Distinct UTF-16 lengths of delivered current snapshots that are prefixes of `currentText`. */
+  currentPrefixLengths: Set<number>;
   currentOnly: boolean;
 };
+
+function hasRepresented(item: ItemText, text: string): boolean {
+  if (item.represented.has(text)) return true;
+  return (
+    item.currentText !== undefined &&
+    item.currentPrefixLengths.has(text.length) &&
+    item.currentText.startsWith(text)
+  );
+}
+
+function commonPrefixLength(a: string, b: string): number {
+  const limit = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < limit && a.charCodeAt(i) === b.charCodeAt(i)) i += 1;
+  return i;
+}
+
+function replaceCurrentText(item: ItemText, text: string): void {
+  const previous = item.currentText;
+  const nextRepresented = new Set(
+    [...item.represented].filter((fragment) => text.includes(fragment)),
+  );
+  const nextPrefixLengths = new Set<number>();
+
+  if (previous !== undefined) {
+    const shared = commonPrefixLength(previous, text);
+    for (const length of item.currentPrefixLengths) {
+      if (length <= shared) {
+        nextPrefixLengths.add(length);
+      } else if (length <= text.length) {
+        const fragment = previous.slice(0, length);
+        if (text.includes(fragment)) nextRepresented.add(fragment);
+      }
+    }
+  }
+  nextPrefixLengths.add(text.length);
+
+  item.codePoints = countCodePoints(text);
+  item.lastCodeUnit =
+    text.length === 0 ? undefined : text.charCodeAt(text.length - 1);
+  item.represented = nextRepresented;
+  for (const [part, fragments] of item.parts) {
+    const retained = new Set(
+      [...fragments].filter((fragment) => text.includes(fragment)),
+    );
+    if (retained.size === 0) item.parts.delete(part);
+    else item.parts.set(part, retained);
+  }
+  item.currentText = text;
+  item.currentPrefixLengths = nextPrefixLengths;
+  item.currentOnly = true;
+}
 
 function countCodePoints(text: string): number {
   let count = 0;
@@ -69,6 +130,7 @@ export function accountUsageText(
         codePoints: 0,
         represented: new Set(),
         parts: new Map(),
+        currentPrefixLengths: new Set(),
         currentOnly: false,
       };
       items.set(key, item);
@@ -85,32 +147,11 @@ export function accountUsageText(
         ) {
           if (event.text.length > previous.length) {
             appendText(item, event.text.slice(previous.length));
-            item.represented.add(event.text);
             item.currentText = event.text;
+            item.currentPrefixLengths.add(event.text.length);
           }
         } else {
-          item.codePoints = countCodePoints(event.text);
-          item.lastCodeUnit =
-            event.text.length === 0
-              ? undefined
-              : event.text.charCodeAt(event.text.length - 1);
-          item.represented = new Set(
-            [...item.represented].filter((fragment) =>
-              event.text!.includes(fragment),
-            ),
-          );
-          for (const [part, fragments] of item.parts) {
-            const retained = new Set(
-              [...fragments].filter((fragment) =>
-                event.text!.includes(fragment),
-              ),
-            );
-            if (retained.size === 0) item.parts.delete(part);
-            else item.parts.set(part, retained);
-          }
-          item.represented.add(event.text);
-          item.currentText = event.text;
-          item.currentOnly = true;
+          replaceCurrentText(item, event.text);
         }
       } else if (event.part !== undefined) {
         let fragments = item.parts.get(event.part);
@@ -124,7 +165,7 @@ export function accountUsageText(
           item.represented.add(event.text);
           item.currentOnly = false;
         }
-      } else if (!item.represented.has(event.text)) {
+      } else if (!hasRepresented(item, event.text)) {
         appendText(item, event.text);
         item.represented.add(event.text);
         item.currentOnly = false;

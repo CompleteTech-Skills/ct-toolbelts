@@ -61,12 +61,73 @@ type EstimatedItem = {
   item: UsageItem;
   codePoints: number;
   lastCodeUnit?: number;
+  /** Non-prefix fragments retained from additional/part events or shifted matches. */
   represented: Set<string>;
   parts: Map<string, Set<string>>;
   codeMode: boolean;
+  /**
+   * Latest `textMode: "current"` snapshot. Extending current snapshots keep
+   * only this single string plus integer UTF-16 prefix lengths below, so
+   * storage is O(|currentText| + distinct delivered prefix lengths) instead of
+   * retaining every full snapshot string (O(sum of snapshot lengths)).
+   */
   currentText?: string;
+  /** Distinct UTF-16 lengths of delivered current snapshots that are prefixes of `currentText`. */
+  currentPrefixLengths: Set<number>;
   currentOnly: boolean;
 };
+
+function hasRepresented(estimate: EstimatedItem, text: string): boolean {
+  if (estimate.represented.has(text)) return true;
+  return (
+    estimate.currentText !== undefined &&
+    estimate.currentPrefixLengths.has(text.length) &&
+    estimate.currentText.startsWith(text)
+  );
+}
+
+function commonPrefixLength(a: string, b: string): number {
+  const limit = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < limit && a.charCodeAt(i) === b.charCodeAt(i)) i += 1;
+  return i;
+}
+
+function replaceCurrentText(estimate: EstimatedItem, text: string): void {
+  const previous = estimate.currentText;
+  const nextRepresented = new Set(
+    [...estimate.represented].filter((fragment) => text.includes(fragment)),
+  );
+  const nextPrefixLengths = new Set<number>();
+
+  if (previous !== undefined) {
+    const shared = commonPrefixLength(previous, text);
+    for (const length of estimate.currentPrefixLengths) {
+      if (length <= shared) {
+        nextPrefixLengths.add(length);
+      } else if (length <= text.length) {
+        const fragment = previous.slice(0, length);
+        if (text.includes(fragment)) nextRepresented.add(fragment);
+      }
+    }
+  }
+  nextPrefixLengths.add(text.length);
+
+  estimate.codePoints = countCodePoints(text);
+  estimate.lastCodeUnit =
+    text.length === 0 ? undefined : text.charCodeAt(text.length - 1);
+  estimate.represented = nextRepresented;
+  for (const [part, fragments] of estimate.parts) {
+    const retained = new Set(
+      [...fragments].filter((fragment) => text.includes(fragment)),
+    );
+    if (retained.size === 0) estimate.parts.delete(part);
+    else estimate.parts.set(part, retained);
+  }
+  estimate.currentText = text;
+  estimate.currentPrefixLengths = nextPrefixLengths;
+  estimate.currentOnly = true;
+}
 
 function countCodePoints(text: string): number {
   let count = 0;
@@ -161,6 +222,7 @@ export function contextUsage(input: {
         represented: new Set(),
         parts: new Map(),
         codeMode: event.codeMode ?? false,
+        currentPrefixLengths: new Set(),
         currentOnly: false,
       };
       byServer.set(event.name, estimate);
@@ -205,28 +267,11 @@ export function contextUsage(input: {
         ) {
           if (text.length > previous.length) {
             appendText(estimate, text.slice(previous.length));
-            estimate.represented.add(text);
             estimate.currentText = text;
+            estimate.currentPrefixLengths.add(text.length);
           }
         } else {
-          estimate.codePoints = countCodePoints(text);
-          estimate.lastCodeUnit =
-            text.length === 0 ? undefined : text.charCodeAt(text.length - 1);
-          estimate.represented = new Set(
-            [...estimate.represented].filter((fragment) =>
-              text.includes(fragment),
-            ),
-          );
-          for (const [part, fragments] of estimate.parts) {
-            const retained = new Set(
-              [...fragments].filter((fragment) => text.includes(fragment)),
-            );
-            if (retained.size === 0) estimate.parts.delete(part);
-            else estimate.parts.set(part, retained);
-          }
-          estimate.represented.add(text);
-          estimate.currentText = text;
-          estimate.currentOnly = true;
+          replaceCurrentText(estimate, text);
         }
         estimate.item.inContext = text.length > 0;
         if (event.kind === "tool" && text.length === 0) {
@@ -245,7 +290,7 @@ export function contextUsage(input: {
           estimate.represented.add(text);
           estimate.currentOnly = false;
         } else contentEffect = "repeated";
-      } else if (!estimate.represented.has(text)) {
+      } else if (!hasRepresented(estimate, text)) {
         contentEffect = "added";
         appendText(estimate, text);
         estimate.represented.add(text);
