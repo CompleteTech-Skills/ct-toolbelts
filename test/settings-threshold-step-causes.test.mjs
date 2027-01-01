@@ -114,8 +114,9 @@ test("detects combined-only change when neither edit alone moves the first cross
   assert.equal(warning.cause, "combined-only");
   assert.match(
     warning.explanation,
-    /Neither the multiplier edit nor the limit edit moves/,
+    /Neither the multiplier edit nor the limit edit moves.*stays group 2.*together they move it to group 1 \(24\.5\)/,
   );
+  assert.doesNotMatch(warning.explanation, /group 2 \(26\)/);
 });
 
 test("detects cancelling edits when both single edits move the crossing but combined matches saved", () => {
@@ -450,7 +451,7 @@ test("reports combined interaction when the limit edit is the isolated change", 
   assert.equal(warning.cause, "combined");
   assert.match(
     warning.explanation,
-    /limits alone keep it group 1.*together.*group 2/i,
+    /Limits alone move it to group 1 \(20\.5\) and the multiplier edit alone keeps it never reached, but together they move it to group 2 \(20\)\./,
   );
 });
 

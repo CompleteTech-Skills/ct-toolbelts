@@ -227,7 +227,7 @@ function explainRow(
     case "unchanged":
       return `First crossing stays at ${formatPointLocation(saved)} under saved settings, each single edit, and the combined draft. Displayed scores: saved ${saved.score?.display ?? "unavailable"}, multiplier only ${multiplierOnly.score?.display ?? "unavailable"}, limits only ${limitOnly.score?.display ?? "unavailable"}, combined ${combined.score?.display ?? "unavailable"}.`;
     case "combined-only":
-      return `Neither the multiplier edit nor the limit edit moves the first crossing on its own (stays ${savedText}), but together they move it to ${combinedText}.`;
+      return `Neither the multiplier edit nor the limit edit moves the first crossing on its own (stays ${formatPointLocation(saved)}), but together they move it to ${combinedText}.`;
     case "cancelled":
       if (multiplierMoved && limitMoved) {
         return `Multiplier alone moves it to ${multText} and limits alone move it to ${limitText}, but together they cancel and keep it at ${formatPointLocation(saved)} (saved ${saved.score?.display ?? "unavailable"}, combined ${combined.score?.display ?? "unavailable"}).`;
@@ -241,6 +241,9 @@ function explainRow(
     case "limit-only":
       return `Limit edit alone moves it from ${savedText} to ${limitText}; multiplier alone keeps it ${multText}.`;
     case "combined":
+      if (!multiplierMoved && limitMoved) {
+        return `Limits alone move it to ${limitText} and the multiplier edit alone keeps it ${multText}, but together they move it to ${combinedText}.`;
+      }
       return `The multiplier edit alone moves it to ${multText} and limits alone keep it ${limitText}, but together they move it to ${combinedText}.`;
     case "both":
       return `Multiplier alone moves it to ${multText}, limits alone move it to ${limitText}, and together they place it at ${combinedText}.`;
