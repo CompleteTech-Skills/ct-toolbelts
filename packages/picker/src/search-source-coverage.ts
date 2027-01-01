@@ -24,6 +24,12 @@ const SKIPPED_REASON_LABELS: Readonly<Record<string, string>> = {
   error: "Search failed",
 };
 
+/** Compare source identifiers by exact UTF-16 code unit order, independent of host collation. */
+export function compareSourceIdentifiers(left: string, right: string): number {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
 /** Counts source attribution per displayed row; equal names remain distinct rows. */
 export function summarizeSearchSourceCoverage(
   state: SearchState,
@@ -56,7 +62,7 @@ export function summarizeSearchSourceCoverage(
     displayedResults: rows.length,
     unattributedResults,
     sources: [...counts.values()].sort((a, b) =>
-      a.source.localeCompare(b.source),
+      compareSourceIdentifiers(a.source, b.source),
     ),
     skipped: state.skipped.map(({ source, reason }) => ({ source, reason })),
   };
