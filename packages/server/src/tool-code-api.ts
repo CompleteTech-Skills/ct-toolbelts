@@ -195,7 +195,11 @@ function arraySchemaType(
     if (index < requiredCount) {
       parts.push(member);
     } else {
-      parts.push(member.includes(" | ") ? `(${member})?` : `${member}?`);
+      parts.push(
+        hasTopLevelUnion(member) || hasTopLevelIntersection(member)
+          ? `(${member})?`
+          : `${member}?`,
+      );
     }
   }
   if (hasRest) {
@@ -280,6 +284,14 @@ function resolveLocalRef(
 }
 
 function hasTopLevelUnion(type: string): boolean {
+  return hasTopLevelOperator(type, "|");
+}
+
+function hasTopLevelIntersection(type: string): boolean {
+  return hasTopLevelOperator(type, "&");
+}
+
+function hasTopLevelOperator(type: string, operator: string): boolean {
   let depth = 0;
   let inString = false;
   let escaped = false;
@@ -307,7 +319,7 @@ function hasTopLevelUnion(type: string): boolean {
       if (depth > 0) depth -= 1;
       continue;
     }
-    if (depth === 0 && ch === "|") return true;
+    if (depth === 0 && ch === operator) return true;
   }
   return false;
 }
@@ -624,6 +636,9 @@ function objectUnionSchemaType(
   const commonSchema = { ...value };
   delete commonSchema.anyOf;
   delete commonSchema.oneOf;
+  // The synthesized schema is not a resource boundary. Keep root-local refs
+  // resolvable even when the original root declares an $id.
+  delete commonSchema.$id;
   const commonProperties = {
     ...(properties as Record<string, unknown> | undefined),
   };

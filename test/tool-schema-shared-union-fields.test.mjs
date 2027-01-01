@@ -192,3 +192,67 @@ test("falls back to typed branches when shared fields cannot be merged", async (
     }
   }
 });
+
+test("parenthesizes optional tuple intersections from shared fields", () => {
+  const type = schemaToType({
+    type: "array",
+    minItems: 1,
+    prefixItems: [
+      { type: "string" },
+      {
+        type: "object",
+        properties: { tenant: { type: "string" } },
+        required: ["tenant"],
+        anyOf: [
+          {
+            type: "object",
+            properties: { kind: { const: "a" } },
+            required: ["kind"],
+          },
+        ],
+      },
+    ],
+  });
+
+  checkWithTypeScript(
+    [
+      `type Input = ${type};`,
+      `const valid: Input = ["acme"];`,
+      `const withBranch: Input = ["acme", { tenant: "acme", kind: "a" }];`,
+    ].join("\n"),
+  );
+  assert.match(type, /\)\?/u);
+});
+
+test("resolves shared field references at a root with an id", () => {
+  const type = schemaToType({
+    $id: "https://example.test/root",
+    $defs: { tenant: { type: "string" } },
+    type: "object",
+    properties: { tenant: { $ref: "#/$defs/tenant" } },
+    required: ["tenant"],
+    anyOf: [
+      {
+        type: "object",
+        properties: { kind: { const: "a" } },
+        required: ["kind"],
+      },
+      {
+        type: "object",
+        properties: { kind: { const: "b" } },
+        required: ["kind"],
+      },
+    ],
+  });
+
+  checkWithTypeScript(
+    [
+      `type Input = ${type};`,
+      `const valid: Input = { tenant: "acme", kind: "a" };`,
+      `// @ts-expect-error tenant is a string`,
+      `const invalid: Input = { tenant: 42, kind: "a" };`,
+    ].join("\n"),
+  );
+  assert.match(type, /tenant: string/u);
+  assert.doesNotMatch(type, /tenant: unknown/u);
+});
