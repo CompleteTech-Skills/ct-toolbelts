@@ -89,6 +89,7 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
   async function readOffer() {
     try {
       const session = await options.getSession();
+      const snapshot = additionsSnapshot(session, options.beltItems);
       const state = await offerUpdateFromSession({
         library: options.library,
         loaded: options.loaded,
@@ -99,7 +100,7 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
       if (state.status !== "offered") return state;
       return {
         ...state,
-        snapshot: additionsSnapshot(session, options.beltItems),
+        snapshot,
       };
     } catch {
       return {
