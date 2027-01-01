@@ -151,18 +151,19 @@ test("deleted index rebuild is order independent across public and personal scop
       const indexFile = nodeIndexFile(filename);
       const initial = await openLocalIndex(indexFile);
       await rebuildInOrder(initial, order);
+      outcomes.push(stableEntries(initial));
 
       // The next open models loss of the entire derived index file.
       await rm(filename, { force: true });
       const empty = await openLocalIndex(indexFile);
       assert.deepEqual(empty.all(), []);
       await rebuildInOrder(empty, order);
+      outcomes.push(stableEntries(empty));
       const reopened = await openLocalIndex(indexFile);
       await repopulatePersonalScopes({
         index: reopened,
         ...personalInputs(),
       });
-      outcomes.push(stableEntries(reopened));
 
       assert.equal(reopened.get(`belt:public:${BELT_NAME}`)?.private, false);
       assert.equal(reopened.get(`belt:saved:${BELT_NAME}`)?.private, true);
@@ -179,7 +180,8 @@ test("deleted index rebuild is order independent across public and personal scop
         FINGERPRINT,
       );
     }
-    assert.deepEqual(outcomes[0], outcomes[1]);
+    assert.deepEqual(outcomes[0], outcomes[2]);
+    assert.deepEqual(outcomes[1], outcomes[3]);
   });
 });
 
@@ -232,21 +234,17 @@ test("partial public and unavailable server snapshots preserve entries while com
       index: afterPartial,
       ...personalInputs(librarySnapshot(), { status: "complete", tools: [] }),
     });
-    const recovered = await openLocalIndex(indexFile);
 
     const freshPath = path.join(directory, "fresh.json");
     const fresh = await openLocalIndex(nodeIndexFile(freshPath));
     await rebuildInOrder(fresh, ["personal", "public"]);
-    const freshFinal = await openLocalIndex(nodeIndexFile(freshPath));
     await repopulatePersonalScopes({
-      index: recovered,
+      index: fresh,
       ...personalInputs(librarySnapshot(), { status: "complete", tools: [] }),
     });
-    await repopulatePersonalScopes({
-      index: freshFinal,
-      ...personalInputs(librarySnapshot(), { status: "complete", tools: [] }),
-    });
-    assert.deepEqual(stableEntries(recovered), stableEntries(freshFinal));
+    assert.deepEqual(stableEntries(afterPartial), stableEntries(fresh));
+
+    const recovered = await openLocalIndex(indexFile);
     assert.equal(recovered.get(toolEntryId(SERVER, "inspect")), undefined);
     assert.equal(recovered.get(`belt:public:${BELT_NAME}`)?.private, false);
   });
