@@ -57,6 +57,19 @@ export function roundTripViaJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+const ORDINARY_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+function appendKey(field: string, key: string): string {
+  if (ORDINARY_KEY.test(key)) {
+    return field ? `${field}.${key}` : key;
+  }
+  return `${field}[${JSON.stringify(key)}]`;
+}
+
+function appendIndex(field: string, index: number): string {
+  return `${field}[${index}]`;
+}
+
 function pushDifference(
   differences: ReplayFieldDifference[],
   page: number,
@@ -82,7 +95,7 @@ function compareValues(
   if (Array.isArray(left) && Array.isArray(right)) {
     const length = Math.max(left.length, right.length);
     for (let index = 0; index < length; index += 1) {
-      const itemField = `${field}[${index}]`;
+      const itemField = appendIndex(field, index);
       if (index >= left.length) {
         pushDifference(
           differences,
@@ -122,7 +135,7 @@ function compareValues(
       ...new Set([...Object.keys(left), ...Object.keys(right)]),
     ].sort();
     for (const key of keys) {
-      const childField = field ? `${field}.${key}` : key;
+      const childField = appendKey(field, key);
       const inLeft = Object.hasOwn(left, key);
       const inRight = Object.hasOwn(right, key);
       if (inLeft && !inRight) {
