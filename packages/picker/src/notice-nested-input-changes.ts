@@ -342,27 +342,30 @@ export async function compareNestedInputChanges(
   });
 }
 
-function changeRows(result: NestedInputChanges): string[] {
-  return [
-    ...(result.added.length > 0 ? [`Added: ${result.added.join(", ")}.`] : []),
-    ...(result.removed.length > 0
-      ? [`Removed: ${result.removed.join(", ")}.`]
-      : []),
-    ...(result.becameRequired.length > 0
-      ? [`Now required: ${result.becameRequired.join(", ")}.`]
-      : []),
-    ...(result.becameOptional.length > 0
-      ? [`Now optional: ${result.becameOptional.join(", ")}.`]
-      : []),
-    ...(result.changedDefinitions.length > 0
-      ? [`Changed definition: ${result.changedDefinitions.join(", ")}.`]
-      : []),
-    ...(result.unsupportedPaths.length > 0
-      ? [
-          `Changed definition (unsupported nested schema): ${result.unsupportedPaths.join(", ")}.`,
-        ]
-      : []),
+function changeRow(label: string, paths: readonly string[]): ViewElement {
+  if (paths.length === 1 && !paths[0].includes(", ")) {
+    return el("li", {}, `${label}: ${paths[0]}.`);
+  }
+  return el(
+    "li",
+    {},
+    `${label}:`,
+    el("ul", {}, ...paths.map((path) => el("li", {}, path))),
+  );
+}
+
+function changeRows(result: NestedInputChanges): ViewElement[] {
+  const groups: ReadonlyArray<readonly [string, readonly string[]]> = [
+    ["Added", result.added],
+    ["Removed", result.removed],
+    ["Now required", result.becameRequired],
+    ["Now optional", result.becameOptional],
+    ["Changed definition", result.changedDefinitions],
+    ["Changed definition (unsupported nested schema)", result.unsupportedPaths],
   ];
+  return groups.flatMap(([label, paths]) =>
+    paths.length > 0 ? [changeRow(label, paths)] : [],
+  );
 }
 
 function fallbackParagraph(changedFields: readonly string[]): ViewElement {
@@ -420,7 +423,7 @@ export async function nestedInputChangesSection(
         "section",
         {},
         el("h4", {}, "Input changes"),
-        el("ul", {}, ...changeRows(result).map((row) => el("li", {}, row))),
+        el("ul", {}, ...changeRows(result)),
       ),
     );
   } else {
