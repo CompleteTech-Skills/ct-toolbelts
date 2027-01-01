@@ -22,12 +22,18 @@ export async function checkOfflineRequiredFileCoverage(options: {
   requests: readonly OfflineRequiredFileRequest[];
   cacheRoot: string;
 }): Promise<OfflineRequiredFileCoverage[]> {
+  const requests = options.requests.map((request) => ({
+    repository: request.repository,
+    folder: request.folder,
+    commit: request.commit,
+    supportingFiles: [...request.supportingFiles],
+  }));
   const copied = await copyOfflineSkillFolderFiles({
     cacheRoot: options.cacheRoot,
     readSnapshotOnMiss: async () => {
       throw new Error("Offline cache miss");
     },
-    requests: options.requests.map((request) => ({
+    requests: requests.map((request) => ({
       repository: request.repository,
       folder: request.folder,
       commit: request.commit,
@@ -35,7 +41,7 @@ export async function checkOfflineRequiredFileCoverage(options: {
     })),
   });
 
-  return options.requests.map((request, requestIndex) => {
+  return requests.map((request, requestIndex) => {
     const results = copied.results.filter(
       (result) => result.requestIndex === requestIndex,
     );
