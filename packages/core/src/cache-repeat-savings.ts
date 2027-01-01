@@ -56,18 +56,24 @@ export function createCacheRepeatSavings(
   return {
     async search(source, input, policy, ask) {
       const counts = countsFor(source);
+      const request = {
+        text: input.text,
+        owner: input.owner,
+        limit: input.limit,
+        page: input.page,
+      };
       const key = JSON.stringify([
         source,
-        input.text.trim(),
-        input.owner,
-        input.limit,
-        input.page,
+        request.text.trim(),
+        request.owner,
+        request.limit,
+        request.page,
       ]);
       const sharedAtStart = active.has(key);
       active.set(key, (active.get(key) ?? 0) + 1);
       let invoked = false;
       try {
-        const answer = await cache.search(source, input, policy, () => {
+        const answer = await cache.search(source, request, policy, () => {
           invoked = true;
           counts.askInvocations++;
           return ask();
