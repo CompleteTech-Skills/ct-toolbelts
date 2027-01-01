@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { calculateLoadScore } from "../packages/core/src/load-score.ts";
+import { scoreWithSettings } from "../packages/core/src/score-settings.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
 import {
   findRetained,
@@ -188,6 +189,80 @@ test("a zero-token retained item still counts and both levels follow rounded sco
   assert.match(html, /1 unloaded item\b.*estimated 0 tokens/);
   assert.match(html, /5\.5 \(Slow down\).*5 \(Warning\)/);
   assert.doesNotMatch(html, /<form|<button/);
+});
+
+test("both scores read an own multiplier getter only once, even when non-enumerable", () => {
+  const preferences = {
+    warning: 10,
+    slowDown: 20,
+    strongWarning: 30,
+    multiplier: 2,
+  };
+  const retained = { ...skill, tokens: 100 };
+  const resident = { ...active, resident: true, tokens: 50 };
+  const fresh = {
+    id: "new",
+    name: "new",
+    kind: "skill",
+    loaded: true,
+    tokens: 25,
+  };
+  const snapshot = { items: [resident, fresh, retained], freeContext: 950 };
+  for (const enumerable of [false, true]) {
+    let reads = 0;
+    const settings = Object.defineProperty({ ...preferences }, "multiplier", {
+      enumerable,
+      get() {
+        return ++reads === 1 ? preferences.multiplier : 5;
+      },
+    });
+    const view = buildRetainedSessionScorePreview({
+      snapshot,
+      settings,
+      newSession: supported,
+    });
+    assert.equal(reads, 1);
+    assert.deepEqual(
+      view.currentScore,
+      scoreWithSettings(snapshot, preferences),
+    );
+    assert.deepEqual(
+      view.withoutRetained,
+      scoreWithSettings({ ...snapshot, items: [resident, fresh] }, preferences),
+    );
+    assert.equal(view.currentScore.itemCount, 3);
+    assert.equal(view.currentScore.tokensUsed, 175);
+    assert.equal(view.currentScore.display, "19");
+    assert.equal(view.withoutRetained.itemCount, 2);
+    assert.equal(view.withoutRetained.tokensUsed, 75);
+    assert.equal(view.withoutRetained.display, "8.5");
+  }
+});
+
+test("the preview rejects the same invalid settings as the core scorer", () => {
+  const snapshot = { items: [skill], totalContext: 1000 };
+  const values = {
+    warning: 10,
+    slowDown: 20,
+    strongWarning: 30,
+    multiplier: 2,
+  };
+  for (const settings of [
+    Object.assign([], values),
+    Object.create(values),
+    { ...values, extra: 1 },
+  ]) {
+    assert.throws(() => scoreWithSettings(snapshot, settings), RangeError);
+    assert.throws(
+      () =>
+        buildRetainedSessionScorePreview({
+          snapshot,
+          settings,
+          newSession: supported,
+        }),
+      RangeError,
+    );
+  }
 });
 
 test("ambiguous identities and conflicting scoring options fail before rendering", () => {

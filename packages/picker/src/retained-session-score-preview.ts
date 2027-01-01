@@ -5,6 +5,7 @@ import {
   type LoadScoreInput,
 } from "../../core/src/load-score.ts";
 import {
+  checkScoreSettings,
   scoreWithSettings,
   type ScoreSettings,
 } from "../../core/src/score-settings.ts";
@@ -82,11 +83,15 @@ export function buildRetainedSessionScorePreview({
   if (settings !== undefined && context.multiplier !== undefined) {
     throw new RangeError("Provide either settings or multiplier, not both.");
   }
-  const preferences = settings === undefined ? undefined : { ...settings };
+  const checked =
+    settings === undefined ? undefined : checkScoreSettings(settings);
+  if (checked && !checked.ok) {
+    throw new RangeError(checked.problems.join(" "));
+  }
   const score = (rows: readonly LoadItem[]) =>
-    preferences === undefined
+    checked === undefined
       ? calculateLoadScore({ ...context, items: rows })
-      : scoreWithSettings({ ...context, items: rows }, preferences);
+      : scoreWithSettings({ ...context, items: rows }, checked.settings);
 
   const title = "How unloaded items affect the load score";
   const retained = findRetained(items);
