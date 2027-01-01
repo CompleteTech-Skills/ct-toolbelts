@@ -226,15 +226,26 @@ export async function buildNoticeFolderChangeEvidence(
     commit: currentVersion,
   };
 
+  const noticeSnapshot: UpdateNotice = Object.freeze({
+    kind: notice.kind,
+    name: notice.name,
+    server: notice.server,
+    previousVersion,
+    currentVersion,
+    changesUrl: notice.changesUrl,
+    changedFields: Object.freeze([...notice.changedFields]),
+    text: notice.text,
+  });
+
   const base = {
-    name: safeText(notice.name),
+    name: safeText(noticeSnapshot.name),
     repository: safeText(repository),
     folder: safeText(folder),
     previousVersion: safeText(previousVersion),
     currentVersion: safeText(currentVersion),
-    warningText: safeText(notice.text),
-    changesUrl: notice.changesUrl,
-    notice,
+    warningText: safeText(noticeSnapshot.text),
+    changesUrl: noticeSnapshot.changesUrl,
+    notice: noticeSnapshot,
   };
 
   let diff:
