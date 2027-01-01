@@ -92,6 +92,18 @@ test("source labels backfill past the cap after scope removal and atomic replace
       "the on-disk index format remains version 1",
     );
 
+    let independent = await openLocalIndex(nodeIndexFile(independentPath));
+    await independent.replaceScopes([
+      { scope: SCOPE_MIDDLE, entries: [entry(middle)] },
+      { scope: SCOPE_LATE, entries: [entry(late)] },
+      { scope: SCOPE_PRIVATE, entries: [entry(privateTail, true)] },
+    ]);
+    assert.deepEqual(
+      index.getOutsideScope(SCOPE_EARLY, SHARED_ID),
+      independent.get(SHARED_ID),
+      "outside-scope projection excludes the still-contributing early scope",
+    );
+
     await index.replaceScope(SCOPE_EARLY, []);
     index = await openLocalIndex(nodeIndexFile(livePath));
     const afterRemovalLabels = [...labels(8, 16), ...privateTail];
@@ -104,18 +116,6 @@ test("source labels backfill past the cap after scope removal and atomic replace
       index.get(SHARED_ID).sources.value.slice(-5),
       [...labels(20, 4), ...privateTail],
       "labels hidden by the cap become visible after removal",
-    );
-
-    let independent = await openLocalIndex(nodeIndexFile(independentPath));
-    await independent.replaceScopes([
-      { scope: SCOPE_MIDDLE, entries: [entry(middle)] },
-      { scope: SCOPE_LATE, entries: [entry(late)] },
-      { scope: SCOPE_PRIVATE, entries: [entry(privateTail, true)] },
-    ]);
-    assert.deepEqual(
-      index.getOutsideScope(SCOPE_EARLY, SHARED_ID),
-      independent.get(SHARED_ID),
-      "outside-scope projection matches an independently rebuilt index",
     );
 
     const replacedMiddle = labels(30, 12, "replacement");
@@ -141,14 +141,14 @@ test("source labels backfill past the cap after scope removal and atomic replace
 
     independent = await openLocalIndex(nodeIndexFile(independentPath));
     await independent.replaceScopes([
-      { scope: SCOPE_MIDDLE, entries: [entry(replacedMiddle)] },
+      { scope: SCOPE_MIDDLE, entries: [] },
       { scope: SCOPE_LATE, entries: [entry(replacedLate)] },
       { scope: SCOPE_PRIVATE, entries: [entry(replacedPrivateTail, true)] },
     ]);
     assert.deepEqual(
-      index.getOutsideScope(SCOPE_EARLY, SHARED_ID),
+      index.getOutsideScope(SCOPE_MIDDLE, SHARED_ID),
       independent.get(SHARED_ID),
-      "reopened outside-scope projection matches the independent rebuild",
+      "reopened outside-scope projection excludes the still-contributing replaced middle scope",
     );
   });
 });
