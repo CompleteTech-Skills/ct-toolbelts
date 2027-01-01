@@ -6,6 +6,28 @@ export type MinimumReleaseResult =
   | { status: "impossible"; count: null; projectedScore: string }
   | { status: "unknown"; count: null; projectedScore: "unknown" };
 
+type DecimalFraction = { num: bigint; den: bigint };
+
+// Interpret a finite non-negative number using its decimal string, including exponents.
+function decimalFraction(value: number): DecimalFraction {
+  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
+  const [whole, decimal = ""] = mantissa.split(".");
+  const exponent = Number(exponentText ?? 0) - decimal.length;
+  const digits = BigInt(whole + decimal);
+  return exponent >= 0
+    ? { num: digits * 10n ** BigInt(exponent), den: 1n }
+    : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function isDisplayBelowBoundary(
+  display: string,
+  boundary: DecimalFraction,
+): boolean {
+  const [whole, fractional = ""] = display.split(".");
+  const tenths = BigInt(whole) * 10n + (fractional ? BigInt(fractional) : 0n);
+  return tenths * boundary.den < boundary.num * 10n;
+}
+
 /**
  * Find the fewest explicitly eligible items whose removal puts the displayed
  * score strictly below the boundary. The caller supplies indexes into input.items.
@@ -20,12 +42,13 @@ export function calculateMinimumReleaseCount(
   if (!Number.isFinite(displayedBoundary) || displayedBoundary < 0) {
     throw new RangeError("displayedBoundary must be finite and non-negative");
   }
+  const boundary = decimalFraction(displayedBoundary);
 
   const baseline = calculateLoadScore(input);
   if (baseline.display === "unknown") {
     return { status: "unknown", count: null, projectedScore: "unknown" };
   }
-  if (Number(baseline.display) < displayedBoundary) {
+  if (isDisplayBelowBoundary(baseline.display, boundary)) {
     return {
       status: "target-met",
       count: 0,
@@ -81,7 +104,7 @@ export function calculateMinimumReleaseCount(
   while (low <= high) {
     const middle = Math.floor((low + high) / 2);
     const projectedScore = scoreAtPrefix(middle);
-    if (Number(projectedScore) < displayedBoundary) {
+    if (isDisplayBelowBoundary(projectedScore, boundary)) {
       firstBelow = middle;
       high = middle - 1;
     } else {
