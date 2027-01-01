@@ -208,7 +208,8 @@ for (const [delay, phase] of [
 
       mount.resolve();
       await controller.waitForScreenUpdates();
-      assert.equal(visible, screens[1]);
+      if (delay === 1) assert.deepEqual(screens, [first, null, visible]);
+      else assert.deepEqual(screens, [first, visible]);
       if (delimiter === "opener") {
         keys(visible, "\t", "\t", down, down, enter, "\x1b[201~");
         assert.deepEqual(actions, []);
@@ -353,6 +354,8 @@ for (const chunks of [
   [escape, "[text"],
   [escape, "[", "text"],
   [escape, "[2", "0", "text"],
+  [enter + "\x1b[20", "text"],
+  ["typed\x1b[20text"],
   ["\x1b[20", enter],
   ["typed\x1b[20", enter],
   ["typed\x1b[20\t"],
@@ -374,6 +377,7 @@ for (const chunks of [
 }
 
 for (const prefix of [
+  escape,
   "\x1b[",
   "\x1b[2",
   "\x1b[20",
@@ -383,8 +387,15 @@ for (const prefix of [
   "\x1b[4",
   "\x1bO",
 ]) {
-  test(`Return interrupting ${JSON.stringify(prefix)} dismisses at every split`, async (t) => {
-    const sequence = prefix + enter;
+  testInterruptedKey(prefix, enter);
+  if ("\x1b[200~".startsWith(prefix)) testInterruptedKey(prefix, "text");
+}
+
+function testInterruptedKey(prefix, interruption) {
+  const kind = interruption === enter ? "Return" : "text";
+  test(`${kind} interrupting ${JSON.stringify(prefix)} dismisses at every split`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const sequence = prefix + interruption;
     for (let split = 0; split < sequence.length; split++) {
       const { round, screens, actions } = setup(t);
       await round();
@@ -392,6 +403,7 @@ for (const prefix of [
       keys(screen, "\t\t", down, down);
       assert.ok(screen.render(80).includes("> Don't ask again"));
       keys(screen, sequence.slice(0, split), sequence.slice(split));
+      if (interruption !== enter) t.mock.timers.tick(50);
       assert.deepEqual(screens, [screen, null], `split at ${split}`);
       keys(screen, enter);
       assert.deepEqual(actions, [], `split at ${split}`);
@@ -423,6 +435,15 @@ for (const [layout, chunks] of [
 }
 
 for (const [name, key] of [
+  ["Page Down", "\x1b[6~"],
+  ["Page Up", "\x1b[5~"],
+  ["Insert", "\x1b[2~"],
+  ["F9", "\x1b[20~"],
+  ["modified Left", "\x1b[1;5D"],
+  ["SS3 F1", "\x1bOP"],
+  ["SS3 keypad 4", "\x1bOt"],
+  ["Linux console F1", "\x1b[[A"],
+  ["rxvt Ctrl+Page Down", "\x1b[6^"],
   ["Home", "\x1b[1~"],
   ["End", "\x1b[4~"],
   ["Delete", "\x1b[3~"],
@@ -442,6 +463,10 @@ for (const [name, key] of [
 }
 testNotNowAtEverySplit("SS3 Up", "\x1bOA", [down, down]);
 testNotNowAtEverySplit("SS3 Down", "\x1bOB", []);
+testNotNowAtEverySplit("Up between unsupported keys", "\x1b[2~\x1b[A\x1b[6~", [
+  down,
+  down,
+]);
 
 function testNotNowAtEverySplit(name, sequence, initialMoves) {
   test(`every split of ${name} selects Not now`, async (t) => {
@@ -488,6 +513,10 @@ test("navigation mixed with text or pasted Returns cannot select or run an actio
     ["\x1b[4", "~text" + down],
     ["\x1bO", "H" + down + enter],
     ["text\x1b[3", "~\x1bOA"],
+    ["text\x1b[6", "~\x1b[A"],
+    ["\x1b[1;", "5Dtext" + down],
+    ["\x1b[2~" + down + enter],
+    ["\x1b[200~\x1b[6~\x1b[A\r\x1b[201~"],
     ["\x1bOB" + enter, "\x1bOAtext"],
     ["\x1b[200~\x1b[20\r\x1b[3~\x1bOA\r\x1b[201~"],
     ["\x1b[200~", down + down, "\x1b[1", "~" + down, enter, "\x1b[201~"],
@@ -498,6 +527,49 @@ test("navigation mixed with text or pasted Returns cannot select or run an actio
   }
   keys(screen, enter);
   assert.deepEqual(actions, [["not-now", reminder]]);
+});
+
+test("Return before a paste answers once at every split of the opener", async (t) => {
+  const opener = "\x1b[200~";
+  for (let split = 0; split <= opener.length; split++) {
+    const { round, screens, actions } = setup(t);
+    await round();
+    const [screen] = screens;
+    keys(screen, "\t\t", down, enter + opener.slice(0, split));
+    if (split > 0 && split < opener.length) assert.deepEqual(actions, []);
+    keys(screen, opener.slice(split) + down + enter + "\x1b[201~");
+    assert.deepEqual(actions, [["not-now", reminder]], `split at ${split}`);
+    assert.deepEqual(screens, [screen, null]);
+  }
+});
+
+test("only a confirmed paste opener releases a waiting Return", async (t) => {
+  const { round, screens, actions } = setup(t);
+  await round();
+  const [screen] = screens;
+  keys(screen, "\t\t", enter + escape, "[", "2", "~" + down);
+  keys(screen, "text\r\x1b[20", "0~", down, enter, "\x1b[201~");
+  assert.deepEqual(actions, []);
+  assert.ok(screen.render(80).includes("> Star on GitHub"));
+  keys(screen, enter + escape, "[", "2", "0", "0");
+  assert.deepEqual(actions, []);
+  keys(screen, "~", down, enter, "\x1b[201~");
+  assert.deepEqual(actions, [["open", `https://github.com/${reminder.repo}`]]);
+  keys(screen, down, enter);
+  assert.deepEqual(actions.at(-1), ["not-now", reminder]);
+});
+
+test("a replacement inherits the paste but never the preceding Return", async (t) => {
+  const { round, screens, actions, state } = setup(t);
+  await round();
+  keys(screens[0], "\t\t", down, down, enter + "\x1b[20");
+  state.message = { ...reminder, id: "next" };
+  await round();
+  const next = screens[1];
+  keys(next, "0~", "\t\t", down, down, enter, "\x1b[201~");
+  assert.deepEqual(actions, []);
+  keys(next, "\t\t", down, enter);
+  assert.deepEqual(actions, [["not-now", state.message]]);
 });
 
 test("a split navigation key just before a paste still moves the selection", async (t) => {
@@ -576,6 +648,55 @@ test("a delayed dismissal finishes before the next reminder mounts", async (t) =
   keys(visible, "\t", "\t", down, enter);
   assert.deepEqual(actions, [["not-now", state.message]]);
 });
+
+for (const reason of ["Escape", "Not now", "work", "replacement"]) {
+  test(`${reason} returns input to Pi before the queued presence recheck`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const mount = Promise.withResolvers();
+    const presence = Promise.withResolvers();
+    const { state, round, controller, screens, actions } = setup(t, {
+      onScreenChange(screen, takeInput) {
+        screens.push(screen);
+        takeInput();
+        if (screens.length === 1) return mount.promise;
+      },
+    });
+    await round();
+    const [first] = screens;
+    if (reason === "work") controller.markWorkStarted();
+    else if (reason === "Not now") keys(first, "\t\t", down, enter);
+    else if (reason === "Escape") {
+      keys(first, escape);
+      t.mock.timers.tick(50);
+    }
+    const answers = reason === "Not now" ? [["not-now", reminder]] : [];
+    state.message = { ...reminder, id: "next" };
+    await round();
+    assert.deepEqual(actions, answers);
+    assert.deepEqual(first.render(80), []);
+    assert.deepEqual(screens, [first]);
+    const routes = [];
+    Object.defineProperty(state, "presence", {
+      get() {
+        routes.push(screens.at(-1));
+        return presence.promise;
+      },
+    });
+    mount.resolve();
+    await tick();
+    assert.deepEqual(screens, [first, null]);
+    assert.deepEqual(routes, [null]);
+
+    controller.observeTerminalInput("\x1b[200~");
+    presence.resolve("present");
+    await controller.waitForScreenUpdates();
+    const next = screens[2];
+    keys(next, "\t\t", down, down, enter, "\x1b[201~");
+    assert.deepEqual(actions, answers);
+    keys(next, "\t\t", down, enter);
+    assert.deepEqual(actions, [...answers, ["not-now", state.message]]);
+  });
+}
 
 async function queueBehindClear(t, overrides = {}) {
   const clear = Promise.withResolvers();
@@ -743,7 +864,9 @@ for (const [field, retire] of [
     state[field] = check.promise;
     mount.resolve();
     await tick();
-    assert.deepEqual(screens, [first]);
+    // Even a mount that took input only on completion must release it
+    // before the queued eligibility check. Retirement must not clear twice.
+    assert.deepEqual(screens, [first, null]);
 
     await controller[retire]();
     await tick();
@@ -1132,14 +1255,15 @@ test("a late handoff from a superseded mount leaves its replacement cancellable"
   await round();
   first.resolve();
   await tick();
-  const [old, replacement] = screens;
+  const [old, , replacement] = screens;
+  assert.deepEqual(screens, [old, null, replacement]);
   state.off = true;
   controller.invalidateEligibility();
   second.resolve();
   await controller.waitForScreenUpdates();
   keys(replacement, "\t", "\t", enter);
   assert.deepEqual(actions, []);
-  assert.deepEqual(screens, [old, replacement, null]);
+  assert.deepEqual(screens, [old, null, replacement, null]);
 });
 
 for (const signal of ["takeInput", "first input", "mount completion"]) {
@@ -1187,8 +1311,7 @@ test("a slow mount cannot overwrite a replacement or show a superseded reminder"
   assert.deepEqual(screens, [first]);
   mount.resolve();
   await tick();
-  assert.equal(screens.length, 2);
-  assert.equal(visible, screens[1]);
+  assert.deepEqual(screens, [first, null, visible]);
   keys(visible, "\t", "\t", down, enter);
   assert.deepEqual(actions, [["not-now", state.message]]);
 });

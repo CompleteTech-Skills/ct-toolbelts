@@ -70,7 +70,7 @@ const terminalPastes = new WeakMap<object, PasteState>();
 
 type PendingKey = {
   keyboard: PiIdleReminderScreen;
-  prefix: string;
+  buffer: string;
   mixed: boolean;
   timer?: ReturnType<typeof setTimeout>;
 };
@@ -79,20 +79,12 @@ function createReminderInput(terminal: object) {
   const start = "\x1b[200~";
   const end = "\x1b[201~";
   const escape = "\x1b";
-  const controlKey = /^\x1b\[[0-?]*[ -/]*[@-~]$/u;
-  const navigation = /[\t\b\x7f]|\x1b(?:\[[ABCDFHZ]|\[[134]~|O[ABCDFH])/gu;
-  // Escape and ESC [ are already possible paste delimiters.
-  const partialNavigation = /^\x1b(?:\[[134]|O)$/u;
-
-  function hasInterruptedKey(segment: string): boolean {
-    // A trailing prefix is buffered before forwarding. Any prefix left here
-    // ended at a control character or the start of another escape sequence.
-    for (const [prefix] of segment.matchAll(/\x1b[^\x00-\x1f\x7f-\x9f]*/gu)) {
-      if (start.startsWith(prefix) || partialNavigation.test(prefix))
-        return true;
-    }
-    return false;
-  }
+  // Recognize CSI (including Linux console function keys) and SS3 keys
+  // independently of which ones the screen uses. Restrict CSI endings to
+  // keyboard codes so text after a prefix isn't read as a control command.
+  const terminalKey =
+    /[\t\b\x7f]|\x1b(?:\[\[[A-E]|\[[0-?]*[A-Z~u^$@]|O[0-?]*[A-Za-z])?/gu;
+  const partialKey = /^\x1b(?:\[\[|(?:\[|O)[0-?]*)$/u;
 
   // Take a copy so even a retained observer or a failed clear from the
   // previous session can no longer change the new session's framing.
@@ -108,7 +100,7 @@ function createReminderInput(terminal: object) {
   function handleInput(keyboard: PiIdleReminderScreen | null, data: string) {
     let key = pendingKey?.keyboard === keyboard ? pendingKey : undefined;
     detach();
-    let remaining = (key?.prefix ?? paste.prefix) + data;
+    let remaining = (key?.buffer ?? paste.prefix) + data;
     if (
       !key &&
       paste.prefix &&
@@ -126,38 +118,37 @@ function createReminderInput(terminal: object) {
 
     function forward(segment: string, suffix = "") {
       if (!keyboard) return;
-      // Split only complete runs of navigation and editing keys. Never extract a
-      // Return or a movement from a chunk of mixed text.
-      const moves = segment.match(navigation);
-      const onlyMoves = moves && moves.join("") === segment;
+      const keys: string[] = segment.match(terminalKey) ?? [];
+      // Trailing prefixes are buffered separately. Any Escape left over
+      // here was interrupted, even if it arrived alongside its continuation.
+      if (keys.includes(escape)) {
+        keyboard.handleInput(escape);
+        return;
+      }
+      const onlyKeys = keys.join("") === segment;
       if (suffix) {
-        // A split key can still resolve to Escape after text, but its
-        // continuation must not turn mixed input into navigation.
+        // Reassemble a standalone Return with its possible paste opener on
+        // this keyboard only. A confirmed opener will separate them again.
+        const holdReturn = segment === "\r";
         pendingKey = {
           keyboard,
-          prefix: suffix,
-          mixed: key?.mixed || (!!segment && !onlyMoves),
+          buffer: holdReturn ? segment + suffix : suffix,
+          mixed: key?.mixed || (!onlyKeys && !holdReturn),
         };
         if (suffix === escape) {
           pendingKey.timer = setTimeout(() => keyboard.handleInput(escape), 30);
         }
+        if (holdReturn) return;
       }
-      if (!segment) return;
-      if (onlyMoves) {
-        if (key?.mixed) return;
-        // The screen expects CSI for Up and Down in either cursor key mode.
-        for (const move of moves)
-          keyboard.handleInput(move.replace("\x1bO", "\x1b["));
+      if (!segment || key?.mixed) return;
+      // Never extract a movement or Return from mixed text.
+      if (!onlyKeys) {
+        keyboard.handleInput(segment);
         return;
       }
-      const startsWithMove = moves && segment.startsWith(moves[0]);
-      if (
-        hasInterruptedKey(segment) ||
-        (key && !startsWithMove && !controlKey.test(segment))
-      ) {
-        keyboard.handleInput(escape);
-      } else if (!suffix || segment !== "\r") {
-        keyboard.handleInput(segment);
+      for (const token of keys) {
+        // The screen expects CSI for Up and Down in either cursor key mode.
+        keyboard.handleInput(token.replace(/^\x1bO([AB])$/u, "\x1b[$1"));
       }
     }
 
@@ -174,7 +165,7 @@ function createReminderInput(terminal: object) {
     const suffix = lastEscape < 0 ? "" : remaining.slice(lastEscape);
     if (paste.marker.startsWith(suffix)) paste.prefix = suffix;
     if (paste.marker === end || !keyboard) return;
-    if (paste.prefix || partialNavigation.test(suffix)) {
+    if (paste.prefix || partialKey.test(suffix)) {
       forward(remaining.slice(0, lastEscape), suffix);
     } else {
       forward(remaining);
@@ -221,12 +212,15 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
     } | null,
   ): Promise<void> {
     const next = mount?.screen ?? null;
+    const clearTarget = hostScreen;
     const queued = changing;
     if (queued) await new Promise<void>((resume) => waiting.push(resume));
     changing = true;
     try {
-      // A replacement can supersede a queued clear as well as a mount.
-      if (next === hostScreen || next !== active) return;
+      // A queued replacement can be active before it owns input. Clear the
+      // retired host screen before the replacement waits on eligibility.
+      if (next === hostScreen) return;
+      if (mount ? next !== active : hostScreen !== clearTarget) return;
       if (queued && mount) {
         // Only eligibility is interruptible. The host still owns the terminal
         // until its actual mount or clear callback settles.
@@ -336,7 +330,10 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
             input.handleInput(active === screen ? keyboard : null, data);
         },
       };
-      retire();
+      // Direct replacements can switch in one step. When another host
+      // change is pending, return input to Pi for the queued recheck.
+      if (changing) dismiss();
+      else retire();
       active = screen;
       const cancelled = new Promise<void>((resolve) => {
         pending = {
