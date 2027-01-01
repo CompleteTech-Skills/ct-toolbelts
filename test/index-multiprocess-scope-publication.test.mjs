@@ -56,6 +56,11 @@ const { parentPort, workerData } = require("node:worker_threads");
   await new Promise((resolve) => parentPort.once("message", resolve));
   if (workerData.operation === "replace") {
     await index.replaceScopes(workerData.replacements);
+  } else if (workerData.operation === "split-probe") {
+    await index.replaceScope(workerData.replacements[0].scope, workerData.replacements[0].entries);
+    parentPort.postMessage({ type: "partial" });
+    await new Promise((resolve) => parentPort.once("message", resolve));
+    await index.replaceScope(workerData.replacements[1].scope, workerData.replacements[1].entries);
   } else {
     await index.add(workerData.scope, workerData.entries);
   }
@@ -175,9 +180,14 @@ test("independent workers publish complete scope replacements and retain a disjo
     });
   };
   await sample();
-  await Promise.all([replaceWorker.waitFor("done"), addWorker.waitFor("done")]);
+  const workersDone = Promise.all([
+    replaceWorker.waitFor("done"),
+    addWorker.waitFor("done"),
+  ]);
+  while (observations.length < 20) await sample();
+  await workersDone;
   await sample();
-  assert.ok(observations.length >= 2);
+  assert.ok(observations.length >= 21);
 
   const reopened = await openLocalIndex(nodeIndexFile(filename));
   assert.deepEqual(
@@ -205,4 +215,43 @@ test("independent workers publish complete scope replacements and retain a disjo
     replay.all().map(({ id, version }) => [id, version]),
   );
   assert.deepEqual(searchOrder(reopened.all()), searchOrder(replay.all()));
+});
+
+test("fresh reader observes the partial pair from a controlled split publication", async (t) => {
+  const directory = await realpath(
+    await mkdtemp(
+      path.join(await realpath(os.tmpdir()), "index-multiprocess-fault-"),
+    ),
+  );
+  const filename = path.join(directory, "index.json");
+  const seed = await openLocalIndex(nodeIndexFile(filename));
+  await seed.replaceScopes([
+    { scope: "personal:belts", entries: [oldBelt] },
+    { scope: "personal:tools", entries: [oldTool] },
+  ]);
+
+  const splitWorker = startWorker({
+    filename,
+    operation: "split-probe",
+    replacements: [
+      { scope: "personal:belts", entries: [nextBelt] },
+      { scope: "personal:tools", entries: [nextTool] },
+    ],
+  });
+  t.after(async () => {
+    await splitWorker.worker.terminate();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  await splitWorker.waitFor("ready");
+  splitWorker.worker.postMessage("go");
+  await splitWorker.waitFor("partial");
+  const reader = await openLocalIndex(nodeIndexFile(filename));
+  assert.deepEqual(
+    [reader.get(oldBelt.id)?.version, reader.get(oldTool.id)?.version],
+    ["2", "1"],
+    "the reader probe must expose the partial state produced by separate scope publications",
+  );
+  splitWorker.worker.postMessage("continue");
+  await splitWorker.waitFor("done");
 });

@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The test must detect a partial pair visible during scope publication.",
+      "done": "The test now samples fresh readers repeatedly during concurrent worker operations and includes a controlled split-publication probe. The probe pauses after publishing only the belt scope and confirms a new reader sees versions 2,1, so a partial publication is observable and violates the paired-state assertion."
+    }
+  ],
+  "tests": "In repo/: node --experimental-strip-types --test --test-concurrency=1 test/index-multiprocess-scope-publication.test.mjs passed (2 tests); node_modules/.bin/tsc --project tsconfig.json --noEmit passed; node_modules/.bin/prettier --write test/index-multiprocess-scope-publication.test.mjs completed. The final ./check result is recorded after the commit.",
+  "left": []
+}
