@@ -28,9 +28,9 @@ export function analyzeEstimateUnloadOrder(
   observations: readonly ItemSizeObservation[],
 ): EstimateUnloadOrderAnalysis {
   const comparison = compareItemEstimates(observations);
-  const measured = comparison.items.filter(
-    (item) => item.status === "measured",
-  );
+  const measured = comparison.items
+    .filter((item) => item.status === "measured")
+    .sort((a, b) => a.estimatedTokens - b.estimatedTokens);
   const unknownIds = comparison.items
     .filter((item) => item.status === "unknown")
     .map((item) => item.id)
@@ -44,38 +44,55 @@ export function analyzeEstimateUnloadOrder(
     measuredTies: 0,
   };
 
-  for (let leftIndex = 0; leftIndex < measured.length; leftIndex += 1) {
-    const left = measured[leftIndex];
-    for (
-      let rightIndex = leftIndex + 1;
-      rightIndex < measured.length;
-      rightIndex += 1
-    ) {
-      const right = measured[rightIndex];
-      const estimateOrder = Math.sign(
-        left.estimatedTokens - right.estimatedTokens,
-      );
-      const measuredOrder = Math.sign(
-        left.measuredTokens - right.measuredTokens,
-      );
+  // Rank the distinct measurements from 1 so the Fenwick tree uses O(n)
+  // space and counts pairs in O(n log n) time even for sparse token counts.
+  const measuredSizes = [
+    ...new Set(measured.map((item) => item.measuredTokens)),
+  ].sort((a, b) => a - b);
+  const ranks = new Map(measuredSizes.map((size, index) => [size, index + 1]));
+  const tree = new Uint32Array(ranks.size + 1);
+  const frequencies = new Uint32Array(ranks.size + 1);
 
-      if (estimateOrder === 0) pairCounts.estimateTies += 1;
-      if (measuredOrder === 0) pairCounts.measuredTies += 1;
-      if (estimateOrder !== 0 && measuredOrder !== 0) {
-        if (estimateOrder === measuredOrder) pairCounts.correctlyOrdered += 1;
-        else pairCounts.reversed += 1;
-      }
-    }
+  function countBelow(rank: number): number {
+    let count = 0;
+    for (let i = rank - 1; i > 0; i -= i & -i) count += tree[i];
+    return count;
   }
 
-  const estimatedMaximum = measured.reduce(
-    (maximum, item) => Math.max(maximum, item.estimatedTokens),
-    -Infinity,
-  );
-  const measuredMaximum = measured.reduce(
-    (maximum, item) => Math.max(maximum, item.measuredTokens),
-    -Infinity,
-  );
+  function insert(rank: number): void {
+    frequencies[rank] += 1;
+    for (let i = rank; i < tree.length; i += i & -i) tree[i] += 1;
+  }
+
+  let start = 0;
+  while (start < measured.length) {
+    // Delay insertion until the whole group has been queried. The index
+    // contains exactly the items before start, all with smaller estimates.
+    let end = start;
+    while (
+      end < measured.length &&
+      measured[end].estimatedTokens === measured[start].estimatedTokens
+    ) {
+      const rank = ranks.get(measured[end].measuredTokens)!;
+      const smaller = countBelow(rank);
+      pairCounts.correctlyOrdered += smaller;
+      pairCounts.reversed += start - smaller - frequencies[rank];
+      end += 1;
+    }
+    const groupSize = end - start;
+    pairCounts.estimateTies += (groupSize * (groupSize - 1)) / 2;
+
+    for (let i = start; i < end; i += 1) {
+      const rank = ranks.get(measured[i].measuredTokens)!;
+      // Count equal measurements even within this estimate group.
+      pairCounts.measuredTies += frequencies[rank];
+      insert(rank);
+    }
+    start = end;
+  }
+
+  const estimatedMaximum = measured.at(-1)?.estimatedTokens;
+  const measuredMaximum = measuredSizes.at(-1);
   const estimatedLeaderIds = measured
     .filter((item) => item.estimatedTokens === estimatedMaximum)
     .map((item) => item.id)

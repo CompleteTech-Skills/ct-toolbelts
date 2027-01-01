@@ -155,9 +155,33 @@ function classifyItem(
   });
 }
 
+function controlDisplayLabels(baseView: PickerView): string[] {
+  const section = baseView.body.find(isLoadedItemsSection);
+  if (section === undefined || typeof section === "string") return [];
+  const list = section.children.find(
+    (child) => typeof child !== "string" && child.tag === "ul",
+  );
+  if (list === undefined || typeof list === "string") return [];
+  return list.children.map((listItem) => {
+    if (typeof listItem === "string") return "";
+    const form = listItem.children.find(
+      (child) => typeof child !== "string" && child.tag === "form",
+    );
+    if (form === undefined || typeof form === "string") return "";
+    const button = form.children.find(
+      (child) => typeof child !== "string" && child.tag === "button",
+    );
+    if (button === undefined || typeof button === "string") return "";
+    const text = button.children.find((child) => typeof child === "string");
+    if (text === undefined) return "";
+    return text.startsWith("Unload ") ? text.slice("Unload ".length) : text;
+  });
+}
+
 function previewSummaryLine(
   currentWarning: ScoreWarning,
   items: readonly UnloadNextLevelItem[],
+  displayLabels: readonly string[],
 ): string {
   if (items.length === 0) {
     return "No loaded items to preview.";
@@ -165,17 +189,19 @@ function previewSummaryLine(
   if (currentWarning.level === null) {
     return "Context capacity is unknown, so no single removal can be shown to lower the warning level.";
   }
-  const lowering = items.filter((item) => item.couldLowerLevel);
-  if (lowering.length === 0) {
+  const loweringLabels: string[] = [];
+  for (let index = 0; index < items.length; index += 1) {
+    if (items[index].couldLowerLevel) {
+      loweringLabels.push(displayLabels[index] ?? items[index].row.name);
+    }
+  }
+  if (loweringLabels.length === 0) {
     const hasUnknown = items.some((item) => item.effect === "unknown");
     return hasUnknown
       ? "No single removal is known to lower the warning level. Some projected warning level changes are unknown."
       : `No single removal is projected to lower the warning from ${currentWarning.label}.`;
   }
-  const names = lowering.map((item) => item.row.name).join(", ");
-  return lowering.length === 1
-    ? `Could lower warning from ${currentWarning.label}: ${names}.`
-    : `Could lower warning from ${currentWarning.label}: ${names}.`;
+  return `Could lower warning from ${currentWarning.label}: ${loweringLabels.join(", ")}.`;
 }
 
 function isLoadedItemsSection(node: ViewNode): boolean {
@@ -262,12 +288,13 @@ export function previewUnloadNextLevel(
       .map((item) => item.row.id),
   );
 
-  const summaryLine = previewSummaryLine(currentWarning, items);
   const baseView = loadedItemsView(
     snapshot,
     options.notice,
     options.newSession,
   );
+  const displayLabels = controlDisplayLabels(baseView);
+  const summaryLine = previewSummaryLine(currentWarning, items, displayLabels);
   const body = baseView.body.map((node) =>
     isLoadedItemsSection(node)
       ? decorateLoadedSection(node, items, summaryLine)

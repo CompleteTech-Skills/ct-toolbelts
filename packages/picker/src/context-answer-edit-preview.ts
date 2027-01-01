@@ -100,15 +100,21 @@ function estimate(
     context.available.basis === "free-space"
       ? (selected?.tokens ?? null)
       : context.available.tokens;
+  const windowReported =
+    context.available.basis === "total-window" ||
+    (selected !== null && !selected.estimate);
+  const freeSpaceReported = context.available.basis === "free-space";
   const windowLabel =
-    context.available.basis === "total-window"
-      ? `Full context window (agent reported): ${context.available.tokens} tokens`
-      : context.available.basis === "free-space"
-        ? windowTokens === null
-          ? "Full context window: not set; agent reports free space"
-          : `Full context window setting: ${windowTokens} tokens (estimate; agent reports free space)`
-        : windowTokens === null
-          ? "Full context window: not set"
+    windowTokens === null
+      ? freeSpaceReported
+        ? "Full context window: not set; agent reports free space"
+        : "Full context window: not set"
+      : windowReported
+        ? freeSpaceReported
+          ? `Full context window (agent reported): ${windowTokens} tokens (agent reports free space)`
+          : `Full context window (agent reported): ${windowTokens} tokens`
+        : freeSpaceReported
+          ? `Full context window setting: ${windowTokens} tokens (estimate; agent reports free space)`
           : `Full context window setting: ${windowTokens} tokens (estimate)`;
 
   let freeSpaceTokens: number | null;

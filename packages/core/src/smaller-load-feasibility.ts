@@ -221,17 +221,17 @@ export function evaluateSmallerLoadFeasibility(
       ? fullPlan.limit
       : (context.settings?.strongWarning ?? DEFAULT_LIMIT);
 
+  const bySize = requested.map((item) => ({ ...item })).sort(compareBySize);
   const nameCounts = new Map<string, number>();
-  for (const item of requested) {
+  for (const item of bySize) {
     const safeName = stripUnsafe(item.name);
     nameCounts.set(safeName, (nameCounts.get(safeName) ?? 0) + 1);
   }
 
-  const bySize = requested.map((item) => ({ ...item })).sort(compareBySize);
   const items: SingleItemFeasibility[] = [];
 
   for (const item of bySize) {
-    const singlePlan = planUnattendedLoad(requested, context, [item.id]);
+    const singlePlan = planUnattendedLoad([item], context);
     if (singlePlan.status === "refused") {
       return { status: "refused", reason: singlePlan.reason };
     }

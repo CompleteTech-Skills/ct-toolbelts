@@ -76,6 +76,7 @@ export function createEventItemRoundSeek(
 ): EventItemRoundSeek {
   const indexed = new Map<string, ItemRounds>();
   const completed = new Set<number>();
+  let lastRound = 0;
   let lastLookupSteps = 0;
 
   function addTo(list: IndexedRound[], round: number, event: SessionEvent) {
@@ -89,6 +90,16 @@ export function createEventItemRoundSeek(
 
   function add(input: SessionEvent): void {
     const event = copyRoundSeekEvent(input);
+    // Even an empty round advances the shared order used by binary search.
+    if (
+      !Number.isSafeInteger(event.round) ||
+      event.round < 1 ||
+      event.round < lastRound ||
+      completed.has(event.round)
+    )
+      throw new TypeError("Invalid session event round");
+    lastRound = event.round;
+
     if (event.type === "round-end") {
       completed.add(event.round);
       return;
