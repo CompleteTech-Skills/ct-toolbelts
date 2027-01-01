@@ -193,6 +193,44 @@ test("falls back to typed branches when shared fields cannot be merged", async (
   }
 });
 
+test("falls back when a shared union branch closes its object", () => {
+  for (const unionKey of ["anyOf", "oneOf"]) {
+    for (const branch of [
+      {
+        type: "object",
+        properties: { tenant: { type: "string" }, kind: { const: "a" } },
+        required: ["tenant", "kind"],
+        additionalProperties: false,
+      },
+      { $ref: "#/$defs/ClosedBranch" },
+    ]) {
+      const type = schemaToType({
+        $defs: {
+          ClosedBranch: {
+            type: "object",
+            properties: { tenant: { type: "string" }, kind: { const: "a" } },
+            required: ["tenant", "kind"],
+            additionalProperties: false,
+          },
+        },
+        type: "object",
+        properties: { tenant: { type: "string" } },
+        required: ["tenant"],
+        [unionKey]: [branch],
+      });
+
+      checkWithTypeScript(
+        [
+          `type Input = ${type};`,
+          `const valid: Input = { tenant: "acme", kind: "a" };`,
+          `// @ts-expect-error closed branch rejects undeclared keys`,
+          `const extra: Input = { tenant: "acme", kind: "a", typo: 1 };`,
+        ].join("\n"),
+      );
+    }
+  }
+});
+
 test("parenthesizes optional tuple intersections from shared fields", () => {
   const type = schemaToType({
     type: "array",

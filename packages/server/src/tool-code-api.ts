@@ -630,7 +630,10 @@ function objectUnionSchemaType(
     Object.keys(value).some((key) => !allowedKeys.has(key)) ||
     !Array.isArray(options) ||
     options.length === 0 ||
-    options.length > maxSchemaNodes
+    options.length > maxSchemaNodes ||
+    options.some((item) =>
+      hasClosedObjectConstraint(item, state.root, hasNestedResource),
+    )
   )
     return undefined;
   const commonSchema = { ...value };
