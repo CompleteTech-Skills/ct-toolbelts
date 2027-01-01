@@ -118,6 +118,15 @@ test("publisher review proposals flow into provider and selected-source previews
       ),
       ownershipFacts("github.com/other/skills", commit, "other", "acme"),
     ]);
+  assert.deepEqual(helperFacts.trustedItemFacts, {
+    publisher: { status: "official", providerId: "acme" },
+    commitOnDefaultBranch: true,
+  });
+  assert.deepEqual(mirrorFacts.trustedItemFacts, {
+    publisher: { status: "official", providerId: "acme-mirror" },
+    commitOnDefaultBranch: true,
+  });
+  assert.equal(disputedFacts.trustedItemFacts.publisher.status, "unofficial");
   const listings = [
     coverageListing(
       "helper",
