@@ -7,6 +7,7 @@ export type NoticeHistoryEntry = {
   readonly notice: UpdateNotice;
   readonly folder?: string | null;
   readonly repository?: string | null;
+  readonly operation?: string | null;
 };
 
 export type NoticeHistoryInput = UpdateNotice | NoticeHistoryEntry;
@@ -60,6 +61,7 @@ type NormalizedEntry = {
   readonly notice: UpdateNotice;
   readonly folder: string | null;
   readonly repository: string | null;
+  readonly operation: string | null;
 };
 
 type ItemChainState = {
@@ -114,12 +116,14 @@ function normalizeInput(input: NoticeHistoryInput): NormalizedEntry {
       notice: input.notice,
       folder: normalizeOptionalText(input.folder),
       repository,
+      operation: normalizeOptionalText(input.operation),
     };
   }
   return {
     notice: input,
     folder: null,
     repository: repositoryFromCompareUrl(input.changesUrl),
+    operation: null,
   };
 }
 
@@ -130,7 +134,8 @@ function exactItemKey(entry: NormalizedEntry): string {
       "skill",
       entry.repository,
       entry.folder,
-      safeText(notice.name),
+      entry.operation,
+      entry.operation === null ? safeText(notice.name) : null,
     ]);
   }
   return JSON.stringify([
