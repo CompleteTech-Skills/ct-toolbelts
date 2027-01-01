@@ -165,6 +165,13 @@ const ENTRIES = [
 
 const ENTRY_BY_ID = new Map(ENTRIES.map((entry) => [entry.id, entry]));
 const ALL_IDS = ENTRIES.map((entry) => entry.id);
+const hasObservedVersions = (row) =>
+  ENTRIES.some(
+    (entry) =>
+      entry.kind === "grant" &&
+      entry.record.grant.observedVersions !== undefined &&
+      entry.matchesRow(row),
+  );
 
 function unescapeHtml(value) {
   return value
@@ -175,10 +182,19 @@ function unescapeHtml(value) {
     .replaceAll("&amp;", "&");
 }
 
-function renderedKeys(html) {
-  return [
-    ...html.matchAll(/<input type="hidden" name="key" value="([^"]*)">/g),
-  ].map((match) => unescapeHtml(match[1]));
+function renderedKeys(html, action = "trust-remove") {
+  const forms = [
+    ...html.matchAll(
+      /<form method="post" action="\/action">([\s\S]*?)<\/form>/g,
+    ),
+  ];
+  return forms
+    .filter(([, body]) => body.includes(`name="action" value="${action}"`))
+    .flatMap(([, body]) =>
+      [
+        ...body.matchAll(/<input type="hidden" name="key" value="([^"]*)">/g),
+      ].map((match) => unescapeHtml(match[1])),
+    );
 }
 
 function sectionText(html, heading) {
@@ -461,6 +477,11 @@ async function assertMatchesExpectedFixture(actualState, expectedState, label) {
     expectedRows.map((row) => row.key),
     `${label}: rendered keys differ`,
   );
+  assert.deepEqual(
+    renderedKeys(actualHtml, "trust-inspect"),
+    expectedRows.filter(hasObservedVersions).map((row) => row.key),
+    `${label}: rendered inspection keys differ`,
+  );
 
   for (const [group, heading, emptyText] of GROUPS) {
     const section = sectionText(actualHtml, heading);
@@ -499,6 +520,11 @@ async function reopenAndRemove(snapshot, entryId) {
     renderedKeys(pageHtml),
     currentRows.map((row) => row.key),
     `rendered keys drifted before removing ${entryId}`,
+  );
+  assert.deepEqual(
+    renderedKeys(pageHtml, "trust-inspect"),
+    currentRows.filter(hasObservedVersions).map((row) => row.key),
+    `rendered inspection keys drifted before removing ${entryId}`,
   );
 
   const target = currentRows.find(entry.matchesRow);
