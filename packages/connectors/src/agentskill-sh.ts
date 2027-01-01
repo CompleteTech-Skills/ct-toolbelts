@@ -155,7 +155,9 @@ export function createAgentskillShConnector(options: {
         ok: true,
         results,
         more: response.body.hasMore === true,
-        ...(typeof total === "number" && Number.isFinite(total) && total >= 0
+        ...(typeof total === "number" &&
+        Number.isSafeInteger(total) &&
+        total >= 0
           ? {
               total: {
                 count: total,
