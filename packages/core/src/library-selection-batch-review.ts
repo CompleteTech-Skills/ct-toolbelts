@@ -28,8 +28,23 @@ export async function reviewLibrarySelectionBatch(
     }));
   }
 
+  if (selected.length === 0) {
+    return [];
+  }
+
+  const byId = new Map<string, LibraryEntry>();
+  const byName = new Map<string, LibraryEntry>();
+  for (const entry of listing.entries) {
+    if (!byId.has(entry.id)) {
+      byId.set(entry.id, entry);
+    }
+    if (!byName.has(entry.name)) {
+      byName.set(entry.name, entry);
+    }
+  }
+
   return selected.map((selection) => {
-    const current = listing.entries.find((entry) => entry.id === selection.id);
+    const current = byId.get(selection.id);
     if (current) {
       const differences = {
         text: current.text !== selection.text,
@@ -46,9 +61,7 @@ export async function reviewLibrarySelectionBatch(
       };
     }
 
-    const alternative = listing.entries.find(
-      (entry) => entry.name === selection.name,
-    );
+    const alternative = byName.get(selection.name);
     return alternative
       ? { status: "alternative", alternative }
       : { status: "missing" };
