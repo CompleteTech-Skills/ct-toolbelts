@@ -36,9 +36,13 @@ export async function continueSourcePages<I extends { page?: number }, R>(
     signal?: AbortSignal;
   },
 ): Promise<SourcePageContinuationResult<R>> {
-  const sourceByName = new Map(
-    sources.map((source) => [source.source, source]),
-  );
+  const sourceByName = new Map<string, SearchSource<I, R>>();
+  for (const source of sources) {
+    if (sourceByName.has(source.source)) {
+      throw new RangeError("source names must be unique");
+    }
+    sourceByName.set(source.source, source);
+  }
   const progressSnapshot: SourcePageProgress<R>[] = [];
   const knownNames = new Set<string>();
   for (const progress of state.progress) {
@@ -72,10 +76,20 @@ export async function continueSourcePages<I extends { page?: number }, R>(
   const continuing = progressSnapshot.filter(
     ({ source, more }) => more && !alreadySkipped.has(source),
   );
+  const nextPages = continuing.map((progress) => {
+    const nextPage = progress.page + 1;
+    if (!Number.isSafeInteger(nextPage)) {
+      throw new RangeError("Next source page must be a safe integer.");
+    }
+    return {
+      progress,
+      nextPage,
+      source: sourceByName.get(progress.source)!,
+    };
+  });
   const next = await searchAllSources(
-    continuing.map((progress) => {
-      const source = sourceByName.get(progress.source)!;
-      const pageInput = { ...input, page: progress.page + 1 } as I;
+    nextPages.map(({ nextPage, source }) => {
+      const pageInput = { ...input, page: nextPage } as I;
       return {
         source: source.source,
         search: (_sharedInput: I, signal?: AbortSignal) =>
