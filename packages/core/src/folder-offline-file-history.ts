@@ -48,6 +48,25 @@ function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
   );
 }
 
+type ExecutableChangeIndex = {
+  only: Set<string>;
+  withByteChange: Set<string>;
+};
+
+function identityPairKey(
+  from: SkillFolderIdentity,
+  to: SkillFolderIdentity,
+): string {
+  return JSON.stringify([
+    from.repository,
+    from.folder,
+    from.commit,
+    to.repository,
+    to.folder,
+    to.commit,
+  ]);
+}
+
 /** Reports selected file bytes at each exact cached pin, preserving sequence positions. */
 export async function compareOfflineSkillFileHistory(
   options: CompareOfflineSkillFileHistoryOptions,
@@ -60,6 +79,33 @@ export async function compareOfflineSkillFileHistory(
     cacheRoot: options.cacheRoot,
     readSnapshotOnMiss: options.readSnapshotOnMiss,
   });
+  const executableIndexCache = new Map<
+    string,
+    Promise<ExecutableChangeIndex>
+  >();
+  const getExecutableChanges = (
+    from: SkillFolderIdentity,
+    to: SkillFolderIdentity,
+  ): Promise<ExecutableChangeIndex> => {
+    const key = identityPairKey(from, to);
+    let pending = executableIndexCache.get(key);
+    if (!pending) {
+      pending = compareCachedSkillFolderRevisions({
+        from,
+        to,
+        cacheRoot: options.cacheRoot,
+      }).then((diff) => {
+        if (!diff.complete)
+          throw new Error("Read observations must have complete cached pins");
+        return {
+          only: new Set(diff.executableOnly),
+          withByteChange: new Set(diff.executableChanged),
+        };
+      });
+      executableIndexCache.set(key, pending);
+    }
+    return pending;
+  };
   return Promise.all(
     options.paths.map(async (path, fileIndex) => {
       const observations = options.identities.map((identity, position) => {
@@ -105,15 +151,12 @@ export async function compareOfflineSkillFileHistory(
         }
         const before = previousRead;
         const byteChanged = !sameBytes(before.bytes!, after.bytes!);
-        const diff = await compareCachedSkillFolderRevisions({
-          from: before.identity,
-          to: after.identity,
-          cacheRoot: options.cacheRoot,
-        });
-        if (!diff.complete)
-          throw new Error("Read observations must have complete cached pins");
-        const executableOnly = diff.executableOnly.includes(path);
-        const executableChanged = diff.executableChanged.includes(path);
+        const executableIndex = await getExecutableChanges(
+          before.identity,
+          after.identity,
+        );
+        const executableOnly = executableIndex.only.has(path);
+        const executableChanged = executableIndex.withByteChange.has(path);
         if (byteChanged || executableOnly || executableChanged) {
           changes.push({
             fromPosition: before.position,
