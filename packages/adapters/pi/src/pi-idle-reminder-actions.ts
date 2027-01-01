@@ -27,6 +27,8 @@ export type PiIdleReminderOptions = Omit<
    * Mount in the Pi terminal only. A null screen dismisses the reminder.
    * If routing switches before an async mount or clear finishes, call
    * takeInput at the switch. First input to a screen also signals handoff.
+   * If a clear fails, call its takeInput when Pi regains input. It can
+   * only release the screen that owned input when the clear started.
    * While Pi owns input, pass chunks to observeTerminalInput, switching to
    * the new controller when the next session starts.
    */
@@ -75,42 +77,56 @@ const terminalPastes = new WeakMap<object, PasteState>();
 type PendingKey = {
   keyboard: PiIdleReminderScreen;
   buffer: string;
-  preceding?: "keys" | "mixed";
   timer?: ReturnType<typeof setTimeout>;
 };
 
 function screenKey(token: string): string {
   // Accept only presses (event 1 or omitted). The modifier field encodes
   // one plus a bit mask. Caps Lock and Num Lock do not make a shortcut.
-  const press = /^\x1b(\[|O)(\d*)(?:;(\d*)(?::1)?)?([ABu])$/u.exec(token);
+  const press = /^\x1b(\[|O)(\d*)(?:;(\d*)(?::1)?)?([ABZu])$/u.exec(token);
   if (!press) return token;
   const [, prefix, code, modifier, ending] = press;
   const flags = Number(modifier || 1) - 1;
-  if ((flags & (64 | 128)) !== flags) return token;
+  const locks = flags & (64 | 128);
+  const shift = flags === locks + 1;
+  if (flags !== locks && !shift) return token;
 
-  if (ending !== "u") {
-    // Both cursor key modes can report an explicit default parameter.
-    return code === "" || code === "1" ? `\x1b[${ending}` : token;
+  const defaultCode = code === "" || code === "1";
+  if (prefix === "[" && ending === "Z" && defaultCode) return "\x1b[Z";
+  if (prefix === "[" && ending === "u" && code === "9") {
+    return shift ? "\x1b[Z" : "\t";
   }
-  if (prefix === "[") {
+  if (shift) return token;
+
+  if (ending === "A" || ending === "B") {
+    // Both cursor key modes can report an explicit default parameter.
+    return defaultCode ? `\x1b[${ending}` : token;
+  }
+  if (prefix === "[" && ending === "u") {
     if (code === "27") return "\x1b";
-    if (code === "9") return "\t";
     if (code === "13") return "\r";
   }
   return token;
+}
+
+function matchingEnterRelease(press: string, release: string): boolean {
+  // The first token already decoded to Return. Its modifier defaults to 1.
+  const up = /^\x1b\[13;(\d*):3u$/u.exec(release);
+  if (!up) return false;
+  const down = /;(\d*)/u.exec(press);
+  return Number(up[1] || 1) === Number(down?.[1] || 1);
 }
 
 function createReminderInput(terminal: object) {
   const start = "\x1b[200~";
   const end = "\x1b[201~";
   const escape = "\x1b";
-  // Split C0 controls and DEL individually. Escape can start a sequence,
-  // and Return must stay standalone to prevent accidental submissions.
-  // Recognize CSI (including Linux console function keys) and SS3 keys
-  // independently of which ones the screen uses. Restrict CSI endings to
-  // keyboard codes so text after a prefix isn't read as a control command.
+  // Split C0 controls, Space and DEL individually, except for Escape in
+  // CSI and SS3 keys. Include Linux function keys and rxvt shifted cursors.
+  // Keep rxvt's lowercase endings separate from numeric paste prefixes so
+  // ordinary text interrupting a paste marker still dismisses the screen.
   const terminalKey =
-    /[\x00-\x1a\x1c-\x1f\x7f]|\x1b(?:\[\[[A-E]|\[[0-?]*[A-Z~u^$@]|O[0-?]*[A-Za-z])?/gu;
+    /[\x00-\x1a\x1c-\x20\x7f]|\x1b(?:\[\[[A-E]|\[[a-e]|\[[0-?]*[A-Z~u^$@]|O[0-?]*[A-Za-z])?/gu;
   const partialKey = /^\x1b(?:\[\[|(?:\[|O)[0-?]*)$/u;
 
   // Pi switches observers at session start. A screen still receiving input
@@ -136,7 +152,7 @@ function createReminderInput(terminal: object) {
     data: string,
   ) {
     if (route !== (paste.screen ?? paste.observer) || !data) return;
-    let key = pendingKey?.keyboard === keyboard ? pendingKey : undefined;
+    const key = pendingKey?.keyboard === keyboard ? pendingKey : undefined;
     detach();
     let remaining = (key?.buffer ?? paste.prefix) + data;
     if (
@@ -164,33 +180,27 @@ function createReminderInput(terminal: object) {
         keyboard.handleInput(escape);
         return;
       }
-      // Check boundaries on the original bytes. Splitting an encoded Enter
-      // after another key must not turn it into a standalone submission.
-      const standaloneReturn =
-        !key?.preceding && keys[0] === "\r" && tokens[0] === segment;
-      const mixed =
-        tokens.join("") !== segment ||
-        (keys.includes("\r") && !standaloneReturn);
       if (suffix) {
-        // Reassemble a standalone Return with its possible paste opener on
-        // this keyboard only. A confirmed opener will separate them again.
-        let preceding = key?.preceding;
-        if (mixed) preceding = "mixed";
-        else if (segment && !standaloneReturn) preceding ??= "keys";
-        pendingKey = {
-          keyboard,
-          buffer: standaloneReturn ? segment + suffix : suffix,
-          preceding,
-        };
+        // The partial key could be Enter, a release or a paste opener.
+        // Keep the entire segment on this keyboard until we know which.
+        pendingKey = { keyboard, buffer: segment + suffix };
         if (suffix === escape) {
           pendingKey.timer = setTimeout(() => keyboard.handleInput(escape), 30);
         }
-        if (standaloneReturn) return;
+        return;
       }
-      if (!segment || key?.preceding === "mixed") return;
       // Never extract a movement or Return from mixed text.
-      if (mixed) {
+      if (tokens.join("") !== segment) {
         keyboard.handleInput(segment);
+        return;
+      }
+      if (keys.includes("\r")) {
+        const singlePress =
+          keys[0] === "\r" &&
+          (tokens.length === 1 ||
+            (tokens.length === 2 &&
+              matchingEnterRelease(tokens[0], tokens[1])));
+        if (singlePress) keyboard.handleInput("\r");
         return;
       }
       for (const token of keys) keyboard.handleInput(token);
@@ -200,7 +210,6 @@ function createReminderInput(terminal: object) {
     let index;
     while ((index = remaining.indexOf(paste.marker)) >= 0) {
       if (paste.marker === start) forward(remaining.slice(0, index));
-      key = undefined;
       remaining = remaining.slice(index + paste.marker.length);
       paste.marker = paste.marker === start ? end : start;
     }
@@ -219,8 +228,16 @@ function createReminderInput(terminal: object) {
   return {
     handleInput,
     detach,
-    takeInput(route?: symbol) {
+    takeInput(route: symbol) {
       paste.screen = route;
+    },
+    clearHandoff() {
+      // Recovery can outlive both the clear and this session. Only release
+      // the captured route, even if another mount is already in progress.
+      const previous = paste.screen;
+      return () => {
+        if (paste.screen === previous) paste.screen = undefined;
+      };
     },
     observeTerminalInput(data: string) {
       handleInput(observer, null, data);
@@ -263,12 +280,18 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
       cancelled: Promise<void>;
       recheck: () => Promise<boolean>;
     } | null,
+    answer?: ActionValues,
   ): Promise<void> {
     const next = mount?.screen ?? null;
     const clearTarget = hostScreen;
-    const queued = changing;
-    if (queued) await new Promise<void>((resume) => waiting.push(resume));
+    const queued = changing
+      ? new Promise<void>((resume) => waiting.push(resume))
+      : undefined;
     changing = true;
+    // The answer callback can wait for this clear. Dispatch immediately
+    // after reserving it, before the host can dispose during unmount.
+    if (answer) void delivery.handleAnswer(answer).catch(report);
+    if (queued) await queued;
     try {
       // A queued replacement can be active before it owns input. Clear the
       // retired host screen before the replacement waits on eligibility.
@@ -287,12 +310,14 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
       // Keep the old input route through a pending or failed host change.
       // Only a handoff to the still-active mount ends its cancellation window.
       hostScreen = next;
-      const takeInput = () => {
-        if (handoff !== takeInput) return;
-        handoff = undefined;
-        input.takeInput(mount?.route);
-        if (next && active === next) pending = undefined;
-      };
+      const takeInput = mount
+        ? () => {
+            if (handoff !== takeInput) return;
+            handoff = undefined;
+            input.takeInput(mount.route);
+            if (active === next) pending = undefined;
+          }
+        : input.clearHandoff();
       handoff = takeInput;
       const update = onScreenChange(next, takeInput);
       if (update) await update;
@@ -322,9 +347,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
   function dismiss(values?: ActionValues): void {
     if (!active) return;
     retire();
-    // The host may dispose synchronously when it unmounts the screen.
-    if (values) void delivery.handleAnswer(values).catch(report);
-    void changeScreen(null).catch(report);
+    void changeScreen(null, values).catch(report);
   }
 
   const delivery = startReminderIdleDelivery({
