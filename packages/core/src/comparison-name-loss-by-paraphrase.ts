@@ -11,6 +11,8 @@ export type NameLossMethodComparison = {
   change: NameLossChange;
   original: StableTopFiveMethodResult;
   neutral: StableTopFiveMethodResult;
+  lostSharedIds: string[];
+  gainedSharedIds: string[];
   rankDelta: number | null;
   tokenDeltas: { original: number; paraphrase: number; total: number };
 };
@@ -56,10 +58,18 @@ function methodChange(
         : "unchanged";
   const originalTokenDelta = after.originalTokens - before.originalTokens;
   const paraphraseTokenDelta = after.paraphraseTokens - before.paraphraseTokens;
+  const beforeShared = new Set(before.sharedAcceptableIds);
+  const afterShared = new Set(after.sharedAcceptableIds);
   return {
     change,
     original: before,
     neutral: after,
+    lostSharedIds: before.sharedAcceptableIds.filter(
+      (id) => !afterShared.has(id),
+    ),
+    gainedSharedIds: after.sharedAcceptableIds.filter(
+      (id) => !beforeShared.has(id),
+    ),
     rankDelta:
       before.bestWorstCaseRank === null || after.bestWorstCaseRank === null
         ? null

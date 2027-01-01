@@ -137,6 +137,66 @@ test("two acceptable answers can exchange ranks without losing a shared answer",
   assert.equal(result.index.rankDelta, 0);
 });
 
+test("reports shared acceptable IDs lost and gained in a swap", async () => {
+  const pairs = [{ id: "swap", acceptable: ["a", "b"] }];
+  const original = await reportFor(pairs, {
+    index: {
+      "swap-original": answer(["a"]),
+      "swap-paraphrase": answer(["a"]),
+    },
+    plain: {
+      "swap-original": answer(["a"]),
+      "swap-paraphrase": answer(["a"]),
+    },
+  });
+  const neutral = await reportFor(pairs, {
+    index: {
+      "swap-original": answer(["b"]),
+      "swap-paraphrase": answer(["b"]),
+    },
+    plain: {
+      "swap-original": answer(["a"]),
+      "swap-paraphrase": answer(["a"]),
+    },
+  });
+
+  const result = compareNameLossByParaphrase(original, neutral).pairs[0];
+  assert.equal(result.index.change, "unchanged");
+  assert.deepEqual(result.index.lostSharedIds, ["a"]);
+  assert.deepEqual(result.index.gainedSharedIds, ["b"]);
+  assert.deepEqual(result.plain.lostSharedIds, []);
+  assert.deepEqual(result.plain.gainedSharedIds, []);
+});
+
+test("reports a partial loss while another shared acceptable ID remains", async () => {
+  const pairs = [{ id: "partial", acceptable: ["a", "b"] }];
+  const original = await reportFor(pairs, {
+    index: {
+      "partial-original": answer(["a", "b"]),
+      "partial-paraphrase": answer(["a", "b"]),
+    },
+    plain: {
+      "partial-original": answer(["a", "b"]),
+      "partial-paraphrase": answer(["a", "b"]),
+    },
+  });
+  const neutral = await reportFor(pairs, {
+    index: {
+      "partial-original": answer(["a"]),
+      "partial-paraphrase": answer(["a"]),
+    },
+    plain: {
+      "partial-original": answer(["a", "b"]),
+      "partial-paraphrase": answer(["a", "b"]),
+    },
+  });
+
+  const result = compareNameLossByParaphrase(original, neutral).pairs[0];
+  assert.equal(result.index.change, "unchanged");
+  assert.deepEqual(result.index.lostSharedIds, ["b"]);
+  assert.deepEqual(result.index.gainedSharedIds, []);
+});
+
 test("reports an index stable-answer regression and keeps incomplete pairs separate", async () => {
   const pairs = [
     { id: "regression", acceptable: ["a", "b"] },

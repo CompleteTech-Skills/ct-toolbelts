@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The comparison did not report shared acceptable IDs lost or gained when the shared-answer outcome stayed unchanged.",
+      "done": "Added lostSharedIds and gainedSharedIds to each method comparison using set differences. The targeted regression test verifies an ID swap and a partial loss, including unchanged outcome labels."
+    }
+  ],
+  "tests": "Passed: npm run format:check; npm run typecheck; node --experimental-strip-types --test test/comparison-name-loss-by-paraphrase.test.mjs (5 tests, 1 worker). The first test launch used the system Node and failed because it did not support --experimental-strip-types; rerunning with Node v24.24.0 passed. Exact pinned dependencies are not all available: yaml 2.8.1 (required 2.9.1), @types/node 22.19.0 (required 22.20.8), and ajv 8.20.0 (required 8.21.0). Type checking passed with the installed tools, but the exact-dependency typecheck gate is unverified. The full ./check result will be recorded after the commit.",
+  "left": []
+}
