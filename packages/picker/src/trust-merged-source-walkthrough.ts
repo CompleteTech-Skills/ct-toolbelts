@@ -10,6 +10,15 @@ import {
 } from "./trust-coverage-preview.ts";
 import type { ProposedTrustSelection } from "./trust-scope-review.ts";
 
+export type TrustMergedSourceSurvivalStatus =
+  "confirmed-alternative" | "sole-source-loss" | "unattributed";
+
+export type TrustMergedSourceOutcomeCounts = {
+  readonly confirmedAlternatives: number;
+  readonly soleSourceLosses: number;
+  readonly unattributed: number;
+};
+
 export type TrustMergedSourceWalkthroughItem = {
   readonly listing: TrustCoverageListing;
   readonly current: TrustCoverageEntry;
@@ -17,6 +26,7 @@ export type TrustMergedSourceWalkthroughItem = {
   readonly currentSources: readonly string[];
   readonly sourcesAfterRemoval: readonly string[];
   readonly survivingCopy: boolean;
+  readonly survivalStatus: TrustMergedSourceSurvivalStatus;
   readonly currentlyCoveredBySelectedSource: boolean;
   readonly coveredBySelectedSourceAfterRemoval: boolean;
   readonly paused: boolean;
@@ -37,6 +47,7 @@ export type TrustMergedSourceWalkthrough = {
     readonly paused: number;
     readonly unknownProvider: number;
   };
+  readonly outcomeCounts: TrustMergedSourceOutcomeCounts;
 };
 
 const SOURCE_SCOPE = "source";
@@ -86,6 +97,12 @@ export function trustMergedSourceWalkthrough(
       const sourcesAfterRemoval = Object.freeze([
         ...afterRemoval.listing.sources,
       ]);
+      const survivalStatus: TrustMergedSourceSurvivalStatus =
+        currentSources.length === 0
+          ? "unattributed"
+          : sourcesAfterRemoval.length > 0
+            ? "confirmed-alternative"
+            : "sole-source-loss";
       return Object.freeze({
         listing: current.listing,
         current,
@@ -95,6 +112,7 @@ export function trustMergedSourceWalkthrough(
         // Without source attribution, this removal cannot be said to remove a copy.
         survivingCopy:
           currentSources.length === 0 || sourcesAfterRemoval.length > 0,
+        survivalStatus,
         currentlyCoveredBySelectedSource: current.matchedSources.includes(
           proposal.subjectId,
         ),
@@ -105,6 +123,17 @@ export function trustMergedSourceWalkthrough(
       });
     }),
   );
+
+  const outcomeCounts: TrustMergedSourceOutcomeCounts = Object.freeze({
+    confirmedAlternatives: items.filter(
+      (item) => item.survivalStatus === "confirmed-alternative",
+    ).length,
+    soleSourceLosses: items.filter(
+      (item) => item.survivalStatus === "sole-source-loss",
+    ).length,
+    unattributed: items.filter((item) => item.survivalStatus === "unattributed")
+      .length,
+  });
 
   return Object.freeze({
     selectedSource: proposal.subjectId,
@@ -125,6 +154,7 @@ export function trustMergedSourceWalkthrough(
         (item) => item.providerIdentity === "unknown",
       ).length,
     }),
+    outcomeCounts,
   });
 }
 
@@ -132,9 +162,36 @@ function sourceList(sources: readonly string[]): string {
   return sources.length === 0 ? "none" : sources.map(cleanText).join(", ");
 }
 
+function survivalStatusLabel(status: TrustMergedSourceSurvivalStatus): string {
+  switch (status) {
+    case "confirmed-alternative":
+      return "Confirmed alternative source";
+    case "sole-source-loss":
+      return "Sole-source loss";
+    case "unattributed":
+      return "Unattributed (unknown outcome)";
+  }
+}
+
+function survivalStatusDetail(status: TrustMergedSourceSurvivalStatus): string {
+  switch (status) {
+    case "confirmed-alternative":
+      return "At least one attributed source remains after hypothetical removal.";
+    case "sole-source-loss":
+      return "No attributed source remains after hypothetical removal.";
+    case "unattributed":
+      return "No source attribution was supplied, so removal outcome is unknown and cannot be treated as a verified alternative.";
+  }
+}
+
+function plural(count: number, singular: string, pluralForm: string): string {
+  return count === 1 ? singular : pluralForm;
+}
+
 function renderItem(item: TrustMergedSourceWalkthroughItem): ViewNode {
   const badges = [
     item.survivingCopy ? "Surviving copy" : "No surviving copy",
+    survivalStatusLabel(item.survivalStatus),
     item.currentlyCoveredBySelectedSource
       ? "Currently covered by selected source"
       : "Not currently covered by selected source",
@@ -173,6 +230,7 @@ function renderItem(item: TrustMergedSourceWalkthroughItem): ViewNode {
       "Hypothetical source set after removal: ",
       sourceList(item.sourcesAfterRemoval),
     ),
+    el("p", {}, survivalStatusDetail(item.survivalStatus)),
     el(
       "p",
       {},
@@ -187,9 +245,11 @@ export function trustMergedSourceWalkthroughView(
   listings: readonly TrustCoverageListing[],
 ): PickerView {
   const result = trustMergedSourceWalkthrough(proposal, listings);
+  const { confirmedAlternatives, soleSourceLosses, unattributed } =
+    result.outcomeCounts;
   return {
     title: "Merged source trust walkthrough",
-    announcement: `Hypothetical review of removing ${cleanText(result.selectedSource)}. No trust has been saved.`,
+    announcement: `Hypothetical review of removing ${cleanText(result.selectedSource)}: ${confirmedAlternatives} confirmed ${plural(confirmedAlternatives, "alternative", "alternatives")}, ${soleSourceLosses} sole-source ${plural(soleSourceLosses, "loss", "losses")}, ${unattributed} unattributed (unknown). No trust has been saved.`,
     body: [
       el("h2", {}, "Merged source trust walkthrough"),
       el("p", {}, result.readOnlyNote),
@@ -204,6 +264,27 @@ export function trustMergedSourceWalkthroughView(
         "Current source set for each listing is shown beside the hypothetical result after removing the selected source.",
       ),
       el("p", {}, result.pausedNote),
+      el(
+        "section",
+        { "aria-label": "Removal outcome breakdown" },
+        el("h3", {}, "Removal outcome breakdown"),
+        el(
+          "ul",
+          {},
+          el(
+            "li",
+            {},
+            `Confirmed alternative sources: ${confirmedAlternatives}`,
+          ),
+          el("li", {}, `Sole-source losses: ${soleSourceLosses}`),
+          el("li", {}, `Unattributed (unknown outcome): ${unattributed}`),
+        ),
+        el(
+          "p",
+          {},
+          `Compatibility totals: ${result.counts.survivingCopies} surviving ${plural(result.counts.survivingCopies, "copy", "copies")} (includes unattributed rows), ${result.counts.withoutSurvivingCopy} without surviving copy.`,
+        ),
+      ),
       el("ul", {}, ...result.items.map(renderItem)),
     ],
   };
