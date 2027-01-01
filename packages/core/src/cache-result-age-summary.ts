@@ -43,7 +43,18 @@ export function summarizeCacheResultAges(
   if (!Number.isFinite(now))
     throw new RangeError("Current time must be finite.");
 
-  const grouped = new Map<string, CachePageAgeSummary[]>();
+  const grouped = new Map<
+    string,
+    {
+      pageCount: number;
+      successfulCount: number;
+      emptyCount: number;
+      skippedCount: number;
+      oldestFetchedAt: number | null;
+      newestFetchedAt: number | null;
+      timestampsComplete: boolean;
+    }
+  >();
   const pages: CachePageAgeSummary[] = [];
   for (const entry of entries) {
     if (
@@ -95,27 +106,53 @@ export function summarizeCacheResultAges(
       });
     }
     pages.push(page);
-    const sourcePages = grouped.get(entry.source) ?? [];
-    sourcePages.push(page);
-    grouped.set(entry.source, sourcePages);
+    let sourceSummary = grouped.get(entry.source);
+    if (sourceSummary === undefined) {
+      sourceSummary = {
+        pageCount: 0,
+        successfulCount: 0,
+        emptyCount: 0,
+        skippedCount: 0,
+        oldestFetchedAt: null,
+        newestFetchedAt: null,
+        timestampsComplete: true,
+      };
+      grouped.set(entry.source, sourceSummary);
+    }
+    sourceSummary.pageCount++;
+    if (page.outcome === "skipped") {
+      sourceSummary.skippedCount++;
+    } else {
+      sourceSummary.successfulCount++;
+      if (page.empty) sourceSummary.emptyCount++;
+      if (page.fetchedAt === null) {
+        sourceSummary.timestampsComplete = false;
+      } else {
+        sourceSummary.oldestFetchedAt =
+          sourceSummary.oldestFetchedAt === null
+            ? page.fetchedAt
+            : Math.min(sourceSummary.oldestFetchedAt, page.fetchedAt);
+        sourceSummary.newestFetchedAt =
+          sourceSummary.newestFetchedAt === null
+            ? page.fetchedAt
+            : Math.max(sourceSummary.newestFetchedAt, page.fetchedAt);
+      }
+    }
   }
 
   const sources = [...grouped]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([source, sourcePages]) => {
-      const successful = sourcePages.filter(
-        (page) => page.outcome === "success",
-      );
-      const times = successful.map((page) => page.fetchedAt);
-      const consistent = times.every((time): time is number => time !== null);
-      const oldest = consistent && times.length ? Math.min(...times) : null;
-      const newest = consistent && times.length ? Math.max(...times) : null;
+    .map(([source, sourceSummary]) => {
+      const timestampsComplete =
+        sourceSummary.timestampsComplete && sourceSummary.successfulCount > 0;
+      const oldest = timestampsComplete ? sourceSummary.oldestFetchedAt : null;
+      const newest = timestampsComplete ? sourceSummary.newestFetchedAt : null;
       return Object.freeze({
         source,
-        pageCount: sourcePages.length,
-        successfulCount: successful.length,
-        emptyCount: successful.filter((page) => page.empty).length,
-        skippedCount: sourcePages.length - successful.length,
+        pageCount: sourceSummary.pageCount,
+        successfulCount: sourceSummary.successfulCount,
+        emptyCount: sourceSummary.emptyCount,
+        skippedCount: sourceSummary.skippedCount,
         oldestFetchedAt: oldest,
         newestFetchedAt: newest,
         ageMs: oldest === null ? null : now - oldest,
