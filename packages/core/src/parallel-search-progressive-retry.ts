@@ -33,7 +33,7 @@ export async function retrySkippedSources<I, R>(
     if (!sourceNameSet.has(outcome.source) || outcomes.has(outcome.source)) {
       throw new RangeError("previous result must match original sources");
     }
-    outcomes.set(outcome.source, outcome);
+    outcomes.set(outcome.source, cloneOutcome(outcome));
   }
   if (outcomes.size !== sourceNames.length) {
     throw new RangeError("previous result must match original sources");
@@ -68,6 +68,16 @@ export async function retrySkippedSources<I, R>(
   return copyInSourceOrder(sourceNames, outcomes);
 }
 
+function cloneOutcome<R>(
+  outcome:
+    SearchAllResult<R>["found"][number] | SearchAllResult<R>["skipped"][number],
+): SearchAllResult<R>["found"][number] | SearchAllResult<R>["skipped"][number] {
+  if ("results" in outcome) {
+    return { ...outcome, results: [...outcome.results] };
+  }
+  return { ...outcome };
+}
+
 function copyInSourceOrder<R>(
   sourceNames: readonly string[],
   outcomes: ReadonlyMap<
@@ -81,10 +91,11 @@ function copyInSourceOrder<R>(
     const outcome = outcomes.get(source);
     if (!outcome)
       throw new RangeError("previous result must match original sources");
-    if ("results" in outcome) {
-      found.push({ ...outcome, results: [...outcome.results] });
+    const copy = cloneOutcome(outcome);
+    if ("results" in copy) {
+      found.push(copy);
     } else {
-      skipped.push({ ...outcome });
+      skipped.push(copy);
     }
   }
   return { found, skipped };

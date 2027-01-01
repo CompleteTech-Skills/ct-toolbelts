@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { isMalwareType } from "../packages/core/src/scan-overrides.ts";
 
 const crosswalk = await readFile(
   new URL("../docs/defensive-design.md", import.meta.url),
@@ -26,4 +27,33 @@ test("the malware override identity includes scanner and rule", () => {
     crosswalk,
     /A change to any part creates a new finding and pauses the item again/,
   );
+});
+
+test("every page gives the same rule for permanent overrides as the code", async () => {
+  // When this changes, change the pages below too.
+  for (const type of ["malware", "data-exfiltration", "secret", "anything"])
+    assert.equal(isMalwareType(type), true, type);
+  assert.equal(isMalwareType("prompt-injection"), false);
+
+  for (const page of [
+    "decisions",
+    "defensive-design",
+    "threat-model",
+    "user-guide",
+  ]) {
+    const text = await readFile(
+      new URL(`../docs/${page}.md`, import.meta.url),
+      "utf8",
+    );
+    assert.match(
+      text,
+      /prompt[- ]injection[^|\n]* every such finding|every prompt-injection finding/i,
+      page,
+    );
+    assert.doesNotMatch(
+      text,
+      /other (overrides?|override types|flag types)/i,
+      page,
+    );
+  }
 });
