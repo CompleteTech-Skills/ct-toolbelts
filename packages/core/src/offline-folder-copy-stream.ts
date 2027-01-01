@@ -79,6 +79,7 @@ export async function* streamOfflineSkillFolderFiles(
   }
 
   const { cacheRoot, readSnapshotOnMiss } = options;
+  const readCachedFile = options.readCachedFile ?? readFile;
   for (const [requestIndex, request] of options.requests.entries()) {
     const pinned = identityOf(request);
     const files = [...request.files];
@@ -110,7 +111,9 @@ export async function* streamOfflineSkillFolderFiles(
             status: "missing-file",
           });
         } else {
-          const bytes = await readFile(join(cached.path, ...path.split("/")));
+          const bytes = await readCachedFile(
+            join(cached.path, ...path.split("/")),
+          );
           batch.push({
             requestIndex,
             fileIndex,
