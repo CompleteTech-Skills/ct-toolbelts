@@ -22,6 +22,7 @@ export type OrganizationWarningNavigationOptions = {
   readonly filter?: OrganizationWarningFilter;
   readonly selectedLogin?: string | null;
   readonly previous?: OrganizationWarningNavigationState;
+  readonly autoSelect?: boolean;
 };
 
 const MODE_ACTION = "organization-warning-mode";
@@ -216,7 +217,7 @@ function makeState(
     selectedLogin = requested;
   } else if (previousLogin !== null && isVisible(previousLogin)) {
     selectedLogin = previousLogin;
-  } else if (visible.length > 0) {
+  } else if (options.autoSelect !== false && visible.length > 0) {
     const previousIndex = previousVisible.findIndex(
       (row) => normalizedLogin(row.login) === previousLogin,
     );
