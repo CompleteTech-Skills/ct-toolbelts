@@ -1,5 +1,5 @@
 import type { Category, IndexEntry, Task } from "./index-entry.ts";
-import { inferFields } from "./infer-fields.ts";
+import { inferFields, sameValue } from "./infer-fields.ts";
 
 export type InferenceAbbreviationPair = {
   id: string;
@@ -67,18 +67,6 @@ function canonical(value: unknown): string {
       .join(",")}}`;
   }
   return JSON.stringify(value) ?? "undefined";
-}
-
-function sameValue(actual: unknown, expected: unknown): boolean {
-  if (Array.isArray(actual) && Array.isArray(expected)) {
-    const left = actual.map(canonical).sort();
-    const right = expected.map(canonical).sort();
-    return (
-      left.length === right.length &&
-      left.every((value, i) => value === right[i])
-    );
-  }
-  return actual === expected;
 }
 
 const markedFields = [

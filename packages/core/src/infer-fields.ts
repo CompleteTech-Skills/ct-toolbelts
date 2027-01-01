@@ -620,15 +620,16 @@ export function sameValue(actual: unknown, expected: unknown): boolean {
       if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
       if (typeof value === "object" && value !== null)
         return `{${Object.entries(value)
-          .sort(([a], [b]) => a.localeCompare(b))
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
           .join(",")}}`;
       return JSON.stringify(value) ?? "undefined";
     };
-    return actual
-      .map(canonical)
-      .sort()
-      .every((value, index) => value === expected.map(canonical).sort()[index]);
+    const actualValues = actual.map(canonical).sort();
+    const expectedValues = expected.map(canonical).sort();
+    return actualValues.every(
+      (value, index) => value === expectedValues[index],
+    );
   }
   return actual === expected;
 }

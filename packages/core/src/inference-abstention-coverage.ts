@@ -1,5 +1,5 @@
 import type { Category, IndexEntry, Task } from "./index-entry.ts";
-import { inferFields } from "./infer-fields.ts";
+import { inferFields, sameValue } from "./infer-fields.ts";
 
 export type FieldReview<T> =
   | { status: "known"; value: T }
@@ -55,29 +55,6 @@ function emptyFieldReport(): InferenceAbstentionFieldReport {
     coverage: { answered: 0, eligible: 0, rate: null },
     accuracy: { correct: 0, total: 0, rate: null },
   };
-}
-
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (typeof value === "object" && value !== null) {
-    return `{${Object.entries(value)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "undefined";
-}
-
-function sameValue(actual: unknown, expected: unknown): boolean {
-  if (Array.isArray(actual) && Array.isArray(expected)) {
-    if (actual.length !== expected.length) return false;
-    const actualValues = actual.map(canonical).sort();
-    const expectedValues = expected.map(canonical).sort();
-    return actualValues.every(
-      (value, index) => value === expectedValues[index],
-    );
-  }
-  return actual === expected;
 }
 
 function checkReview(
