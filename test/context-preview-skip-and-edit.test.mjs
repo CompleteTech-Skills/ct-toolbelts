@@ -235,6 +235,10 @@ test("a report during the initial settings read waits for the flow and suppresse
   file.readGate = gate.promise;
   const suspending = controller.suspend(request(), ids, () => {});
   await Promise.resolve();
+  assert.equal(
+    controller.refresh(request({ key: { agent: "claude", model: key.model } })),
+    undefined,
+  );
   const updated = controller.refresh(
     request({ report: { totalWindow: 180_000, freeSpace: 8_000 } }),
   );
