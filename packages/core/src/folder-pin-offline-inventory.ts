@@ -29,11 +29,34 @@ export type OfflineFolderPinInventoryOptions = {
   onCacheOpen?: (identity: SkillFolderIdentity) => void;
 };
 
+function isFullCommit(commit: unknown): commit is string {
+  return (
+    typeof commit === "string" && /^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(commit)
+  );
+}
+
+function samePinIdentity(
+  candidate: SkillFolderIdentity,
+  pinned: SkillFolderIdentity,
+): boolean {
+  if (!isFullCommit(candidate.commit) || !isFullCommit(pinned.commit)) {
+    return false;
+  }
+  try {
+    return (
+      canonicalRepository(candidate.repository) ===
+        canonicalRepository(pinned.repository) &&
+      typeof candidate.folder === "string" &&
+      candidate.folder === pinned.folder &&
+      candidate.commit.toLowerCase() === pinned.commit.toLowerCase()
+    );
+  } catch {
+    return false;
+  }
+}
+
 function workKey(pin: SkillFolderIdentity): string {
-  if (
-    typeof pin.commit !== "string" ||
-    !/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(pin.commit)
-  ) {
+  if (!isFullCommit(pin.commit)) {
     return JSON.stringify(["raw", pin.repository, pin.folder, pin.commit]);
   }
   try {
@@ -46,6 +69,38 @@ function workKey(pin: SkillFolderIdentity): string {
   } catch {
     return JSON.stringify(["raw", pin.repository, pin.folder, pin.commit]);
   }
+}
+
+function captureResult(
+  result: OfflineFolderPinResult,
+  pin: SkillFolderIdentity,
+): OfflineFolderPinResult {
+  if (result.status === "available") {
+    const { folder } = result;
+    const identity: SkillFolderIdentity = {
+      repository: folder.identity.repository,
+      folder: folder.identity.folder,
+      commit: folder.identity.commit,
+    };
+    const path = folder.path;
+    const files = [...folder.files];
+    if (!samePinIdentity(identity, pin)) {
+      return {
+        status: "error",
+        error: new Error(
+          "Offline reader returned a folder identity that does not match the requested pin",
+        ),
+      };
+    }
+    return {
+      status: "available",
+      folder: { path, files, identity },
+    };
+  }
+  if (result.status === "missing") {
+    return { status: "missing" };
+  }
+  return { status: "error", error: result.error };
 }
 
 function cloneResult(result: OfflineFolderPinResult): OfflineFolderPinResult {
@@ -126,7 +181,7 @@ export async function inventoryOfflineFolderPins(
           },
         }).then((folder) => ({ status: "available" as const, folder }));
       }
-      return await shared;
+      return captureResult(await shared, pin);
     } catch (error) {
       return error === missing
         ? { status: "missing" }
