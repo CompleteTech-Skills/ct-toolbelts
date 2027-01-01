@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { beltApprovalView } from "../packages/picker/src/belt-approval.ts";
 import {
   beltReviewFlagChangesView,
   compareBeltReviewFlags,
@@ -163,21 +162,28 @@ test("successive regrouped reviews keep flags on stable items and questions uniq
     /\(moving-id\)[\s\S]*Added flags: Beta-only warning/,
   );
 
-  const approvalHtml = renderNodes(beltApprovalView(second, []).body);
-  const questionSet = approvalHtml.slice(
-    approvalHtml.indexOf("Items needing approval:"),
-  );
-  assert.match(approvalHtml, /Items needing approval: 3/);
-  assert.doesNotMatch(questionSet, /covered-skill|Previously checked/);
-  assert.equal(occurrences(questionSet, "shared-skill"), 2);
-  assert.equal(occurrences(questionSet, "versioned-skill"), 1);
-  assert.match(questionSet, /Trust: Unverified[\s\S]*Flags: Initial warning/);
-  assert.match(
-    questionSet,
-    /Trust: Community[\s\S]*Flags: Existing notice, Beta-only warning/,
-  );
-  assert.match(
-    questionSet,
-    /Version: v2\.4\.1[\s\S]*Trust: Verified[\s\S]*Flags: Pinned review/,
-  );
+  for (const comparisonHtml of [reassignmentHtml, flagsHtml]) {
+    const questionSet = comparisonHtml.slice(
+      comparisonHtml.indexOf("Items needing approval:"),
+    );
+    assert.match(questionSet, /Items needing approval: 3/);
+    assert.doesNotMatch(questionSet, /covered-skill|Previously checked/);
+    assert.equal(occurrences(questionSet, "shared-skill"), 2);
+    assert.equal(occurrences(questionSet, "versioned-skill"), 1);
+    assert.equal(occurrences(questionSet, "Initial warning"), 1);
+    assert.equal(
+      occurrences(questionSet, "Existing notice, Beta-only warning"),
+      1,
+    );
+    assert.equal(occurrences(questionSet, "Pinned review"), 1);
+    assert.match(questionSet, /Trust: Unverified[\s\S]*Flags: Initial warning/);
+    assert.match(
+      questionSet,
+      /Trust: Community[\s\S]*Flags: Existing notice, Beta-only warning/,
+    );
+    assert.match(
+      questionSet,
+      /Version: v2\.4\.1[\s\S]*Trust: Verified[\s\S]*Flags: Pinned review/,
+    );
+  }
 });
