@@ -1,5 +1,7 @@
 import {
   calculateLoadScore,
+  exactLoadScoreRaw,
+  type ExactLoadScoreRaw,
   type LoadItem,
   type LoadScore,
   type LoadScoreInput,
@@ -92,11 +94,59 @@ function crossedLevels(before: LoadScore, after: LoadScore): LoadScoreLevel[] {
     : LEVEL_ORDER.slice(end, start).reverse();
 }
 
-function scoreDiff(
-  fromScore: number | null,
-  toScore: number | null,
+function rationalToNumber(numerator: bigint, denominator: bigint): number {
+  if (numerator === 0n) return 0;
+  const negative = numerator < 0n;
+  const absNum = negative ? -numerator : numerator;
+
+  let exp = absNum.toString(2).length - denominator.toString(2).length;
+  const scaledLess =
+    exp >= 0
+      ? absNum < denominator << BigInt(exp)
+      : absNum << BigInt(-exp) < denominator;
+  if (scaledLess) exp -= 1;
+
+  if (exp > 1023) return negative ? -Infinity : Infinity;
+  if (exp < -1075) return 0;
+
+  const shift = exp >= -1022 ? exp - 52 : -1074;
+  const dividend = shift >= 0 ? absNum : absNum << BigInt(-shift);
+  const divisor = shift >= 0 ? denominator << BigInt(shift) : denominator;
+
+  let mantissa = dividend / divisor;
+  const twiceRemainder = (dividend % divisor) << 1n;
+  if (
+    twiceRemainder > divisor ||
+    (twiceRemainder === divisor && (mantissa & 1n) === 1n)
+  ) {
+    mantissa += 1n;
+  }
+
+  if (exp >= -1022 && mantissa === 1n << 53n) {
+    mantissa >>= 1n;
+    exp += 1;
+    if (exp > 1023) return negative ? -Infinity : Infinity;
+    const value = Number(mantissa) * 2 ** (exp - 52);
+    return negative ? -value : value;
+  }
+
+  if (mantissa === 0n) return 0;
+  const value = Number(mantissa) * 2 ** shift;
+  return negative ? -value : value;
+}
+
+function exactScoreDiff(
+  from: ExactLoadScoreRaw | null,
+  to: ExactLoadScoreRaw | null,
 ): number | null {
-  return fromScore === null || toScore === null ? null : toScore - fromScore;
+  if (from === null || to === null) return null;
+  if (from.denominator === to.denominator) {
+    return rationalToNumber(to.numerator - from.numerator, from.denominator);
+  }
+  return rationalToNumber(
+    to.numerator * from.denominator - from.numerator * to.denominator,
+    to.denominator * from.denominator,
+  );
 }
 
 /**
@@ -159,18 +209,25 @@ export function calculateFirstDefinitionCost(
     ...residentPin,
   };
 
-  const afterCountOnly = calculateLoadScore({
+  const afterCountOnlyInput: LoadScoreInput = {
     ...input,
     items: input.items.map((item, index) =>
       index === itemIndex ? afterCountOnlyItem : item,
     ),
-  });
-  const after = calculateLoadScore({
+  };
+  const afterInput: LoadScoreInput = {
     ...input,
     items: input.items.map((item, index) =>
       index === itemIndex ? afterItem : item,
     ),
-  });
+  };
+
+  const afterCountOnly = calculateLoadScore(afterCountOnlyInput);
+  const after = calculateLoadScore(afterInput);
+
+  const beforeExact = exactLoadScoreRaw(input);
+  const afterCountOnlyExact = exactLoadScoreRaw(afterCountOnlyInput);
+  const afterExact = exactLoadScoreRaw(afterInput);
 
   const itemCountDelta = after.itemCount - before.itemCount;
   const tokenDelta = fractionToNumber(
@@ -186,18 +243,18 @@ export function calculateFirstDefinitionCost(
     firstDisclosure: !wasPresent,
     itemCountDelta,
     tokenDelta,
-    rawScoreDelta: scoreDiff(before.rawScore, after.rawScore),
+    rawScoreDelta: exactScoreDiff(beforeExact, afterExact),
     countChange: {
       name: "item-count",
       delta: itemCountDelta,
-      scoreDelta: scoreDiff(before.rawScore, afterCountOnly.rawScore),
+      scoreDelta: exactScoreDiff(beforeExact, afterCountOnlyExact),
       fromScore: before.rawScore,
       toScore: afterCountOnly.rawScore,
     },
     tokenChange: {
       name: "tokens",
       delta: tokenDelta,
-      scoreDelta: scoreDiff(afterCountOnly.rawScore, after.rawScore),
+      scoreDelta: exactScoreDiff(afterCountOnlyExact, afterExact),
       fromScore: afterCountOnly.rawScore,
       toScore: after.rawScore,
     },

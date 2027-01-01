@@ -1,5 +1,7 @@
 import {
   calculateLoadScore,
+  exactLoadScoreRaw,
+  type ExactLoadScoreRaw,
   type LoadScore,
   type LoadScoreInput,
   type LoadScoreLevel,
@@ -44,12 +46,15 @@ function dimensions(input: LoadScoreInput, score: LoadScore): Dimensions {
   };
 }
 
-function scoreDimensions(value: Dimensions): LoadScore {
+function dimensionsInput(value: Dimensions): {
+  input: LoadScoreInput;
+  countAdjustment: -1 | 0;
+} {
   const countAdjustment =
     value.itemCount === 0 && value.tokensUsed > 0 ? -1 : 0;
   const residentCount = countAdjustment === -1 ? 1 : value.itemCount;
-  return calculateLoadScore(
-    {
+  return {
+    input: {
       items: [],
       residentCount,
       residentTokens: value.tokensUsed,
@@ -57,6 +62,60 @@ function scoreDimensions(value: Dimensions): LoadScore {
       multiplier: value.multiplier,
     },
     countAdjustment,
+  };
+}
+
+function rationalToNumber(numerator: bigint, denominator: bigint): number {
+  if (numerator === 0n) return 0;
+  const negative = numerator < 0n;
+  const absNum = negative ? -numerator : numerator;
+
+  let exp = absNum.toString(2).length - denominator.toString(2).length;
+  const scaledLess =
+    exp >= 0
+      ? absNum < denominator << BigInt(exp)
+      : absNum << BigInt(-exp) < denominator;
+  if (scaledLess) exp -= 1;
+
+  if (exp > 1023) return negative ? -Infinity : Infinity;
+  if (exp < -1075) return 0;
+
+  const shift = exp >= -1022 ? exp - 52 : -1074;
+  const dividend = shift >= 0 ? absNum : absNum << BigInt(-shift);
+  const divisor = shift >= 0 ? denominator << BigInt(shift) : denominator;
+
+  let mantissa = dividend / divisor;
+  const twiceRemainder = (dividend % divisor) << 1n;
+  if (
+    twiceRemainder > divisor ||
+    (twiceRemainder === divisor && (mantissa & 1n) === 1n)
+  ) {
+    mantissa += 1n;
+  }
+
+  if (exp >= -1022 && mantissa === 1n << 53n) {
+    mantissa >>= 1n;
+    exp += 1;
+    if (exp > 1023) return negative ? -Infinity : Infinity;
+    const value = Number(mantissa) * 2 ** (exp - 52);
+    return negative ? -value : value;
+  }
+
+  if (mantissa === 0n) return 0;
+  const value = Number(mantissa) * 2 ** shift;
+  return negative ? -value : value;
+}
+
+function exactScoreDelta(
+  from: ExactLoadScoreRaw,
+  to: ExactLoadScoreRaw,
+): number {
+  if (from.denominator === to.denominator) {
+    return rationalToNumber(to.numerator - from.numerator, from.denominator);
+  }
+  return rationalToNumber(
+    to.numerator * from.denominator - from.numerator * to.denominator,
+    to.denominator * from.denominator,
   );
 }
 
@@ -124,19 +183,36 @@ export function explainLoadScoreChange(
     "available-capacity",
     "multiplier",
   ];
+  const beforeExact = exactLoadScoreRaw(beforeInput);
+  const afterExact = exactLoadScoreRaw(afterInput);
+  if (beforeExact === null || afterExact === null) {
+    throw new Error("endpoint exact score unexpectedly became unavailable");
+  }
+
   let priorScore: number = beforeRawScore;
+  let priorExact: ExactLoadScoreRaw = beforeExact;
   const components = stages.map((stage, index) => {
-    const nextScore = scoreDimensions(stage).rawScore;
-    if (nextScore === null) {
+    let nextScore: number | null;
+    let nextExact: ExactLoadScoreRaw | null;
+    if (index === stages.length - 1) {
+      nextScore = afterRawScore;
+      nextExact = afterExact;
+    } else {
+      const { input, countAdjustment } = dimensionsInput(stage);
+      nextScore = calculateLoadScore(input, countAdjustment).rawScore;
+      nextExact = exactLoadScoreRaw(input, countAdjustment);
+    }
+    if (nextScore === null || nextExact === null) {
       throw new Error("intermediate score unexpectedly became unavailable");
     }
     const component = {
       name: names[index],
-      delta: nextScore - priorScore,
+      delta: exactScoreDelta(priorExact, nextExact),
       fromScore: priorScore,
       toScore: nextScore,
     };
     priorScore = nextScore;
+    priorExact = nextExact;
     return component;
   });
 
