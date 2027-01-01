@@ -1,5 +1,6 @@
 import {
   summarizeCacheResultAges,
+  type CachePageAgeSummary,
   type CacheResultAgeInput,
   type CacheResultAgeSummary,
 } from "./cache-result-age-summary.ts";
@@ -10,8 +11,20 @@ export type RetentionPolicyLike = Pick<SourcePolicy, "keepMs">;
 
 /** Input for explaining when repeated searches stop reusing each saved page. */
 export type CacheHitRefreshDueOptions = {
-  readonly entries: readonly CacheResultAgeInput[];
+  readonly entries: readonly (CacheResultAgeInput & {
+    readonly originalPolicy?: never;
+  })[];
   readonly originalPolicy: RetentionPolicyLike;
+  readonly currentPolicy: RetentionPolicyLike;
+  readonly now: () => number;
+};
+
+/** Omit the shared original policy when each entry carries its own. */
+export type PerPageRefreshDueOptions = {
+  readonly entries: readonly (CacheResultAgeInput & {
+    readonly originalPolicy: RetentionPolicyLike;
+  })[];
+  readonly originalPolicy?: never;
   readonly currentPolicy: RetentionPolicyLike;
   readonly now: () => number;
 };
@@ -44,23 +57,36 @@ export type CachePageRefreshReport = {
   readonly retryAt?: number;
 };
 
-/** Earliest group of still-reusable pages that expire at the same instant. */
-export type NextExpiryGroup = {
-  readonly expiresAt: number;
-  readonly remainingMs: number;
-  readonly pages: readonly CachePageRefreshReport[];
+type Retention = {
+  readonly originalKeepMs: number;
+  readonly effectiveKeepMs: number;
 };
 
-/** Combined age summary and expiry projection across supplied cache entries. */
-export type CacheHitRefreshDueReport = {
-  readonly now: number;
-  readonly originalKeepMs: number;
-  readonly currentKeepMs: number;
-  readonly effectiveKeepMs: number;
-  readonly summary: CacheResultAgeSummary;
-  readonly pages: readonly CachePageRefreshReport[];
-  readonly nextExpiry: NextExpiryGroup | null;
+/** Earliest group of still-reusable pages that expire at the same instant. */
+export type NextExpiryGroup<
+  Page extends CachePageRefreshReport = CachePageRefreshReport,
+> = {
+  readonly expiresAt: number;
+  readonly remainingMs: number;
+  readonly pages: readonly Page[];
 };
+
+type RefreshReport<Page extends CachePageRefreshReport> = {
+  readonly now: number;
+  readonly currentKeepMs: number;
+  readonly summary: CacheResultAgeSummary;
+  readonly pages: readonly Page[];
+  readonly nextExpiry: NextExpiryGroup<Page> | null;
+};
+
+/** With a shared original policy, both lifetimes apply to the entire report. */
+export type CacheHitRefreshDueReport = RefreshReport<CachePageRefreshReport> &
+  Retention;
+
+/** With individual policies, the original and effective lifetimes belong to each page. */
+export type PerPageRefreshDueReport = RefreshReport<
+  CachePageRefreshReport & Retention
+>;
 
 function readKeepMs(policy: unknown, label: string): number {
   if (typeof policy !== "object" || policy === null || Array.isArray(policy)) {
@@ -75,14 +101,39 @@ function readKeepMs(policy: unknown, label: string): number {
   return keepMs;
 }
 
+function nextExpiry<Page extends CachePageRefreshReport>(
+  pages: readonly Page[],
+  now: number,
+): NextExpiryGroup<Page> | null {
+  const reusable = pages.filter(
+    (page): page is Page & { expiresAt: number } =>
+      page.wouldReuse === true && page.expiresAt !== null,
+  );
+  if (reusable.length === 0) return null;
+  const earliest = Math.min(...reusable.map((page) => page.expiresAt));
+  return Object.freeze({
+    expiresAt: earliest,
+    remainingMs: earliest - now,
+    pages: Object.freeze(
+      reusable.filter((page) => page.expiresAt === earliest),
+    ),
+  });
+}
+
 /**
- * Combine the existing cache age summary with the original and current
- * retention policies and an injected clock to explain when repeated searches
- * stop reusing each saved page. Never accesses a cache or issues requests.
+ * Supply originalPolicy on each entry or once for the entire report.
+ * A longer current policy cannot extend the lifetime saved with a page.
+ * Never accesses a cache or issues requests.
  */
 export function explainCacheHitRefreshDue(
+  options: PerPageRefreshDueOptions,
+): PerPageRefreshDueReport;
+export function explainCacheHitRefreshDue(
   options: CacheHitRefreshDueOptions,
-): CacheHitRefreshDueReport {
+): CacheHitRefreshDueReport;
+export function explainCacheHitRefreshDue(
+  options: CacheHitRefreshDueOptions | PerPageRefreshDueOptions,
+): CacheHitRefreshDueReport | PerPageRefreshDueReport {
   if (
     typeof options !== "object" ||
     options === null ||
@@ -94,59 +145,54 @@ export function explainCacheHitRefreshDue(
     throw new TypeError("Clock function 'now' must be provided.");
   }
 
-  const originalKeepMs = readKeepMs(options.originalPolicy, "Original");
+  const { entries, originalPolicy } = options;
   const currentKeepMs = readKeepMs(options.currentPolicy, "Current");
+  function retention(policy: unknown, label: string): Retention {
+    const originalKeepMs = readKeepMs(policy, label);
+    return {
+      originalKeepMs,
+      effectiveKeepMs: Math.min(originalKeepMs, currentKeepMs),
+    };
+  }
+
+  const shared =
+    originalPolicy === undefined ? null : retention(originalPolicy, "Original");
   const now = options.now();
   if (typeof now !== "number" || !Number.isFinite(now)) {
     throw new RangeError("Current time must be finite.");
   }
 
-  const effectiveKeepMs = Math.min(originalKeepMs, currentKeepMs);
-  const limitingPolicy: LimitingRetentionPolicy =
-    originalKeepMs < currentKeepMs
-      ? "original"
-      : currentKeepMs < originalKeepMs
-        ? "current"
-        : "same";
+  const summary = summarizeCacheResultAges(entries, now);
 
-  const summary = summarizeCacheResultAges(options.entries, now);
-
-  const pages: CachePageRefreshReport[] = summary.pages.map((page) => {
-    if (page.outcome === "skipped") {
-      return Object.freeze({
+  function project(
+    page: CachePageAgeSummary,
+    { originalKeepMs, effectiveKeepMs }: Retention,
+  ): CachePageRefreshReport {
+    if (page.outcome === "skipped" || page.fetchedAt === null) {
+      const skipped = page.outcome === "skipped";
+      return {
         source: page.source,
         page: page.page,
         outcome: page.outcome,
-        status: "skipped",
-        empty: false,
-        fromCache: false,
-        fetchedAt: null,
-        ageMs: null,
-        expiresAt: null,
-        remainingMs: null,
-        wouldReuse: false,
-        limitingPolicy: null,
-        ...(page.retryAt === undefined ? {} : { retryAt: page.retryAt }),
-      });
-    }
-
-    if (page.fetchedAt === null) {
-      return Object.freeze({
-        source: page.source,
-        page: page.page,
-        outcome: page.outcome,
-        status: "missing-timestamp",
+        status: skipped ? "skipped" : "missing-timestamp",
         empty: page.empty,
         fromCache: page.fromCache,
         fetchedAt: null,
         ageMs: null,
         expiresAt: null,
         remainingMs: null,
-        wouldReuse: null,
+        wouldReuse: skipped ? false : null,
         limitingPolicy: null,
-      });
+        ...(page.retryAt === undefined ? {} : { retryAt: page.retryAt }),
+      };
     }
 
+    const limitingPolicy: LimitingRetentionPolicy =
+      originalKeepMs < currentKeepMs
+        ? "original"
+        : currentKeepMs < originalKeepMs
+          ? "current"
+          : "same";
     const expiresAt = page.fetchedAt + effectiveKeepMs;
     const wouldReuse = now < expiresAt;
     const remainingMs = wouldReuse ? expiresAt - now : 0;
@@ -156,7 +202,7 @@ export function explainCacheHitRefreshDue(
         : "cached-expired"
       : "fresh-noncached";
 
-    return Object.freeze({
+    return {
       source: page.source,
       page: page.page,
       outcome: page.outcome,
@@ -169,32 +215,42 @@ export function explainCacheHitRefreshDue(
       remainingMs,
       wouldReuse,
       limitingPolicy,
-    });
-  });
+    };
+  }
 
-  const reusable = pages.filter(
-    (page): page is CachePageRefreshReport & { expiresAt: number } =>
-      page.wouldReuse === true && page.expiresAt !== null,
-  );
-  let nextExpiry: NextExpiryGroup | null = null;
-  if (reusable.length > 0) {
-    const earliest = Math.min(...reusable.map((page) => page.expiresAt));
-    nextExpiry = Object.freeze({
-      expiresAt: earliest,
-      remainingMs: earliest - now,
-      pages: Object.freeze(
-        reusable.filter((page) => page.expiresAt === earliest),
-      ),
+  if (shared) {
+    if (entries.some((entry) => entry.originalPolicy !== undefined)) {
+      throw new TypeError(
+        "Supply originalPolicy either once or on each entry.",
+      );
+    }
+    const pages = summary.pages.map((page) =>
+      Object.freeze(project(page, shared)),
+    );
+    return Object.freeze({
+      now,
+      originalKeepMs: shared.originalKeepMs,
+      currentKeepMs,
+      effectiveKeepMs: shared.effectiveKeepMs,
+      summary,
+      pages: Object.freeze(pages),
+      nextExpiry: nextExpiry(pages, now),
     });
   }
 
+  // The age summary preserves input order, even for repeated source/page pairs.
+  const pages = summary.pages.map((page, index) => {
+    const limits = retention(
+      entries[index].originalPolicy,
+      `Original at index ${index}`,
+    );
+    return Object.freeze({ ...project(page, limits), ...limits });
+  });
   return Object.freeze({
     now,
-    originalKeepMs,
     currentKeepMs,
-    effectiveKeepMs,
     summary,
     pages: Object.freeze(pages),
-    nextExpiry,
+    nextExpiry: nextExpiry(pages, now),
   });
 }
