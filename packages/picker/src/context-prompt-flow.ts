@@ -271,6 +271,7 @@ type Prompt = {
   request: ContextPromptRequest;
   saved: ContextSizeAnswer;
   editId?: string;
+  firstAnswerPending: boolean;
   correction?: { problem: string; draft?: ContextSizeDraft };
   status: "open" | "closed" | "dismissed";
   writing: boolean;
@@ -370,6 +371,7 @@ export function createContextPromptFlow(
         request,
         saved,
         editId,
+        firstAnswerPending: editId === undefined && saved.state === "unasked",
         writing: false,
         status: show ? "open" : "closed",
       };
@@ -473,6 +475,7 @@ export function createContextPromptFlow(
       prompt.writing = false;
     }
     prompt.saved = answer;
+    if (firstAnswer) prompt.firstAnswerPending = false;
     prompt.status = "closed";
     prompt.editId = undefined;
     prompt.correction = undefined;
@@ -569,8 +572,7 @@ export function createContextPromptFlow(
       if (action === "cancel-context-size") return dismiss();
 
       const prompt = requireCurrent();
-      const firstAnswer =
-        prompt.saved.state === "unasked" && prompt.editId === undefined;
+      const firstAnswer = prompt.firstAnswerPending;
       if (refreshedAnswer) prompt.saved = copyAnswer(refreshedAnswer);
       if (prompt.saved.state !== "unasked") {
         // A refresh can discover a saved answer behind a first question.

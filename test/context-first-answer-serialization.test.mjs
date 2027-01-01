@@ -185,6 +185,39 @@ test("the suspended preview coordinator keeps an initial answer conditional", as
   assert.deepEqual(await store.get(key), { state: "skipped" });
 });
 
+test("a corrected invalid first answer stays conditional after a suspended refresh", async () => {
+  const file = memoryFile(undefined);
+  const store = openContextSizes(file);
+  const key = { agent: "codex", model: "model-a" };
+  const request = { key, report, personPresent: true };
+  const preview = createContextPromptReturnToPreview(store);
+  const other = createContextPromptFlow(store);
+  await preview.suspend(request, [], () => {});
+  await other.open(request);
+  await other.handle(input(key, "skip-context-size"));
+
+  const invalid = await preview.handle(
+    input(key, "save-context-size", 999),
+    request,
+  );
+  assert.equal(invalid.resumed, false);
+  assert.match(invalid.state.problem ?? "", /context size/i);
+  assert.ok(invalid.state.view?.editId);
+
+  const corrected = await preview.handle(
+    {
+      ...input(key, "save-context-size", 48_000),
+      editId: [invalid.state.view.editId],
+    },
+    request,
+  );
+  assert.equal(corrected.resumed, false);
+  assert.deepEqual(corrected.state.saved, { state: "skipped" });
+  assert.match(corrected.state.problem ?? "", /48000 tokens was not saved/);
+  assert.deepEqual(await store.get(key), { state: "skipped" });
+  assert.equal(file.replacements, 1);
+});
+
 test("first answers are independent by agent and model, and failed writes can retry", async () => {
   const file = memoryFile(undefined);
   const store = openContextSizes(file);
