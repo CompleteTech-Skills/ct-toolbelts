@@ -1009,6 +1009,7 @@ test("a skill that could not be checked can be allowed once, but not for good", 
         if (/search words/.test(text)) return "Yes, always";
         if (!/could not be checked/.test(text))
           return "Yes, and later updates too";
+        assert.doesNotMatch(text, /\.\./);
         offered = message.params.requestedSchema.properties.answer.enum;
         return answer;
       },
