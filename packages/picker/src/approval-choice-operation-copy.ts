@@ -89,6 +89,35 @@ function assertText(value: unknown, label: string): asserts value is string {
   }
 }
 
+function normalizeOperations(
+  rawOperations: unknown,
+): readonly ApprovalOperation[] {
+  if (!Array.isArray(rawOperations) || rawOperations.length === 0) {
+    throw new TypeError("Supply one or more valid approval operations");
+  }
+  const seen = new Set<ApprovalOperation>();
+  const dense: ApprovalOperation[] = [];
+  for (let index = 0; index < rawOperations.length; index += 1) {
+    if (!Object.hasOwn(rawOperations, index)) {
+      throw new TypeError("Supply one or more valid approval operations");
+    }
+    const op = rawOperations[index];
+    if (
+      typeof op !== "string" ||
+      !validOperations.has(op as ApprovalOperation)
+    ) {
+      throw new TypeError("Supply one or more valid approval operations");
+    }
+    const validOp = op as ApprovalOperation;
+    if (seen.has(validOp)) {
+      throw new TypeError("Approval operations must not contain duplicates");
+    }
+    seen.add(validOp);
+    dense.push(validOp);
+  }
+  return Object.freeze(dense);
+}
+
 function actionWording(
   operation: ApprovalOperation,
   decision: ApprovalDecision,
@@ -220,18 +249,27 @@ export function buildApprovalChoiceOperationCopy(
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
     throw new TypeError("Approval operation preview input must be an object");
   }
+  const rawTarget = input.target;
+  const rawOperations = input.operations;
   if (
-    input.target === null ||
-    typeof input.target !== "object" ||
-    Array.isArray(input.target)
+    rawTarget === null ||
+    typeof rawTarget !== "object" ||
+    Array.isArray(rawTarget)
   ) {
     throw new TypeError("Approval operation preview target must be an object");
   }
-  const choices = approvalChoices(input.target.scope);
-  assertText(input.target.subjectId, "subjectId");
-  assertText(input.target.subjectName, "subjectName");
-  const approvedVersion = input.target.approvedVersion ?? "1.0.0";
-  const nextVersion = input.target.nextVersion ?? "1.1.0";
+  const scope = rawTarget.scope;
+  const subjectId = rawTarget.subjectId;
+  const rawSubjectName = rawTarget.subjectName;
+  const approvedVersion = rawTarget.approvedVersion ?? "1.0.0";
+  const nextVersion = rawTarget.nextVersion ?? "1.1.0";
+  const rawItemId = rawTarget.itemId;
+
+  const choices = approvalChoices(scope);
+  assertText(subjectId, "subjectId");
+  assertText(rawSubjectName, "subjectName");
+  const subjectName = cleanText(rawSubjectName);
+  assertText(subjectName, "subjectName");
   assertText(approvedVersion, "approvedVersion");
   assertText(nextVersion, "nextVersion");
   if (cleanText(approvedVersion) !== approvedVersion) {
@@ -242,32 +280,22 @@ export function buildApprovalChoiceOperationCopy(
   }
   if (approvedVersion === nextVersion)
     throw new TypeError("Versions must differ");
-  if (
-    !Array.isArray(input.operations) ||
-    input.operations.length === 0 ||
-    input.operations.some((op) => !validOperations.has(op))
-  ) {
-    throw new TypeError("Supply one or more valid approval operations");
-  }
-  if (new Set(input.operations).size !== input.operations.length) {
-    throw new TypeError("Approval operations must not contain duplicates");
-  }
+  const operations = normalizeOperations(rawOperations);
   const itemId =
-    input.target.scope === "skill"
-      ? input.target.subjectId
-      : (input.target.itemId ?? `${input.target.scope}:example-item`);
+    scope === "skill" ? subjectId : (rawItemId ?? `${scope}:example-item`);
   assertText(itemId, "itemId");
-  const normalized = {
-    ...input,
-    target: {
-      ...input.target,
-      subjectName: cleanText(input.target.subjectName),
-      approvedVersion,
-      nextVersion,
-      itemId,
-    },
-    operations: Object.freeze([...input.operations]),
-  };
+  const normalizedTarget: ApprovalChoiceOperationCopyTarget = Object.freeze({
+    scope,
+    subjectId,
+    subjectName,
+    approvedVersion,
+    nextVersion,
+    itemId,
+  });
+  const normalized: ApprovalChoiceOperationCopyInput = Object.freeze({
+    target: normalizedTarget,
+    operations,
+  });
   const rows = choices.map((choice) => {
     const scenarios = scenarioDefinitions.map((definition) =>
       scenarioCopy(
@@ -275,9 +303,9 @@ export function buildApprovalChoiceOperationCopy(
         choice.setting,
         itemId,
         definition.id === "update"
-          ? { ...definition, version: normalized.target.nextVersion! }
+          ? { ...definition, version: nextVersion }
           : definition.id === "existing-version"
-            ? { ...definition, version: normalized.target.approvedVersion! }
+            ? { ...definition, version: approvedVersion }
             : definition,
       ),
     );
@@ -292,9 +320,9 @@ export function buildApprovalChoiceOperationCopy(
     });
   });
   return Object.freeze({
-    scope: input.target.scope,
-    subjectName: normalized.target.subjectName,
-    operations: normalized.operations,
+    scope,
+    subjectName,
+    operations,
     rows: Object.freeze(rows),
   });
 }
