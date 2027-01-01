@@ -1,4 +1,5 @@
-import { calculateLoadScore, type LoadScoreInput } from "./load-score.ts";
+import { type LoadScoreInput } from "./load-score.ts";
+import { prepareLoadScoreCapacity } from "./score-capacity-samples.ts";
 
 export const DEFAULT_WARNING_THRESHOLDS = [25, 50, 75] as const;
 
@@ -13,9 +14,9 @@ export type FirstWarningCapacity = {
 export function calculateFirstWarningCapacities(
   input: LoadScoreInput,
 ): FirstWarningCapacity[] {
-  const count = calculateLoadScore(input).itemCount;
-  const freeSpaceMode = input.freeContext !== undefined;
-  const hasCapacity = freeSpaceMode || input.totalContext !== undefined;
+  const prepared = prepareLoadScoreCapacity(input);
+  const count = prepared.current.itemCount;
+  const hasCapacity = prepared.hasCapacity;
   const results: FirstWarningCapacity[] = [];
 
   for (const threshold of DEFAULT_WARNING_THRESHOLDS) {
@@ -29,11 +30,7 @@ export function calculateFirstWarningCapacities(
     }
 
     const scoreAt = (capacity: number) => {
-      const scored = calculateLoadScore({
-        ...input,
-        totalContext: freeSpaceMode ? undefined : capacity,
-        freeContext: freeSpaceMode ? capacity : undefined,
-      });
+      const scored = prepared.scoreAt(capacity);
       return scored.display === "unknown" ? null : Number(scored.display);
     };
 

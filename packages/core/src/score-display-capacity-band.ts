@@ -1,4 +1,5 @@
-import { calculateLoadScore, type LoadScoreInput } from "./load-score.ts";
+import { type LoadScoreInput } from "./load-score.ts";
+import { prepareLoadScoreCapacity } from "./score-capacity-samples.ts";
 
 export type ScoreDisplayCapacityBand =
   | {
@@ -31,13 +32,11 @@ function displayTenths(display: string): bigint {
 export function calculateScoreDisplayCapacityBand(
   input: LoadScoreInput,
 ): ScoreDisplayCapacityBand {
-  const current = calculateLoadScore(input);
+  const prepared = prepareLoadScoreCapacity(input);
+  const current = prepared.current;
   if (current.display === "unknown") {
     return {
-      status:
-        input.totalContext === undefined && input.freeContext === undefined
-          ? "unknown-capacity"
-          : "no-whole-capacity",
+      status: prepared.hasCapacity ? "no-whole-capacity" : "unknown-capacity",
       display: current.display,
       lowerCapacity: null,
       upperCapacity: null,
@@ -46,11 +45,7 @@ export function calculateScoreDisplayCapacityBand(
 
   const target = displayTenths(current.display);
   const scoreAt = (capacity: number): string =>
-    calculateLoadScore({
-      ...input,
-      totalContext: input.freeContext === undefined ? capacity : undefined,
-      freeContext: input.freeContext === undefined ? undefined : capacity,
-    }).display;
+    prepared.scoreAt(capacity).display;
   const valueAt = (capacity: number): bigint =>
     displayTenths(scoreAt(capacity));
 
