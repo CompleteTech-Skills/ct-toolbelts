@@ -14,10 +14,7 @@ function attribute(node: ViewElement, name: string): string | true | undefined {
 
 function isBusy(node: ViewElement): boolean {
   const value = attribute(node, "aria-busy");
-  return (
-    value === true ||
-    (typeof value === "string" && value.trim().toLowerCase() === "true")
-  );
+  return typeof value === "string" && value.trim().toLowerCase() === "true";
 }
 
 function liveRole(node: ViewElement): string | undefined {

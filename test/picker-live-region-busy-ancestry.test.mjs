@@ -97,7 +97,7 @@ test("reports each active busy ancestor, including a live region's own flag", ()
   const problems = pickerLiveRegionBusyAncestry([
     el(
       "main",
-      { id: "picker", "aria-busy": true },
+      { id: "picker", "aria-busy": "true" },
       el(
         "section",
         { id: "warning-panel", "aria-busy": "true" },
@@ -124,6 +124,18 @@ test("reports each active busy ancestor, including a live region's own flag", ()
       busyAncestor: 'div#warning [aria-busy="true"]',
     },
   ]);
+});
+
+test("ignores bare boolean aria-busy attributes", () => {
+  const problems = pickerLiveRegionBusyAncestry([
+    el(
+      "section",
+      { id: "picker", "aria-busy": true },
+      el("p", { id: "status", role: "status" }, "Working."),
+    ),
+  ]);
+
+  assert.deepEqual(problems, []);
 });
 
 test("ignores siblings and cleared busy flags", () => {
