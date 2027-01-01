@@ -69,6 +69,17 @@ const expectation = (rows) => ({
   })),
 });
 
+async function readReplayPages(replay, pages) {
+  const results = [];
+  for (const [pageNumber] of pages) {
+    const result = await replay.connector.search(input(pageNumber));
+    assert.equal(result.ok, true);
+    results.push(...result.results);
+  }
+  replay.fetch.assertComplete();
+  return results;
+}
+
 test("replays score ownership across page relocation and retains duplicate identity uncertainty", async () => {
   const zero = listing("zero", [score(0)]);
   const absent = listing("absent", []);
@@ -86,9 +97,6 @@ test("replays score ownership across page relocation and retains duplicate ident
     [1, [third, absent, repeatedFirst]],
     [2, [zero, repeatedSecond]],
   ];
-  const savedResults = savedPages.flatMap(([, results]) => results);
-  const relocatedResults = relocatedPages.flatMap(([, results]) => results);
-
   const savedReplay = replayConnector(savedPages);
   const relocatedReplay = replayConnector(relocatedPages);
   const stableScoreReport = await assertReplayScoreContract(
@@ -102,16 +110,25 @@ test("replays score ownership across page relocation and retains duplicate ident
   assert.equal(stableScoreReport.passed, 2);
   assert.doesNotThrow(() => savedReplay.fetch.assertComplete());
 
+  const replayedSavedResults = await readReplayPages(
+    replayConnector(savedPages),
+    savedPages,
+  );
+  const replayedRelocatedResults = await readReplayPages(
+    relocatedReplay,
+    relocatedPages,
+  );
+
   const stableAssociations = compareConnectorReplayFieldAssociations(
-    page(savedResults),
-    page(relocatedResults),
+    page(replayedSavedResults),
+    page(replayedRelocatedResults),
   );
   assert.equal(stableAssociations.associationsMatch, true);
   assert.equal(stableAssociations.orderChanged, true);
 
   const relocation = compareConnectorReplayListingRelocation(
-    page(savedResults),
-    page(relocatedResults),
+    page(replayedSavedResults),
+    page(replayedRelocatedResults),
   );
   assert.equal(relocation.comparable, true);
   assert.deepEqual(
@@ -130,13 +147,13 @@ test("replays score ownership across page relocation and retains duplicate ident
   ]);
 
   const movedScorePages = [
-    [1, [listing("zero", [score(7)]), absent, repeatedFirst]],
-    [2, [listing("third", [score(0)]), repeatedSecond]],
+    [1, [listing("third", [score(0)]), absent, repeatedFirst]],
+    [2, [listing("zero", [score(7)]), repeatedSecond]],
   ];
   const movedScoreReplay = replayConnector(movedScorePages);
   const scoreReport = await checkReplayScoreContract(
     movedScoreReplay.connector,
-    savedPages.map(([pageNumber, rows]) => ({
+    relocatedPages.map(([pageNumber, rows]) => ({
       id: `moved-score-page-${pageNumber}`,
       input: input(pageNumber),
       expected: expectation(rows),
@@ -152,24 +169,17 @@ test("replays score ownership across page relocation and retains duplicate ident
       ],
     ),
     [
-      [1, zero.listingUrl, "scores[0].value"],
-      [2, third.listingUrl, "scores[0].value"],
+      [1, third.listingUrl, "scores[0].value"],
+      [2, zero.listingUrl, "scores[0].value"],
     ],
   );
   assert.doesNotThrow(() => movedScoreReplay.fetch.assertComplete());
 
-  const movedScoreResults = movedScorePages.flatMap(([, results]) => results);
-  const twoListingsExpected = [
-    listing("owner-a", [score(0)]),
-    listing("owner-b", [score(4)]),
-  ];
-  const twoListingsActual = [
-    listing("owner-a", [score(4)]),
-    listing("owner-b", [score(0)]),
-  ];
   const ownership = compareConnectorReplayFieldAssociations(
-    page(twoListingsExpected),
-    page(twoListingsActual),
+    page(replayedRelocatedResults),
+    page(
+      await readReplayPages(replayConnector(movedScorePages), movedScorePages),
+    ),
   );
   assert.equal(ownership.totals.expectedRows, ownership.totals.actualRows);
   assert.equal(ownership.hasCountMismatches, false);
@@ -179,8 +189,8 @@ test("replays score ownership across page relocation and retains duplicate ident
       differingFields,
     ]),
     [
-      [twoListingsExpected[0].listingUrl, ["scores"]],
-      [twoListingsExpected[1].listingUrl, ["scores"]],
+      [third.listingUrl, ["scores"]],
+      [zero.listingUrl, ["scores"]],
     ],
   );
 
