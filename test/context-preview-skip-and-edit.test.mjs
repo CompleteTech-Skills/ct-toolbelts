@@ -113,6 +113,80 @@ test("skip resumes the selected preview; a later explicit edit reuses it without
   assert.equal(file.writes, 2);
 });
 
+test("reusing the caller's request after a skip cannot redirect the edit or save", async () => {
+  const store = openContextSizes(memoryFile());
+  const controller = createContextPreviewSkipAndEdit(store);
+  const original = request({ key: { ...key } });
+  const resumed = [];
+  await controller.suspend(original, ids, (preview) => resumed.push(preview));
+  await controller.handle(skip());
+  original.key.model = "another-model";
+
+  const edit = await controller.edit();
+  assert.deepEqual(edit.key, key);
+  assert.deepEqual(edit.saved, { state: "skipped" });
+  const result = await controller.handle({
+    ...save(64_000),
+    editId: [edit.view.editId],
+  });
+  assert.equal(result.resumed, true);
+  assert.deepEqual(resumed[1].selectedItemIds, ids);
+  assert.deepEqual(resumed[1].state.key, key);
+  assert.deepEqual(await store.get(key), { state: "set", tokens: 64_000 });
+  assert.deepEqual(await store.get(original.key), { state: "unasked" });
+});
+
+test("suspend snapshots the report and load before the first settings read", async (t) => {
+  const file = memoryFile();
+  const read = t.mock.method(file, "read");
+  const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
+  const original = request({
+    phase: "mid-session",
+    change: {
+      type: "load",
+      items: [{ id: "skill:one", kind: "skill", tokens: 10 }],
+    },
+  });
+  const opening = controller.suspend(original, ["skill:one"], () => {});
+  original.report.totalWindow = 180_000;
+  original.change.items[0].id = "skill:other";
+
+  const state = await opening;
+  assert.equal(read.mock.callCount(), 1);
+  assert.equal(state.shouldPrompt, true);
+  assert.equal(state.report.totalWindow, null);
+  assert.equal(state.context.items[0].id, "skill:one");
+});
+
+test("matching updates retain the suspended key and snapshot each new report", async () => {
+  const controller = createContextPreviewSkipAndEdit(
+    openContextSizes(memoryFile()),
+  );
+  const original = request({ key: { ...key } });
+  await controller.suspend(original, ids, () => {});
+  const update = request({ key: { ...key } });
+  update.report.freeSpace = 8_000;
+  controller.refresh(update);
+  original.key.agent = "claude";
+  update.report.freeSpace = 7_000;
+  const edit = await controller.edit();
+  assert.deepEqual(edit.key, key);
+  assert.equal(edit.report.freeSpace, 8_000);
+
+  const reopening = controller.edit(update);
+  update.report.freeSpace = 6_000;
+  const reopened = await reopening;
+  assert.equal(reopened.report.freeSpace, 7_000);
+  const saving = controller.handle(
+    { ...save(64_000), editId: [reopened.view.editId] },
+    update,
+  );
+  update.report.freeSpace = 5_000;
+  const result = await saving;
+  assert.equal(result.resumed, true);
+  assert.equal(result.state.report.freeSpace, 6_000);
+});
+
 test("same display name on another agent cannot take over the suspended selection", async () => {
   const controller = createContextPreviewSkipAndEdit(
     openContextSizes(memoryFile()),

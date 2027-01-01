@@ -1,4 +1,5 @@
 import {
+  copyContextPromptRequest,
   createContextPromptFlow,
   withContextReport,
   withContextUpdate,
@@ -81,10 +82,11 @@ export function createContextPreviewSkipAndEdit(
   let preview: Preview | undefined;
 
   return {
-    async suspend(request, selectedItemIds, callback) {
+    async suspend(source, selectedItemIds, callback) {
+      const request = copyContextPromptRequest(source);
       const flow = createContextPromptFlow(store);
       const current: Preview = {
-        key: { ...request.key },
+        key: request.key,
         request,
         selectedItemIds: [...selectedItemIds],
         callback,
