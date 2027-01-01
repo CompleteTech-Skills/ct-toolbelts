@@ -5,6 +5,7 @@ import {
   createTrustRemovalScreen,
   TRUST_INSPECT_ACTION,
   TRUST_INSPECT_CANCEL_ACTION,
+  TRUST_REMOVE_ACTION,
 } from "../packages/picker/src/trust-removal-screen.ts";
 import { startPicker } from "../packages/picker/src/picker-server.ts";
 
@@ -197,7 +198,7 @@ test("rendered inspect and remove forms submit independently through the picker 
     );
   };
   const inspectForm = formFor(TRUST_INSPECT_ACTION);
-  const removeForm = formFor("trust-remove");
+  const removeForm = formFor(TRUST_REMOVE_ACTION);
   assert.equal(inspectForm.getAll("action").length, 1);
   assert.equal(inspectForm.getAll("key").length, 1);
   assert.equal(removeForm.getAll("action").length, 1);
