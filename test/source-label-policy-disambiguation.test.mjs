@@ -75,6 +75,17 @@ function viewHtml(list, waiting = []) {
   );
 }
 
+function proposalRow(html, sourceId) {
+  const rows = [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(
+    (match) => match[1],
+  );
+  const row = rows.find((candidate) =>
+    candidate.includes(`<code>${sourceId}</code>`),
+  );
+  assert.ok(row, `expected a proposal row for ${sourceId}`);
+  return row;
+}
+
 test("policy changes and name clarifications stay attached to source IDs", () => {
   const before = structuredClone(accepted);
   const units = compareSourceReviewPolicyUnits(accepted);
@@ -121,18 +132,23 @@ test("policy changes and name clarifications stay attached to source IDs", () =>
   );
 
   const proposals = viewHtml(accepted[0], accepted[1].sources);
-  assert.match(proposals, /catalog-a/);
+  const catalogAProposal = proposalRow(proposals, "catalog-a");
   assert.match(
-    proposals,
-    /Current active save results[\s\S]*?Not allowed[\s\S]*?Proposed save results[\s\S]*?Allowed/,
+    catalogAProposal,
+    /Current active save results<\/dt><dd>Not allowed<\/dd><dt>Proposed save results<\/dt><dd>Allowed<\/dd>/,
   );
   assert.match(
-    proposals,
-    /Current active daily limit[\s\S]*?20 per day[\s\S]*?Proposed daily limit[\s\S]*?20 per day/,
+    catalogAProposal,
+    /Current active daily limit<\/dt><dd>20 per day<\/dd><dt>Proposed daily limit<\/dt><dd>20 per day<\/dd>/,
+  );
+  const catalogBProposal = proposalRow(proposals, "catalog-b");
+  assert.match(
+    catalogBProposal,
+    /Current active save results<\/dt><dd>Allowed<\/dd><dt>Proposed save results<\/dt><dd>Allowed<\/dd>/,
   );
   assert.match(
-    proposals,
-    /<strong>Shared Catalog<\/strong> \(<code>catalog-b<\/code>\)[\s\S]*?Current active daily limit[\s\S]*?40 per day[\s\S]*?Proposed daily limit[\s\S]*?65 per day/,
+    catalogBProposal,
+    /Current active daily limit<\/dt><dd>40 per day<\/dd><dt>Proposed daily limit<\/dt><dd>65 per day<\/dd>/,
   );
 
   const swapped = viewHtml(accepted[1], accepted[2].sources);
