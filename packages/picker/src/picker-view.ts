@@ -494,7 +494,7 @@ function controlIdentity(node) {
   const targets = Array.from(
     form?.querySelectorAll?.('input[type="hidden"][name]') ?? [],
   )
-    .filter((input) => input.name !== "action")
+    .filter((input) => input.name !== "action" && input.name !== "offset")
     .map((input) => [String(input.name), String(input.value)]);
   const isButton = tag === "button" || (tag === "input" && ["button", "submit", "reset", "image"].includes(type));
   return {

@@ -243,6 +243,40 @@ test("a reused id with a different hidden action target falls back to the headin
   assert.deepEqual(fixture.focusCalls, ["heading"]);
 });
 
+test("a page button keeps focus when its hidden offset changes", async () => {
+  let fixture;
+  fixture = createFixture(async () => {
+    const form = new fixture.Form("filtered-results", { offset: "50" });
+    fixture.setControls({
+      "page-next": new fixture.Element({
+        id: "page-next",
+        tagName: "BUTTON",
+        type: "submit",
+        name: "direction",
+        value: "next",
+        form,
+      }),
+    });
+    return response(
+      '<form><input type="hidden" name="action" value="filtered-results"><input type="hidden" name="offset" value="50"><button id="page-next" name="direction" value="next">Next page</button></form>',
+    );
+  });
+  const oldForm = new fixture.Form("filtered-results", { offset: "25" });
+  fixture.document.activeElement = new fixture.Element({
+    id: "page-next",
+    tagName: "BUTTON",
+    type: "submit",
+    name: "direction",
+    value: "next",
+    form: oldForm,
+  });
+
+  await fixture.submit();
+
+  assert.equal(fixture.document.activeElement.id, "page-next");
+  assert.deepEqual(fixture.focusCalls, ["page-next"]);
+});
+
 test("a typed text field stays focused when its value changes and a replacement is enabled", async () => {
   let fixture;
   fixture = createFixture(async () => {
