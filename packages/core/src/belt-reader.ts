@@ -53,6 +53,14 @@ const fieldLocation = (field: string, fallback: number) =>
     : rootLocation(field, fallback));
 const rootFieldName = (field: string) =>
   /[.\[]/.test(field) ? JSON.stringify(field) : field;
+
+// Quote path syntax and reserved root markers within a mapping key. Its
+// children must also stay separate from real nested fields.
+function childPath(parent: string, key: string): string {
+  const segment = /^\$|[."\[]/.test(key) ? JSON.stringify(key) : key;
+  return parent === "$" ? segment : `${parent}.${segment}`;
+}
+
 function stringFix(field: string, rule: Record<string, any>, value: string) {
   let fix = "Use text matching the documented belt format.";
   if (field === "version")
@@ -236,9 +244,10 @@ function flow(raw: string, line: number, field: string): Located {
     while (/[ \t\n]/.test(raw[i] ?? "")) i++;
   };
   const lineAt = trackLines(raw, line);
-  const value = (path: string): unknown => {
+  const value = (path: string, fieldLine?: number): unknown => {
     ws();
-    locations.set(path, lineAt(i));
+    const valueLine = lineAt(i);
+    locations.set(path, fieldLine ?? valueLine);
     const c = raw[i];
     if (c === "[" || c === "{") {
       const array = c === "[";
@@ -252,6 +261,7 @@ function flow(raw: string, line: number, field: string): Located {
         if (array) list.push(value(`${path}[${list.length}]`));
         else {
           const start = i;
+          const keyLine = lineAt(start);
           let key: unknown;
           if (raw[i] === '"' || raw[i] === "'") key = quoted(path);
           else {
@@ -280,7 +290,7 @@ function flow(raw: string, line: number, field: string): Located {
             );
           ws();
           if (raw[i++] !== ":") throw 0;
-          const child = path === "$" ? key : `${path}.${key}`;
+          const child = childPath(path, key);
           if (Object.hasOwn(obj, key))
             fail(
               lineAt(i),
@@ -288,7 +298,7 @@ function flow(raw: string, line: number, field: string): Located {
               "Duplicate mapping key.",
               "Keep only one value for this key.",
             );
-          obj[key] = value(child);
+          obj[key] = value(child, keyLine);
         }
         ws();
         if (raw[i] === end) break;
@@ -305,12 +315,12 @@ function flow(raw: string, line: number, field: string): Located {
     if (!plain) throw 0;
     if (plain.includes("\n"))
       fail(
-        locations.get(path) ?? line,
+        valueLine,
         path,
         "Multiline scalars are not supported.",
         "Use a single-line scalar.",
       );
-    return scalar(plain, locations.get(path) ?? line, path, true).value;
+    return scalar(plain, valueLine, path, true).value;
   };
   const quoted = (path: string): string => {
     const startLine = lineAt(i);
@@ -444,23 +454,18 @@ export function parseBeltSource(text: string): Located {
       ) {
         const row = lines[pos++]!;
         const rest = row.text.slice(1).replace(/^ +/, "");
-        locations.set(`${field}[${out.length}]`, row.n);
+        const itemPath = `${field}[${out.length}]`;
+        locations.set(itemPath, row.n);
         if (!rest) {
           if (pos < lines.length && lines[pos]!.indent > indent)
-            out.push(
-              parseBlock(
-                lines[pos]!.indent,
-                `${field}[${out.length}]`,
-                depth + 1,
-              ).value,
-            );
+            out.push(parseBlock(lines[pos]!.indent, itemPath, depth + 1).value);
           else out.push(null);
           continue;
         }
         if (/^-(?:\s|$)/.test(rest))
           fail(
             row.n,
-            `${field}[${out.length}]`,
+            itemPath,
             "Nested sequence indicators are not supported.",
             "Use a flat list of scalar values.",
           );
@@ -468,18 +473,15 @@ export function parseBeltSource(text: string): Located {
         if (colon >= 0 && !rest.startsWith("[") && !rest.startsWith("{")) {
           const obj: Record<string, unknown> = {};
           const key = keyName(rest.slice(0, colon), row.n, field);
+          const firstPath = childPath(itemPath, key);
           let val = trimYaml(rest.slice(colon + 1));
-          locations.set(`${field}[${out.length}].${key}`, row.n);
+          locations.set(firstPath, row.n);
           const siblingIndent = row.indent + row.text.indexOf(rest);
           val = gatherFlow(val, row.n);
           obj[key] = val
-            ? scalar(val, row.n, `${field}[${out.length}].${key}`).value
+            ? scalar(val, row.n, firstPath).value
             : pos < lines.length && lines[pos]!.indent > indent
-              ? parseBlock(
-                  lines[pos]!.indent,
-                  `${field}[${out.length}].${key}`,
-                  depth + 1,
-                ).value
+              ? parseBlock(lines[pos]!.indent, firstPath, depth + 1).value
               : null;
           while (pos < lines.length && lines[pos]!.indent > indent) {
             const childIndent = lines[pos]!.indent;
@@ -502,34 +504,31 @@ export function parseBeltSource(text: string): Located {
               );
             pos++;
             const ck = keyName(child.text.slice(0, ci), child.n, field);
+            const path = childPath(itemPath, ck);
             if (Object.hasOwn(obj, ck))
               fail(
                 child.n,
-                `${field}[${out.length}].${ck}`,
+                path,
                 "Duplicate mapping key.",
                 "Keep only one value for this key.",
               );
             let cv = trimYaml(child.text.slice(ci + 1));
-            locations.set(`${field}[${out.length}].${ck}`, child.n);
+            locations.set(path, child.n);
             cv = gatherFlow(cv, child.n);
             obj[ck] = cv
-              ? scalar(cv, child.n, `${field}[${out.length}].${ck}`).value
+              ? scalar(cv, child.n, path).value
               : pos < lines.length &&
                   (lines[pos]!.indent > childIndent ||
                     (lines[pos]!.indent === childIndent &&
                       (lines[pos]!.text === "-" ||
                         lines[pos]!.text.startsWith("- "))))
-                ? parseBlock(
-                    lines[pos]!.indent,
-                    `${field}[${out.length}].${ck}`,
-                    depth + 1,
-                  ).value
+                ? parseBlock(lines[pos]!.indent, path, depth + 1).value
                 : null;
           }
           out.push(obj);
         } else {
           const valueText = gatherFlow(rest, row.n);
-          out.push(scalar(valueText, row.n, `${field}[${out.length}]`).value);
+          out.push(scalar(valueText, row.n, itemPath).value);
         }
       }
       return { value: out, line };
@@ -551,7 +550,7 @@ export function parseBeltSource(text: string): Located {
           "Write key: value on this line.",
         );
       const key = keyName(row.text.slice(0, colon), row.n, field);
-      const f = field === "$" ? rootFieldName(key) : `${field}.${key}`;
+      const f = childPath(field, key);
       locations.set(field === "$" ? `$root:${key}` : f, row.n);
       if (Object.hasOwn(out, key))
         fail(
@@ -616,7 +615,7 @@ function checkJsonKeys(source: string): void {
         if (source[i] !== '"') throw new Error("invalid JSON");
         const keyLine = lineAt(i);
         const key = readString();
-        const child = field === "$" ? rootFieldName(key) : `${field}.${key}`;
+        const child = childPath(field, key);
         if (keys.has(key))
           fail(
             keyLine,
@@ -788,7 +787,7 @@ function validate(
           line:
             field === "$"
               ? rootLocation(k, line)
-              : location(`${field}.${k}`, line),
+              : location(childPath(field, k), line),
           field: field === "$" ? rootFieldName(k) : `${field}.${k}`,
           message: "Unknown field.",
           fix: "Remove this field or use a field in the belt format.",

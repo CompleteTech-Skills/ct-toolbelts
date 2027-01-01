@@ -765,6 +765,139 @@ test("a moved found_on warning follows the README skill and its value", async ()
   assert.ok(html.includes(current.fix));
 });
 
+function yamlCopy(item) {
+  const text = [
+    "format_version: 1",
+    "name: site-review",
+    "version: 1.0.0",
+    "items:",
+    ...item,
+  ].join("\n");
+  return { ...entry([]), text };
+}
+
+for (const [key, item] of [
+  [
+    "tools[0].timeout",
+    [
+      "  - kind: tool",
+      "    server: alpha",
+      "    package: npm:alpha@1.0.0",
+      "    tools:",
+      "      - name: inspect",
+      `        fingerprint: sha256:${"a".repeat(64)}`,
+      "        timeout: 20",
+    ],
+  ],
+  [
+    "found_on[0]",
+    [
+      "  - kind: skill",
+      "    name: site-check",
+      "    repo: github.com/example-org/skills",
+      "    path: skills/site-check",
+      `    commit: ${"a".repeat(40)}`,
+      "    found_on:",
+      "      - Bad Site",
+    ],
+  ],
+]) {
+  test(`adding a literal ${key} does not move the nested YAML warning`, async () => {
+    const { changes, view } = await compareCopies(
+      yamlCopy(item),
+      yamlCopy([...item, `    "${key}": 10`]),
+    );
+    const field = `items[0].${key}`;
+    assert.deepEqual(changes.resolved, []);
+    assert.deepEqual(fields(changes.new), [field]);
+    assert.equal(changes.new[0].message, "Unknown field.");
+    assert.equal(changes.new[0].line, 12);
+    assert.equal(changes.continuing.length, 1);
+    const [{ previous, current }] = changes.continuing;
+    assert.equal(previous.field, field);
+    assert.equal(previous.line, 11);
+    assert.deepEqual(current, previous);
+    const html = renderUpdate(view).main;
+    assert.ok(html.includes(`Now at ${field}, line 11.`));
+    assert.ok(html.includes(`Now at ${field}, line 12.`));
+    assert.doesNotMatch(html, /Previously at/);
+  });
+}
+
+test("literal keys and their values cannot relocate the first tool in duplicate fixes", async () => {
+  const tool = `{name: inspect, fingerprint: sha256:${"b".repeat(64)}}`;
+  for (const [item, literal, first, second] of [
+    [
+      [
+        '  - "tools[0]": {name: extra}',
+        "    kind: tool",
+        "    server: alpha",
+        "    tools:",
+        `      - ${tool}`,
+        `      - ${tool}`,
+      ],
+      5,
+      9,
+      10,
+    ],
+    [
+      [
+        "  -",
+        "    kind: tool",
+        "    server: alpha",
+        `    tools: [${tool},`,
+        `      ${tool}]`,
+        '    "tools[0]":',
+        "      name: extra",
+      ],
+      10,
+      8,
+      9,
+    ],
+    [
+      [
+        "  - {kind: tool, server: alpha,",
+        `     tools: [${tool},`,
+        `       ${tool}],`,
+        '     "tools[0]":',
+        "       {name: extra}}",
+      ],
+      8,
+      6,
+      7,
+    ],
+  ]) {
+    const { problems } = readBelt(yamlCopy(item).text, "local");
+    assert.deepEqual(
+      problems.map(({ line }) => line),
+      [literal, second, second],
+    );
+    assert.ok(problems[1].fix.includes(`items[0].tools[0] (line ${first})`));
+    assert.ok(
+      problems[2].fix.includes(`items[0].tools[0].name (line ${first})`),
+    );
+  }
+});
+
+test("a literal root marker cannot redirect a warning into an unrelated items list", async () => {
+  const alpha = server("alpha", true);
+  const selected = entry([
+    { ...alpha, tools: [{ name: "inspect", fingerprint: "bad" }] },
+  ]);
+  const { changes } = await compareCopies(selected, {
+    ...selected,
+    text: JSON.stringify(
+      { ...JSON.parse(selected.text), $: { items: [alpha] } },
+      null,
+      2,
+    ),
+  });
+  assert.equal(changes.continuing.length, 1);
+  const [{ previous, current }] = changes.continuing;
+  assert.equal(previous.field, "items[0].tools[0].fingerprint");
+  assert.deepEqual(current, previous);
+});
+
 test("a literal found_on key stays with the skill while the site warning moves", async () => {
   const [skill, tools] = await mixedItems();
   const broken = { ...skill, "found_on[0]": "extra" };
@@ -781,6 +914,7 @@ test("a literal found_on key stays with the skill while the site warning moves",
   assert.equal(literal.current.field, "items[1].found_on[0]");
   assert.equal(site.previous.field, "items[0].found_on[0]");
   assert.equal(site.current.field, "items[1].found_on[1]");
+  assert.notEqual(literal.previous.line, site.previous.line);
 });
 
 test("different sites or skills cannot inherit a found_on warning", async () => {
@@ -816,6 +950,97 @@ test("a skill missing its path still tracks repeated sites within its own list",
   assert.equal(duplicate.current.field, "items[0].found_on[2]");
   assert.match(duplicate.current.fix, /items\[0\]\.found_on\[1\]/);
   assert.ok(renderUpdate(view).main.includes(duplicate.current.fix));
+});
+
+test("a skill missing its path moves past a server while its repeated sites move", async () => {
+  const [skill, tools] = await mixedItems();
+  const broken = { ...skill, path: undefined };
+  const { changes, view } = await compareCopies(
+    entry([
+      { ...broken, found_on: ["skills.sh", "skills.sh", "skillsmp"] },
+      tools,
+    ]),
+    entry([
+      tools,
+      { ...broken, found_on: ["skillsmp", "skills.sh", "skills.sh"] },
+    ]),
+  );
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  assert.deepEqual(
+    changes.continuing.map(({ previous, current }) => [
+      previous.field,
+      current.field,
+    ]),
+    [
+      ["items[0].path", "items[1].path"],
+      ["items[0].found_on[1]", "items[1].found_on[2]"],
+    ],
+  );
+  const { current } = changes.continuing[1];
+  assert.match(current.fix, /items\[1\]\.found_on\[1\]/);
+  assert.ok(renderUpdate(view).main.includes(current.fix));
+});
+
+test("an unnamed server moves with a reordered tool whose mapping keys also move", async () => {
+  const [skill, tools] = await mixedItems();
+  const [first, second] = tools.tools;
+  const unnamed = { ...tools, server: undefined };
+  const { changes } = await compareCopies(
+    entry([
+      { ...unnamed, tools: [{ ...first, fingerprint: "bad" }, second] },
+      skill,
+    ]),
+    entry([
+      skill,
+      { ...unnamed, tools: [second, { fingerprint: "bad", name: first.name }] },
+    ]),
+  );
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  assert.deepEqual(
+    changes.continuing.map(({ previous, current }) => [
+      previous.field,
+      current.field,
+    ]),
+    [
+      ["items[0].server", "items[1].server"],
+      ["items[0].tools[0].fingerprint", "items[1].tools[1].fingerprint"],
+    ],
+  );
+});
+
+test("exact incomplete skills match first and reordered sites retain their counts", async () => {
+  const [skill, tools] = await mixedItems();
+  const missingPath = (...found_on) => ({
+    ...skill,
+    path: undefined,
+    found_on,
+  });
+  const a = "skills.sh";
+  const b = "skillsmp";
+  const exact = missingPath(a, a, b);
+  const { changes } = await compareCopies(
+    entry([missingPath(a, b, b), exact, missingPath(a, b, a), tools]),
+    entry([tools, missingPath(b, a, a), exact]),
+  );
+  assert.deepEqual(fields(changes.resolved), [
+    "items[0].path",
+    "items[0].found_on[2]",
+  ]);
+  assert.deepEqual(changes.new, []);
+  assert.deepEqual(
+    changes.continuing.map(({ previous, current }) => [
+      previous.field,
+      current.field,
+    ]),
+    [
+      ["items[2].path", "items[1].path"],
+      ["items[2].found_on[2]", "items[1].found_on[2]"],
+      ["items[1].path", "items[2].path"],
+      ["items[1].found_on[1]", "items[2].found_on[1]"],
+    ],
+  );
 });
 
 test("a bad commit follows the README skill past the server and shows both locations", async () => {
@@ -1132,6 +1357,12 @@ test("a literal tools key stays with the server even when a tool has the same un
       fields(changes.continuing.map((pair) => pair.current)),
       expected,
     );
+    if ("timeout" in tool) {
+      const [literal, nested] = changes.continuing;
+      assert.equal(literal.previous.line, literal.current.line);
+      assert.ok(nested.previous.line < nested.current.line);
+      assert.ok(nested.current.line < literal.current.line);
+    }
     for (const { previous, current } of changes.continuing) {
       assert.equal(previous.field, "items[0].tools[0].timeout");
       assert.equal(current.message, "Unknown field.");

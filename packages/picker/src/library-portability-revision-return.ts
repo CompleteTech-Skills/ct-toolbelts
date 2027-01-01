@@ -146,7 +146,8 @@ type ListKey = [value: string, occurrence: number];
 type Member = {
   key: ListKey;
   valueKey: ListKey;
-  incomplete: boolean;
+  needsMatch: boolean;
+  reorderedKey?: string;
 };
 
 type Item = Member & {
@@ -169,19 +170,33 @@ function occurrenceCounter() {
   };
 }
 
+// Even invalid non-text entries can repeat. Match the reader's treatment
+// of mappings as independent of key order.
+function canonicalValue(value: unknown): string {
+  return JSON.stringify(value, (_, part: unknown) => {
+    if (!part || typeof part !== "object" || Array.isArray(part)) return part;
+    return Object.fromEntries(
+      Object.entries(part).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    );
+  });
+}
+
 function listKeys(values: unknown): ListKey[] {
   if (!Array.isArray(values)) return [];
   const nextKey = occurrenceCounter();
-  return values.map((value: unknown) => {
-    // Even invalid non-text entries can repeat. Match the reader's treatment
-    // of mappings as independent of key order.
-    const key = JSON.stringify(value, (_, part: unknown) => {
-      if (!part || typeof part !== "object" || Array.isArray(part)) return part;
-      return Object.fromEntries(
-        Object.entries(part).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-      );
-    });
-    return nextKey(key);
+  return values.map((value: unknown) => nextKey(canonicalValue(value)));
+}
+
+function reorderedItemKey(
+  item: object,
+  field: "found_on" | "tools",
+  children: ListKey[],
+) {
+  if (children.length < 2) return;
+  // Sort only this list's values. Keep repeats and every other item field.
+  return canonicalValue({
+    ...item,
+    [field]: children.map(([value]) => value).sort(),
   });
 }
 
@@ -194,7 +209,7 @@ function memberKeys(values: unknown[]) {
     return {
       key: incomplete ? [id, index] : nextKey(id),
       valueKey: valueKeys[index],
-      incomplete,
+      needsMatch: incomplete,
     };
   };
 }
@@ -228,39 +243,56 @@ function describeItems(items: unknown[]): Item[] {
         "repo" in item && usableIdentity(item.repo) ? item.repo : null;
       const path =
         "path" in item && usableIdentity(item.path) ? item.path : null;
-      return {
-        ...keys(index, "skill", repo, path),
-        server: null,
-        foundOn: "found_on" in item ? listKeys(item.found_on) : [],
-      };
+      const member = keys(index, "skill", repo, path);
+      const foundOn = "found_on" in item ? listKeys(item.found_on) : [];
+      if (member.needsMatch)
+        member.reorderedKey = reorderedItemKey(item, "found_on", foundOn);
+      return { ...member, server: null, foundOn };
     }
     const server =
       "server" in item && usableIdentity(item.server) ? item.server : null;
-    return {
-      ...keys(index, "tool", server),
-      server,
-      tools: describeTools(
-        "tools" in item && Array.isArray(item.tools) ? item.tools : [],
-      ),
-    };
+    const member = keys(index, "tool", server);
+    const tools = describeTools(
+      "tools" in item && Array.isArray(item.tools) ? item.tools : [],
+    );
+    if (member.needsMatch)
+      member.reorderedKey = reorderedItemKey(
+        item,
+        "tools",
+        tools.map((tool) => tool.valueKey),
+      );
+    return { ...member, server, tools };
   });
 }
 
-// Reserve exact matches before falling back to the same position and partial
-// identity. Short shared keys keep nested issues independent of the item size.
+// Reserve exact matches, then match reordered children. Unmatched members
+// retain their partial identity and position as a last resort.
 function pairIncomplete(previous: Member[], current: Member[]) {
-  const byValue = new Map<string, Member>();
-  for (const member of previous) {
-    if (member.incomplete) byValue.set(JSON.stringify(member.valueKey), member);
-  }
-  for (const [index, member] of current.entries()) {
-    if (!member.incomplete) continue;
-    const prior = byValue.get(JSON.stringify(member.valueKey));
-    if (prior) {
+  function reserve(keyOf: (member: Member) => string | undefined) {
+    const byValue = new Map<string, Member[]>();
+    // Pop in occurrence order, counting only members left in this pass.
+    for (let i = previous.length - 1; i >= 0; i--) {
+      const prior = previous[i];
+      if (!prior.needsMatch) continue;
+      const key = keyOf(prior);
+      if (key === undefined) continue;
+      const bucket = byValue.get(key) ?? [];
+      bucket.push(prior);
+      byValue.set(key, bucket);
+    }
+    for (const [index, member] of current.entries()) {
+      if (!member.needsMatch) continue;
+      const key = keyOf(member);
+      if (key === undefined) continue;
+      const prior = byValue.get(key)?.pop();
+      if (!prior) continue;
       prior.key = ["matched", index];
       member.key = prior.key;
+      prior.needsMatch = member.needsMatch = false;
     }
   }
+  reserve((member) => member.valueKey[0]);
+  reserve((member) => member.reorderedKey);
 }
 
 type Revision = {
