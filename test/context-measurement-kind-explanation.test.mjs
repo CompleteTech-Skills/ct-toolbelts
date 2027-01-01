@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  changeContext,
+  startContext,
+  toLoadScoreInput,
+} from "../packages/core/src/available-context.ts";
+import { calculateLoadScore } from "../packages/core/src/load-score.ts";
+import { explainContextRemeasurementDrift } from "../packages/core/src/context-remeasurement-drift.ts";
+import {
+  contextMeasurementKindExplanationView,
+  explainContextMeasurementKinds,
+} from "../packages/picker/src/context-measurement-kind-explanation.ts";
+import { renderNodes } from "../packages/picker/src/picker-view.ts";
+
+function measuredState(items, freeSpace = 20_000) {
+  const initial = startContext({
+    report: { totalWindow: 50_000, freeSpace: null },
+    userSetting: null,
+  });
+  const loaded = changeContext(
+    initial,
+    { type: "load", items },
+    {
+      phase: "mid-session",
+      report: { totalWindow: null, freeSpace },
+      userSetting: null,
+    },
+    items,
+  );
+  return loaded;
+}
+
+function driftFrom(state, nextFreeSpace, nextTotalWindow = null) {
+  return explainContextRemeasurementDrift({
+    previous: {
+      freeSpace: state.measurement.freeSpace,
+      totalWindow: null,
+      residentItems: state.measurement.residentItems,
+    },
+    next: { freeSpace: nextFreeSpace, totalWindow: nextTotalWindow },
+    currentVisibleItems: state.items
+      .filter(
+        (item) => item.kind !== "tool" || item.definitionInContext !== false,
+      )
+      .map(({ id, tokens }) => ({ id, tokens })),
+  });
+}
+
+test("equal net occupancy still labels a skill expansion and tool release separately", () => {
+  const before = measuredState([
+    { id: "skill-a", kind: "skill", tokens: 1000 },
+    { id: "tool-a", kind: "tool", tokens: 1000 },
+  ]);
+  const state = {
+    ...before,
+    items: [{ id: "skill-a", kind: "skill", tokens: 2000 }],
+  };
+  const drift = driftFrom(state, 20_000);
+  const explanation = explainContextMeasurementKinds(state, drift);
+
+  assert.equal(explanation.changes.expansions.skill, 1000);
+  assert.equal(explanation.changes.released.tool, 1000);
+  assert.equal(explanation.netOccupancyChange, 0);
+  assert.equal(drift.expectedFreeSpaceChange, 0);
+  const html = renderNodes(
+    contextMeasurementKindExplanationView(state, drift).body,
+  );
+  assert.match(html, /Skill expansions: \+1,000 tokens/);
+  assert.match(html, /Tool releases: −1,000 tokens/);
+  assert.match(html, /Unattributed change: 0 tokens/);
+});
+
+test("retained unload remains resident and a first definition lookup is a tool addition", () => {
+  const before = measuredState([
+    { id: "kept-skill", kind: "skill", tokens: 500 },
+    {
+      id: "looked-up-tool",
+      kind: "tool",
+      tokens: 0,
+      definitionInContext: false,
+    },
+  ]);
+  const afterRetainedUnload = changeContext(
+    before,
+    { type: "unload", ids: ["kept-skill"] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: null, freeSpace: 20_000 },
+      userSetting: null,
+    },
+  );
+  const state = {
+    ...afterRetainedUnload,
+    items: [
+      { id: "kept-skill", kind: "skill", tokens: 500 },
+      { id: "looked-up-tool", kind: "tool", tokens: 700 },
+    ],
+  };
+  const drift = driftFrom(state, 19_300);
+  const explanation = explainContextMeasurementKinds(state, drift);
+
+  assert.equal(explanation.changes.additions.tool, 700);
+  assert.equal(explanation.changes.released.skill, 0);
+  assert.equal(explanation.current.residentTokens, 1200);
+  assert.match(explanation.text, /Tool additions: \+700 tokens/);
+});
+
+test("estimated drift inputs stay labelled when their net change cancels", () => {
+  const before = measuredState([
+    { id: "estimated-skill", kind: "skill", tokens: 1000 },
+  ]);
+  const drift = explainContextRemeasurementDrift({
+    previous: {
+      freeSpace: 20_000,
+      totalWindow: null,
+      residentItems: [{ id: "estimated-skill", tokens: 1000, estimated: true }],
+    },
+    next: { freeSpace: 20_000, totalWindow: null },
+    currentVisibleItems: [
+      { id: "estimated-skill", tokens: 1200, estimated: true },
+    ],
+  });
+  const state = {
+    ...before,
+    items: [{ id: "estimated-skill", kind: "skill", tokens: 1200 }],
+  };
+  const explanation = explainContextMeasurementKinds(state, drift);
+
+  assert.equal(drift.expectedFreeSpaceChange, -200);
+  assert.equal(drift.unexplainedFreeSpaceChange, 200);
+  assert.match(explanation.text, /Estimate/);
+  assert.match(explanation.text, /estimated-skill/);
+  assert.match(explanation.text, /Unattributed change: \+200 tokens/);
+});
+
+test("missing next free-space reading stays unknown and rendering does not rescore or change capacity", () => {
+  const state = measuredState([{ id: "skill-a", kind: "skill", tokens: 900 }]);
+  const drift = driftFrom(state, null);
+  const beforeScore = calculateLoadScore(toLoadScoreInput(state));
+  const explanation = explainContextMeasurementKinds(state, drift);
+  const html = renderNodes(
+    contextMeasurementKindExplanationView(state, drift).body,
+  );
+  const afterScore = calculateLoadScore(toLoadScoreInput(state));
+
+  assert.equal(explanation.drift.status, "missing-next-measurement");
+  assert.equal(explanation.capacityTokens, beforeScore.contextCapacity);
+  assert.equal(afterScore.contextCapacity, beforeScore.contextCapacity);
+  assert.equal(afterScore.display, beforeScore.display);
+  assert.match(html, /Next free-space reading unavailable/);
+  assert.match(html, /conversation growth alone/i);
+  assert.doesNotMatch(html, /<form\b|<button\b|<input\b/i);
+});
