@@ -88,6 +88,28 @@ test("a retained skill and tool explain the level change without adding actions"
   assert.match(view.announcement, /skill guide, tool lookup/);
 });
 
+test("retained decimal token estimates match the scorer's decimal total", () => {
+  const snapshot = {
+    items: [
+      { ...skill, tokens: 47.7 },
+      { ...tool, tokens: 0.2 },
+    ],
+    totalContext: 1000,
+  };
+  const view = buildRetainedSessionScorePreview({
+    snapshot,
+    newSession: supported,
+  });
+  const text = renderNodes([view.body[0]]);
+
+  assert.equal(view.retainedTokens, 47.9);
+  assert.equal(view.retainedTokens, view.currentScore.tokensUsed);
+  assert.match(text, /estimated 47\.9 tokens/);
+  assert.match(view.announcement, /estimated 47\.9 tokens/);
+  assert.doesNotMatch(text, /47\.900000000000006/);
+  assert.doesNotMatch(view.announcement, /47\.900000000000006/);
+});
+
 test("excluding measured items keeps the original capacity and unlisted residents", () => {
   const snapshot = {
     freeContext: 400,

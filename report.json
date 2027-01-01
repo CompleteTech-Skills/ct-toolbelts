@@ -1,0 +1,14 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The retained preview adds decimal token estimates with binary floating-point arithmetic, so its total can disagree with the scorer.",
+      "done": "The preview now sums with addDecimalNumbers from the scorer. The regression test uses 47.7 and 0.2 tokens and checks the 47.9 field, preview text, announcement, and equality with the scorer total."
+    }
+  ],
+  "tests": "In repo/, node --experimental-strip-types --test --test-concurrency=1 test/retained-session-score-preview.test.mjs passed all 10 tests; npm run typecheck passed. The first targeted run failed because its assertion included the pre-existing retained-items section, which still has its own binary total; I narrowed the test to the new preview summary and announcement, then the targeted run passed. Prettier write completed. Installed Node was 24.24.0, TypeScript 5.9.3, and Prettier 3.10.3. The installed @types/node 22.19.0, ajv 8.20.0, and yaml 2.8.1 do not match the pinned 22.20.8, 8.21.0, and 2.9.1. ./check is pending.",
+  "left": [
+    "The pre-existing retained-items section can still show a binary floating-point total; it is outside this PR's confirmed change and review point.",
+    "CI should run with the exact pinned @types/node, ajv, and yaml versions, which are unavailable in this offline environment."
+  ]
+}

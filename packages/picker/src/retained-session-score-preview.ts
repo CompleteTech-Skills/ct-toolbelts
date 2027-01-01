@@ -1,4 +1,5 @@
 import {
+  addDecimalNumbers,
   calculateLoadScore,
   type LoadItem,
   type LoadScore,
@@ -123,7 +124,10 @@ export function buildRetainedSessionScorePreview({
       };
     }),
   );
-  const retainedTokens = retained.reduce((sum, item) => sum + item.tokens, 0);
+  const retainedTokens = retained.reduce(
+    (sum, item) => addDecimalNumbers(sum, item.tokens),
+    0,
+  );
   const summary = `Text from ${retained.length} unloaded ${retained.length === 1 ? "item" : "items"} still uses an estimated ${tokens(retainedTokens)}. Another unload cannot clear this text.`;
   const explanation = comparison(currentScore, withoutRetained);
   const preview = el(
