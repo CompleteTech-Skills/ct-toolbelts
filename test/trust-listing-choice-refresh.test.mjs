@@ -150,6 +150,21 @@ test("refresh leaves no source proposal when every listing fact is unresolved", 
   );
 });
 
+test("refresh reports every departed source when the current listing is empty", () => {
+  const previous = target([listing("skills.sh"), listing("skillsmp")]);
+  const result = refreshTrustListingChoice(previous, input([]), {
+    reviewId: ["review-7"],
+    scope: ["source"],
+    source: ["skills.sh"],
+  });
+
+  assert.deepEqual(result.target.sources, []);
+  assert.deepEqual(result.target.provider, { status: "unknown" });
+  assert.equal(result.selection.status, "invalid");
+  assert.match(result.message, /skills\.sh, skillsmp left/i);
+  assert.match(result.message, /no listing source.*verified/i);
+});
+
 test("duplicate provider labels do not transfer a proposal to a replacement identity", () => {
   const previous = target([listing("skills.sh")]);
   const replacement = facts({

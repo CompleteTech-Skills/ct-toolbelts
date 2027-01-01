@@ -79,6 +79,7 @@ export function trustTargetFromPublisher(
   const firstRepository = normalizeIdentity(first.repo);
   const firstCommit = normalizeIdentity(first.commit);
   const sources: string[] = [];
+  const seenSources = new Set<string>();
   let provider: TrustScopeReviewTarget["provider"] = { status: "unknown" };
   let providerAgrees = true;
 
@@ -93,9 +94,10 @@ export function trustTargetFromPublisher(
         "Trust target listings must identify the same repository, path, and revision",
       );
     }
-    if (sources.includes(listing.source)) {
+    if (seenSources.has(listing.source)) {
       throw new TypeError("Trust target listing sources must be distinct");
     }
+    seenSources.add(listing.source);
     const facts = listing.facts;
     const listingRepository = normalizeIdentity(listing.repo);
     const listingCommit = normalizeIdentity(listing.commit);

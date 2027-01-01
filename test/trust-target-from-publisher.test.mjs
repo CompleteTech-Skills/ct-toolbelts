@@ -226,6 +226,26 @@ test("rejects listings that mix a skill's repository, path, revision, or source 
   );
 });
 
+test("rejects duplicate source names even when the earlier listing is unverified", () => {
+  const unknownMembership = facts({
+    membership: {
+      status: "unknown",
+      repository: REPO,
+      commit: COMMIT,
+      cause: "offline",
+      reason: "unavailable",
+    },
+  });
+
+  assert.throws(
+    () =>
+      trustTargetFromPublisher(
+        input([listing("skills.sh", unknownMembership), listing("skills.sh")]),
+      ),
+    /sources must be distinct/,
+  );
+});
+
 test("rejects non-ASCII repository and commit identities before comparing listings", () => {
   assert.throws(
     () =>

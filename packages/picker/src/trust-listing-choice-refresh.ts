@@ -27,7 +27,18 @@ export function refreshTrustListingChoice(
   currentInput: TrustTargetFromPublisherInput,
   values: ActionValues,
 ): TrustListingChoiceRefresh {
-  const target = trustTargetFromPublisher(currentInput);
+  const target =
+    currentInput.listings.length === 0
+      ? Object.freeze({
+          reviewId: currentInput.reviewId,
+          skillId: currentInput.skillId,
+          skillName: currentInput.skillName,
+          repo: previous.repo,
+          path: previous.path,
+          provider: { status: "unknown" as const },
+          sources: Object.freeze([] as string[]),
+        })
+      : trustTargetFromPublisher(currentInput);
   const departedSources = previous.sources.filter(
     (source) => !target.sources.includes(source),
   );
