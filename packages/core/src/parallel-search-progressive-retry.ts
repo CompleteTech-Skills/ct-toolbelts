@@ -5,10 +5,11 @@ import {
   type StartTimer,
 } from "./parallel-search.ts";
 
-export type ProgressiveRetryOptions = {
+export type ProgressiveRetryOptions<I = unknown> = {
   timeLimitMs: number;
   startTimer?: StartTimer;
   signal?: AbortSignal;
+  copyInput?: (input: I) => I;
 };
 
 /** Retry a caller-selected subset of skipped sources from a completed search. */
@@ -17,7 +18,7 @@ export async function retrySkippedSources<I, R>(
   input: I,
   previous: SearchAllResult<R>,
   selectedSources: readonly string[],
-  options: ProgressiveRetryOptions,
+  options: ProgressiveRetryOptions<I>,
 ): Promise<SearchAllResult<R>> {
   const sourceNames = sources.map(({ source }) => source);
   const sourceNameSet = new Set(sourceNames);
@@ -39,6 +40,7 @@ export async function retrySkippedSources<I, R>(
     throw new RangeError("previous result must match original sources");
   }
 
+  const skippedNames = new Set(previous.skipped.map(({ source }) => source));
   const selected = new Set<string>();
   for (const name of selectedSources) {
     if (selected.has(name)) {
@@ -48,7 +50,7 @@ export async function retrySkippedSources<I, R>(
     if (!sourceNameSet.has(name)) {
       throw new RangeError("selected source must match an original source");
     }
-    if (!previous.skipped.some((entry) => entry.source === name)) {
+    if (!skippedNames.has(name)) {
       throw new RangeError(
         "selected source must be skipped in previous result",
       );
