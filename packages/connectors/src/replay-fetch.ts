@@ -112,8 +112,10 @@ export function createReplayFetch(
       : [];
   const exchanges = snapshotValue(sourceExchanges) as unknown[];
   const consumed = new Set<number>();
-  const indexes = new Map<string, number[]>();
+  let remaining = 0;
+  const indexes = new Map<string, { indexes: number[]; cursor: number }>();
   exchanges.forEach((candidate, index) => {
+    remaining += 1;
     if (
       typeof candidate !== "object" ||
       candidate === null ||
@@ -133,8 +135,8 @@ export function createReplayFetch(
     try {
       const key = canonicalUrl(String(request.url));
       const bucket = indexes.get(key);
-      if (bucket) bucket.push(index);
-      else indexes.set(key, [index]);
+      if (bucket) bucket.indexes.push(index);
+      else indexes.set(key, { indexes: [index], cursor: 0 });
     } catch {
       // Invalid fixture URLs remain in exchanges for completion accounting.
     }
@@ -148,17 +150,33 @@ export function createReplayFetch(
     } catch {
       throw new UnexpectedRequestError("Replay request URL is invalid.");
     }
-    const bucket = indexes.get(requested) ?? [];
-    const matchOffset = bucket.findIndex((index) => {
-      if (sequential && consumed.has(index)) return false;
-      const candidate = exchanges[index] as Record<string, unknown>;
-      const request = candidate.request;
-      return matchesRequestHeaders(
-        request as Record<string, unknown>,
-        init.headers,
-      );
-    });
-    const matchIndex = matchOffset === -1 ? -1 : bucket[matchOffset]!;
+    const bucket = indexes.get(requested);
+    let matchOffset = -1;
+    let matchIndex = -1;
+    if (bucket) {
+      let offset = sequential ? bucket.cursor : 0;
+      while (offset < bucket.indexes.length) {
+        const index = bucket.indexes[offset]!;
+        if (sequential && consumed.has(index)) {
+          if (offset === bucket.cursor) bucket.cursor = offset + 1;
+          offset += 1;
+          continue;
+        }
+        const candidate = exchanges[index] as Record<string, unknown>;
+        const request = candidate.request;
+        if (
+          matchesRequestHeaders(
+            request as Record<string, unknown>,
+            init.headers,
+          )
+        ) {
+          matchOffset = offset;
+          matchIndex = index;
+          break;
+        }
+        offset += 1;
+      }
+    }
     const exchange = matchIndex === -1 ? undefined : exchanges[matchIndex];
     if (
       !exchange ||
@@ -187,7 +205,20 @@ export function createReplayFetch(
         "Saved exchange has an invalid response text representation.",
       );
     }
-    if (sequential) consumed.add(matchIndex);
+    if (sequential) {
+      consumed.add(matchIndex);
+      remaining -= 1;
+      if (bucket && matchOffset === bucket.cursor) {
+        let cursor = matchOffset + 1;
+        while (
+          cursor < bucket.indexes.length &&
+          consumed.has(bucket.indexes[cursor]!)
+        ) {
+          cursor += 1;
+        }
+        bucket.cursor = cursor;
+      }
+    }
     const headers =
       typeof responseRecord.headers === "object" &&
       responseRecord.headers !== null
@@ -219,16 +250,14 @@ export function createReplayFetch(
         consumed.has(index) ? [] : [index + 1],
       );
     Object.defineProperties(fetch, {
-      remainingCount: { get: () => remainingPositions().length },
+      remainingCount: { get: () => remaining },
       remainingPositions: { get: remainingPositions },
       assertComplete: {
         value: () => {
-          const remaining = remainingPositions();
-          if (remaining.length > 0) {
-            throw new Error(
-              `Replay has unused fixture positions: ${remaining.join(", ")}.`,
-            );
-          }
+          if (remaining === 0) return;
+          throw new Error(
+            `Replay has unused fixture positions: ${remainingPositions().join(", ")}.`,
+          );
         },
       },
     });
