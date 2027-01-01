@@ -24,47 +24,48 @@ export type PartReleaseAttribution = {
 
 /**
  * Break down skill estimates from an event history without returning observed
- * text. Every step uses contextUsage on the matching prefix, so rounding and
- * replacement behaviour stay aligned with the existing estimate.
+ * text. Every step uses a single contextUsage trace, so rounding and
+ * replacement behaviour stay aligned with the existing estimate without
+ * replaying growing prefixes.
  */
 export function estimatePartReleaseAttribution(
   events: readonly SeenEvent[],
 ): PartReleaseAttribution[] {
-  // Validate the complete history up front, including histories with no text.
-  contextUsage({ events });
+  // Validate the complete history up front and compute one trace for all steps.
+  const { eventTrace } = contextUsage({ events, trace: true });
+  if (eventTrace === undefined) {
+    throw new Error("Missing context usage event trace");
+  }
 
   const output = new Map<string, PartReleaseAttribution>();
   const hasSummary = new Set<string>();
   const partsBySkill = new Map<string, Map<string, number>>();
-  const prefixes: SeenEvent[] = [];
 
-  for (let eventIndex = 0; eventIndex < events.length; eventIndex += 1) {
+  for (const checkpoint of eventTrace) {
+    if (checkpoint.kind !== "skill") continue;
+
+    const eventIndex = checkpoint.position;
     const event = events[eventIndex];
-    prefixes.push(event);
-    if (event.kind !== "skill") continue;
-
-    let result = output.get(event.name);
-    if (result === undefined) {
+    let result = output.get(checkpoint.name);
+    let parts = partsBySkill.get(checkpoint.name);
+    if (result === undefined || parts === undefined) {
       result = {
-        name: event.name,
+        name: checkpoint.name,
         initialSummaryTokens: 0,
         parts: {},
         unattributedTokens: 0,
         totalTokens: 0,
         steps: [],
       };
-      output.set(event.name, result);
-      partsBySkill.set(event.name, new Map());
+      parts = new Map();
+      output.set(checkpoint.name, result);
+      partsBySkill.set(checkpoint.name, parts);
     }
     if (event.text === undefined && event.event !== "instructions-read")
       continue;
 
-    const before = result.totalTokens;
-    const totalTokens =
-      contextUsage({ events: prefixes }).items.find(
-        (item) => item.kind === "skill" && item.name === event.name,
-      )?.tokens ?? 0;
-    const deltaTokens = totalTokens - before;
+    const deltaTokens = checkpoint.tokenDelta;
+    const totalTokens = checkpoint.afterTokens;
 
     if (event.text === undefined) {
       // A read without an observed body is still a zero-change read step.
@@ -72,18 +73,14 @@ export function estimatePartReleaseAttribution(
       // A snapshot may combine parts or clear them. File-level history is no
       // longer recoverable, so reset attribution to this unknown source.
       result.initialSummaryTokens = 0;
-      partsBySkill.set(event.name, new Map());
-      result.parts = {};
+      parts.clear();
       result.unattributedTokens = totalTokens;
-      hasSummary.add(event.name);
-    } else if (event.event === "loaded" && !hasSummary.has(event.name)) {
+      hasSummary.add(checkpoint.name);
+    } else if (event.event === "loaded" && !hasSummary.has(checkpoint.name)) {
       result.initialSummaryTokens += deltaTokens;
-      hasSummary.add(event.name);
+      hasSummary.add(checkpoint.name);
     } else if (event.part !== undefined) {
-      const parts = partsBySkill.get(event.name);
-      if (parts === undefined) throw new Error("Missing skill part totals");
       parts.set(event.part, (parts.get(event.part) ?? 0) + deltaTokens);
-      result.parts = Object.fromEntries(parts);
     } else {
       result.unattributedTokens += deltaTokens;
     }
@@ -95,6 +92,13 @@ export function estimatePartReleaseAttribution(
       deltaTokens,
       totalTokens,
     });
+  }
+
+  for (const [name, result] of output) {
+    const parts = partsBySkill.get(name);
+    if (parts !== undefined && parts.size > 0) {
+      result.parts = Object.fromEntries(parts);
+    }
   }
 
   return [...output.values()];
