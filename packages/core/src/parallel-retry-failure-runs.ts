@@ -31,76 +31,104 @@ type MutableStretch = {
   reasonRuns: MutableReasonRun[];
 };
 
+type SourceState = {
+  stretches: MutableStretch[];
+  active: MutableStretch | undefined;
+  lastFoundAttempt: number;
+  lastSkippedAttempt: number;
+};
+
+function getOrCreateState(
+  states: Map<string, SourceState>,
+  source: string,
+): SourceState {
+  let state = states.get(source);
+  if (!state) {
+    state = {
+      stretches: [],
+      active: undefined,
+      lastFoundAttempt: 0,
+      lastSkippedAttempt: 0,
+    };
+    states.set(source, state);
+  }
+  return state;
+}
+
 /** Projects ordered reports into uninterrupted skipped stretches per source. */
 export function summarizeParallelRetryFailureRuns<R>(
   attempts: readonly SearchAllResult<R>[],
 ): ParallelRetryFailureRuns[] {
-  const sources: string[] = [];
-  const knownSources = new Set<string>();
-  for (const attempt of attempts) {
-    for (const source of [
-      ...attempt.found.map(({ source }) => source),
-      ...attempt.skipped.map(({ source }) => source),
-    ]) {
-      if (knownSources.has(source)) continue;
-      knownSources.add(source);
-      sources.push(source);
+  const states = new Map<string, SourceState>();
+  const activeSources = new Set<SourceState>();
+
+  for (let index = 0; index < attempts.length; index += 1) {
+    const position = index + 1;
+    const attempt = attempts[index]!;
+
+    for (const entry of attempt.found) {
+      const state = getOrCreateState(states, entry.source);
+      state.lastFoundAttempt = position;
+    }
+
+    for (const entry of attempt.skipped) {
+      const state = getOrCreateState(states, entry.source);
+      if (state.lastSkippedAttempt === position) continue;
+      state.lastSkippedAttempt = position;
+
+      if (!state.active) {
+        state.active = {
+          firstAttempt: position,
+          lastAttempt: position,
+          endedBySuccess: false,
+          reasonRuns: [
+            {
+              reason: entry.reason,
+              firstAttempt: position,
+              lastAttempt: position,
+            },
+          ],
+        };
+        activeSources.add(state);
+        continue;
+      }
+
+      state.active.lastAttempt = position;
+      const lastReasonRun = state.active.reasonRuns.at(-1)!;
+      if (lastReasonRun.reason === entry.reason) {
+        lastReasonRun.lastAttempt = position;
+      } else {
+        state.active.reasonRuns.push({
+          reason: entry.reason,
+          firstAttempt: position,
+          lastAttempt: position,
+        });
+      }
+    }
+
+    for (const state of activeSources) {
+      if (state.lastSkippedAttempt === position) continue;
+      const active = state.active!;
+      active.endedBySuccess = state.lastFoundAttempt === position;
+      state.stretches.push(active);
+      state.active = undefined;
+      activeSources.delete(state);
     }
   }
 
-  return sources.flatMap((source) => {
-    const stretches: MutableStretch[] = [];
-    let active: MutableStretch | undefined;
+  for (const state of activeSources) {
+    const active = state.active!;
+    active.endedBySuccess = false;
+    state.stretches.push(active);
+    state.active = undefined;
+  }
+  activeSources.clear();
 
-    const finish = (endedBySuccess: boolean) => {
-      if (!active) return;
-      active.endedBySuccess = endedBySuccess;
-      stretches.push(active);
-      active = undefined;
-    };
-
-    attempts.forEach((attempt, index) => {
-      const position = index + 1;
-      const failure = attempt.skipped.find((entry) => entry.source === source);
-      if (failure) {
-        if (!active) {
-          active = {
-            firstAttempt: position,
-            lastAttempt: position,
-            endedBySuccess: false,
-            reasonRuns: [
-              {
-                reason: failure.reason,
-                firstAttempt: position,
-                lastAttempt: position,
-              },
-            ],
-          };
-          return;
-        }
-
-        active.lastAttempt = position;
-        const lastReasonRun = active.reasonRuns.at(-1)!;
-        if (lastReasonRun.reason === failure.reason) {
-          lastReasonRun.lastAttempt = position;
-        } else {
-          active.reasonRuns.push({
-            reason: failure.reason,
-            firstAttempt: position,
-            lastAttempt: position,
-          });
-        }
-        return;
-      }
-
-      if (attempt.found.some((entry) => entry.source === source)) {
-        finish(true);
-      } else {
-        finish(false);
-      }
-    });
-    finish(false);
-
-    return stretches.length === 0 ? [] : [{ source, stretches }];
-  });
+  const result: ParallelRetryFailureRuns[] = [];
+  for (const [source, state] of states) {
+    if (state.stretches.length > 0) {
+      result.push({ source, stretches: state.stretches });
+    }
+  }
+  return result;
 }
