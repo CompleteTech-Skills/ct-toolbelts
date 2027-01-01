@@ -260,6 +260,34 @@ function groupTools(belt: Belt | undefined): Map<string, ToolPinEntry[]> {
   return map;
 }
 
+type ExactMatchQueue = { indices: number[]; next: number };
+
+function exactMatchQueues<T>(
+  entries: readonly T[],
+  keyOf: (entry: T) => string,
+): Map<string, ExactMatchQueue> {
+  const queues = new Map<string, ExactMatchQueue>();
+  for (let index = 0; index < entries.length; index++) {
+    const key = keyOf(entries[index]!);
+    const queue = queues.get(key);
+    if (queue === undefined) queues.set(key, { indices: [index], next: 0 });
+    else queue.indices.push(index);
+  }
+  return queues;
+}
+
+function takeExactMatch(
+  queues: Map<string, ExactMatchQueue>,
+  key: string,
+): number | undefined {
+  const queue = queues.get(key);
+  if (queue === undefined || queue.next >= queue.indices.length)
+    return undefined;
+  const index = queue.indices[queue.next]!;
+  queue.next++;
+  return index;
+}
+
 function diffSkills(
   previousBelt: Belt | undefined,
   currentBelt: Belt | undefined,
@@ -279,11 +307,10 @@ function diffSkills(
     // Pair exact (repo, path, commit) matches first so reordering never reports drift.
     const unmatchedPrev: SkillPinEntry[] = [];
     const usedCurr = new Set<number>();
+    const exactQueues = exactMatchQueues(currList, (curr) => curr.commit);
     for (const prev of prevList) {
-      const matchIndex = currList.findIndex(
-        (curr, index) => !usedCurr.has(index) && curr.commit === prev.commit,
-      );
-      if (matchIndex !== -1) {
+      const matchIndex = takeExactMatch(exactQueues, prev.commit);
+      if (matchIndex !== undefined) {
         usedCurr.add(matchIndex);
       } else {
         unmatchedPrev.push(prev);
@@ -338,14 +365,19 @@ function diffTools(
     // Pair exact (server, name, fingerprint, origin) matches first.
     const unmatchedPrev: ToolPinEntry[] = [];
     const usedCurr = new Set<number>();
+    const exactQueues = exactMatchQueues(currList, (curr) =>
+      JSON.stringify([curr.fingerprint, curr.origin.package, curr.origin.url]),
+    );
     for (const prev of prevList) {
-      const matchIndex = currList.findIndex(
-        (curr, index) =>
-          !usedCurr.has(index) &&
-          curr.fingerprint === prev.fingerprint &&
-          originsEqual(curr.origin, prev.origin),
+      const matchIndex = takeExactMatch(
+        exactQueues,
+        JSON.stringify([
+          prev.fingerprint,
+          prev.origin.package,
+          prev.origin.url,
+        ]),
       );
-      if (matchIndex !== -1) {
+      if (matchIndex !== undefined) {
         usedCurr.add(matchIndex);
       } else {
         unmatchedPrev.push(prev);
