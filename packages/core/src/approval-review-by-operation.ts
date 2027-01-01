@@ -16,7 +16,7 @@ export interface ApprovalOperationReviewDecision {
   readonly requiresHumanApproval: boolean;
 }
 
-export interface ApprovalOperationReviewEntry {
+interface ApprovalOperationReviewMember {
   readonly kind: "skill" | "tool";
   readonly key: string;
   readonly itemId: string;
@@ -24,6 +24,9 @@ export interface ApprovalOperationReviewEntry {
   readonly path: string | null;
   readonly server: string | null;
   readonly name: string;
+}
+
+export interface ApprovalOperationReviewEntry extends ApprovalOperationReviewMember {
   readonly download: ApprovalOperationReviewDecision | null;
   readonly load: ApprovalOperationReviewDecision | null;
   readonly downloadQuestion: boolean | null;
@@ -38,6 +41,30 @@ export interface ApprovalOperationReviewEntry {
 
 export interface ApprovalOperationReview {
   readonly entries: readonly ApprovalOperationReviewEntry[];
+}
+
+export interface ApprovalOperationReviewRecord {
+  /** Zero-based position in the original array for this operation. */
+  readonly position: number;
+  readonly decision: ApprovalOperationReviewDecision;
+}
+
+export interface ApprovalOperationReviewSide {
+  readonly status: "absent" | "unique" | "ambiguous";
+  readonly records: readonly ApprovalOperationReviewRecord[];
+}
+
+export interface DetailedApprovalOperationReviewEntry extends ApprovalOperationReviewMember {
+  readonly download: ApprovalOperationReviewSide;
+  readonly load: ApprovalOperationReviewSide;
+  readonly downloadQuestion: boolean | null;
+  readonly loadQuestion: boolean | null;
+  /** Null unless both operations have exactly one decision. */
+  readonly versionMismatch: boolean | null;
+}
+
+export interface DetailedApprovalOperationReview {
+  readonly entries: readonly DetailedApprovalOperationReviewEntry[];
 }
 
 function exactNonblank(value: unknown): value is string {
@@ -82,50 +109,43 @@ function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-/** Pair decisions by member identity while keeping each operation independent. */
-export function compareApprovalReviewByOperation(
+function* pairDecisions(
   downloadDecisions: readonly MixedBeltDecision[],
   loadDecisions: readonly MixedBeltDecision[],
-): ApprovalOperationReview {
+) {
   if (!Array.isArray(downloadDecisions) || !Array.isArray(loadDecisions)) {
     throw new TypeError("Download and load decisions must be arrays.");
   }
 
-  const download = new Map<string, MixedBeltDecision[]>();
-  const load = new Map<string, MixedBeltDecision[]>();
-  for (const [decisions, target] of [
-    [downloadDecisions, download],
-    [loadDecisions, load],
+  const groups = new Map<
+    string,
+    {
+      download: ApprovalOperationReviewRecord[];
+      load: ApprovalOperationReviewRecord[];
+    }
+  >();
+  for (const [operation, decisions] of [
+    ["download", downloadDecisions],
+    ["load", loadDecisions],
   ] as const) {
-    for (const decision of decisions) {
+    for (const [position, decision] of decisions.entries()) {
       const key =
         decision && typeof decision === "object" ? identity(decision) : null;
       if (key === null) continue;
-      const matches = target.get(key) ?? [];
-      matches.push(decision);
-      target.set(key, matches);
+      const group = groups.get(key) ?? { download: [], load: [] };
+      group[operation].push({ position, decision });
+      groups.set(key, group);
     }
   }
 
-  const keys = [...new Set([...download.keys(), ...load.keys()])].sort(
-    compareText,
-  );
-  const entries: ApprovalOperationReviewEntry[] = [];
-  for (const key of keys) {
-    const downloads = download.get(key) ?? [];
-    const loads = load.get(key) ?? [];
-    // An ambiguous identity cannot be paired safely. Preserve it as a missing
-    // counterpart rather than choosing one of the duplicate decisions.
-    const d = downloads.length === 1 ? downloads[0] : null;
-    const l = loads.length === 1 ? loads[0] : null;
-    const base = d ?? l ?? downloads[0] ?? loads[0];
-    if (base === null) continue;
-    const downloadDecision = d === null ? null : snapshot(d);
-    const loadDecision = l === null ? null : snapshot(l);
-    const downloadQuestion = downloadDecision?.requiresHumanApproval ?? null;
-    const loadQuestion = loadDecision?.requiresHumanApproval ?? null;
-    entries.push(
-      Object.freeze({
+  for (const key of [...groups.keys()].sort(compareText)) {
+    const { download, load } = groups.get(key)!;
+    const d = download.length === 1 ? download[0].decision : null;
+    const l = load.length === 1 ? load[0].decision : null;
+    // The fallback supplies member labels only, never a decision for comparison.
+    const base = d ?? l ?? (download[0] ?? load[0]).decision;
+    yield {
+      member: {
         kind: base.kind,
         key,
         itemId: base.itemId,
@@ -133,20 +153,80 @@ export function compareApprovalReviewByOperation(
         path: base.path,
         server: base.server,
         name: base.name,
-        download: downloadDecision,
-        load: loadDecision,
+      },
+      download,
+      load,
+      downloadDecision: d,
+      loadDecision: l,
+      downloadQuestion: d?.requiresHumanApproval ?? null,
+      loadQuestion: l?.requiresHumanApproval ?? null,
+      versionMismatch: d && l ? d.version !== l.version : null,
+    };
+  }
+}
+
+function detailSide(
+  records: readonly ApprovalOperationReviewRecord[],
+): ApprovalOperationReviewSide {
+  return Object.freeze({
+    status:
+      records.length === 0
+        ? "absent"
+        : records.length === 1
+          ? "unique"
+          : "ambiguous",
+    records: Object.freeze(
+      records.map(({ position, decision }) =>
+        Object.freeze({ position, decision: snapshot(decision) }),
+      ),
+    ),
+  });
+}
+
+/** Retain every decision in input order. Even identical repeats are ambiguous. */
+export function compareApprovalReviewByOperationDetailed(
+  downloadDecisions: readonly MixedBeltDecision[],
+  loadDecisions: readonly MixedBeltDecision[],
+): DetailedApprovalOperationReview {
+  const entries: DetailedApprovalOperationReviewEntry[] = [];
+  for (const pair of pairDecisions(downloadDecisions, loadDecisions)) {
+    entries.push(
+      Object.freeze({
+        ...pair.member,
+        download: detailSide(pair.download),
+        load: detailSide(pair.load),
+        downloadQuestion: pair.downloadQuestion,
+        loadQuestion: pair.loadQuestion,
+        versionMismatch: pair.versionMismatch,
+      }),
+    );
+  }
+  return Object.freeze({ entries: Object.freeze(entries) });
+}
+
+/** The compact review treats absent and ambiguous decisions as missing. */
+export function compareApprovalReviewByOperation(
+  downloadDecisions: readonly MixedBeltDecision[],
+  loadDecisions: readonly MixedBeltDecision[],
+): ApprovalOperationReview {
+  const entries: ApprovalOperationReviewEntry[] = [];
+  for (const pair of pairDecisions(downloadDecisions, loadDecisions)) {
+    const { downloadDecision, loadDecision, downloadQuestion, loadQuestion } =
+      pair;
+    entries.push(
+      Object.freeze({
+        ...pair.member,
+        download: downloadDecision === null ? null : snapshot(downloadDecision),
+        load: loadDecision === null ? null : snapshot(loadDecision),
         downloadQuestion,
         loadQuestion,
         questionAtBoth: downloadQuestion === true && loadQuestion === true,
         questionOnlyAtDownload:
           downloadQuestion === true && loadQuestion === false,
         questionOnlyAtLoad: downloadQuestion === false && loadQuestion === true,
-        versionMismatch:
-          downloadDecision !== null &&
-          loadDecision !== null &&
-          downloadDecision.version !== loadDecision.version,
-        missingDownload: d === null,
-        missingLoad: l === null,
+        versionMismatch: pair.versionMismatch ?? false,
+        missingDownload: downloadDecision === null,
+        missingLoad: loadDecision === null,
       }),
     );
   }
