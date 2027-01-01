@@ -867,7 +867,7 @@ for (const action of ["Save", "Not sure"]) {
       state,
       values: cancel,
     });
-    const dismissed = flow.dismiss();
+    const dismissed = flow.dismiss(loadRequest(null, "other", 10));
     finish.resolve();
     const result = await pending;
     for (const refused of [cancelled.prompt, dismissed]) {
@@ -875,6 +875,8 @@ for (const action of ["Save", "Not sure"]) {
       assert.equal(refused.cancelled, undefined);
       assert.deepEqual(buttonValues(refused, "Cancel"), cancel);
     }
+    assert.deepEqual(dismissed.context.items, edit.context.items);
+    assert.deepEqual(result.prompt.context.items, edit.context.items);
     assert.equal(cancelled.applied, false);
     assert.equal(cancelled.state, state);
     assert.equal(result.applied, true);
@@ -1007,14 +1009,14 @@ for (const operation of ["open", "edit", "refresh after save"]) {
   });
 }
 
-function loadRequest(freeSpace = null) {
+function loadRequest(freeSpace = null, id = "one", tokens = 2_400) {
   return {
     ...request,
     phase: "mid-session",
     report: { totalWindow: null, freeSpace },
     change: {
       type: "load",
-      items: [{ id: "one", kind: "skill", tokens: 2_400 }],
+      items: [{ id, kind: "skill", tokens }],
     },
   };
 }
@@ -1027,6 +1029,136 @@ function assertMeasured(state) {
   assert.equal(score.display, "86.2");
   assert.equal(score.level, "strong-warning");
 }
+
+test("a standalone edit and Cancel keep the last measurement received during the read", async () => {
+  const { store, file, flow } = setup();
+  await store.set(key, 32_000);
+  const initial = await flow.open(loadRequest());
+  assert.equal(initial.freeSpaceLabel, "Free space: 29600 tokens (estimate)");
+  const pending = flow.edit();
+  flow.refresh(loadRequest(8_000));
+  const latest = loadRequest(7_000);
+  assertMeasured(flow.refresh(latest));
+  latest.report.freeSpace = 0;
+  const edit = await pending;
+  const cancelled = await flow.handle(buttonValues(edit, "Cancel"));
+  assert.equal(cancelled.cancelled, true);
+  assert.deepEqual(cancelled.saved, initial.saved);
+  assertMeasured(cancelled);
+  assertMeasured(edit);
+  assert.equal(file.writes, 1);
+});
+
+test("reopening the same load combines a new answer with a report received during the read", async () => {
+  const { store, flow } = setup();
+  await flow.open(loadRequest());
+  await store.skip(key);
+  const pending = flow.open(loadRequest());
+  assertMeasured(flow.refresh(loadRequest(7_000)));
+  const reopened = await pending;
+  assert.deepEqual(reopened.saved, { state: "skipped" });
+  assert.equal(reopened.view, null);
+  assertMeasured(reopened);
+});
+
+test("a refresh of the displayed load cannot replace a different load opening for the same pair", async () => {
+  const { store, flow } = setup();
+  await store.set(key, 32_000);
+  await flow.open(loadRequest());
+  const next = loadRequest(7_000, "two");
+  const pending = flow.edit(next);
+  flow.refresh(loadRequest(40_000));
+  const edit = await pending;
+  const cancelled = await flow.handle(buttonValues(edit, "Cancel"));
+  assert.deepEqual(cancelled.context.items, next.change.items);
+  assertMeasured(cancelled);
+});
+
+test("an unrelated refresh cannot displace the last report for a pending edit", async () => {
+  const { store, flow } = setup();
+  await store.skip(key);
+  await flow.open(loadRequest());
+  const pending = flow.edit(loadRequest());
+  flow.refresh(loadRequest(7_000));
+  flow.refresh(loadRequest(40_000, "other", 10));
+  const edit = await pending;
+  const cancelled = await flow.handle(buttonValues(edit, "Cancel"));
+  assert.deepEqual(cancelled.context.items, loadRequest().change.items);
+  assertMeasured(cancelled);
+});
+
+test("a mid-session measurement during a standalone edit read supersedes the start estimate", async () => {
+  const { store, flow } = setup();
+  await store.set(key, 32_000);
+  await flow.open({ ...request, phase: "start" });
+  const pending = flow.edit();
+  flow.refresh(measuredRequest());
+  const edit = await pending;
+  const cancelled = await flow.handle(buttonValues(edit, "Cancel"));
+  assert.equal(cancelled.freeSpaceLabel, "Free space: 7000 tokens");
+  assert.equal(cancelled.scoreInput.freeContext, 7_000);
+});
+
+for (const action of ["Cancel", "Save", "Not sure"]) {
+  test(`a stale ${action} cannot change the items scored by a pending preview Save`, async () => {
+    const { store, file } = setup();
+    await store.set(key, 32_000);
+    const preview = createContextPromptReturnToPreview(store);
+    const first = loadRequest(7_000, "one", 10);
+    await preview.suspend(first, ["one"], () => {});
+    const old = await preview.edit();
+    const stale = buttonValues(old, action, "48000");
+    await preview.handle(buttonValues(old, "Cancel"));
+
+    const resumed = [];
+    const second = loadRequest(action === "Cancel" ? 7_000 : null, "two");
+    await preview.suspend(second, ["two"], (value) => resumed.push(value));
+    const edit = await preview.edit();
+    const read = Promise.withResolvers();
+    const get = store.get;
+    store.get = () => read.promise;
+    const pending = preview.handle(buttonValues(edit, "Save", "64000"));
+    store.get = get;
+    const refused = await preview.handle(stale, first);
+    assert.equal(refused.resumed, false);
+    assert.match(refused.state.problem, /edit/i);
+    assert.deepEqual(resumed, []);
+    read.resolve(edit.saved);
+    const result = await pending;
+    assert.equal(result.resumed, true);
+    assert.equal(result.state.saved.tokens, 64_000);
+    assert.equal(resumed.length, 1);
+    assert.deepEqual(resumed[0].selectedItemIds, ["two"]);
+    for (const state of [resumed[0].state, result.state, refused.state]) {
+      assert.deepEqual(state.context.items, second.change.items);
+      assertMeasured(state);
+    }
+    assert.equal(file.writes, 2);
+  });
+}
+
+test("a rejected standalone form can refresh capacity without replacing the current load or its residents", async () => {
+  const { store, flow } = setup();
+  await store.set(key, 32_000);
+  const first = loadRequest(7_000, "one", 10);
+  const stale = buttonValues(await flow.edit(first), "Cancel");
+  const second = loadRequest(null, "two");
+  second.previousContext = (
+    await flow.open(loadRequest(null, "resident", 100))
+  ).context;
+  const edit = await flow.edit(second);
+  const rejected = await flow.handle(stale, first);
+  assert.match(rejected.problem, /edit/i);
+  const cancelled = await flow.handle(buttonValues(edit, "Cancel"));
+  for (const state of [rejected, cancelled]) {
+    assert.deepEqual(state.context.items, edit.context.items);
+    assert.deepEqual(
+      state.context.measurement.residentItems,
+      second.previousContext.items,
+    );
+    assert.equal(state.scoreInput.freeContext, 7_000);
+  }
+});
 
 for (const label of ["Save", "Not sure"]) {
   test(`a cancelled selection's ${label} cannot replace the next draft or its pending Save`, async () => {
@@ -1174,7 +1306,7 @@ for (const target of ["standalone", "preview"]) {
       const saving = editor.handle(buttonValues(edit, "Save", "64000"));
       await writing.promise;
       const cancel = buttonValues(edit, "Cancel");
-      const latest = loadRequest(7_000);
+      const latest = loadRequest(7_000, "other", 10);
       const refused = await editor.handle(cancel, latest);
       latest.report.freeSpace = 0;
       latest.change.items[0].tokens = 1;
@@ -1228,7 +1360,7 @@ test("a direct cancellation during the refresh after Not sure keeps the newest r
   const saving = preview.handle(buttonValues(edit, "Not sure"));
   await refreshing.promise;
   assert.equal(await preview.cancel(loadRequest(8_000)), false);
-  assert.equal(await preview.cancel(loadRequest(7_000)), false);
+  assert.equal(await preview.cancel(loadRequest(7_000, "other", 10)), false);
   assert.equal(await preview.resume(), false);
   finish.resolve();
   const result = await saving;

@@ -2,6 +2,7 @@ import {
   contextSizeAction,
   copyContextPromptRequest,
   createContextPromptFlow,
+  withContextReport,
   type ContextPromptFlow,
   type ContextPromptRequest,
   type ContextPromptState,
@@ -73,7 +74,15 @@ export function createContextPromptReturnToPreview(
   // Even two selections for the same pair own distinct prompt flows.
   let suspended: Suspension | undefined;
 
-  function activeSuspension(next?: ContextPromptRequest): Suspension | null {
+  function refresh(current: Suspension, request: ContextPromptRequest) {
+    current.request = request;
+    current.state = current.flow.refresh(request);
+  }
+
+  function activeSuspension(
+    next?: ContextPromptRequest,
+    scope: "report" | "request" = "request",
+  ): Suspension | null {
     if (!suspended?.state) {
       throw new Error("No load preview is suspended for a context prompt");
     }
@@ -81,11 +90,15 @@ export function createContextPromptReturnToPreview(
       suspended = undefined;
       return null;
     }
-    // The caller's report is independent of the submitted form. Keep the
-    // suspension itself so a pending submission sees the latest report too.
+    // A refused or unverified action can update capacity, but the current
+    // selection still owns the items being scored.
     if (next) {
-      suspended.request = copyContextPromptRequest(next);
-      suspended.state = suspended.flow.refresh(suspended.request);
+      refresh(
+        suspended,
+        suspended.busy || scope === "report"
+          ? withContextReport(suspended.request, next)
+          : copyContextPromptRequest(next),
+      );
     }
     return suspended.busy ? null : suspended;
   }
@@ -168,12 +181,14 @@ export function createContextPromptReturnToPreview(
     },
 
     async handle(submitted, activeRequest) {
-      let current = activeSuspension(activeRequest);
+      let current = activeSuspension(activeRequest, "report");
       if (!current) return null;
       // Rejected forms must not displace another submission or its draft.
       const values = copyForm(submitted);
       const problem = current.flow.validate(values, current.reading);
       if (problem) return { state: problem, resumed: false };
+      if (activeRequest)
+        refresh(current, copyContextPromptRequest(activeRequest));
       let saved;
       const action = contextSizeAction(values);
       if (action === "save-context-size" || action === "skip-context-size") {

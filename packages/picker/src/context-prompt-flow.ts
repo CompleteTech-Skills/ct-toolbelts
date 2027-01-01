@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   changeContext,
   startContext,
@@ -92,6 +93,20 @@ function matchesKey(key: ContextKey, other: Partial<ContextKey>): boolean {
 
 function copyReport(report: ContextReport): ContextReport {
   return { totalWindow: report.totalWindow, freeSpace: report.freeSpace };
+}
+
+/** A matching capacity update does not own the load or its resident items. */
+export function withContextReport(
+  request: ContextPromptRequest,
+  latest: ContextPromptRequest,
+): ContextPromptRequest {
+  return {
+    ...request,
+    // A new measurement can start mid-session scoring. A stale form cannot
+    // return an existing load to the start of the session and drop its items.
+    ...(latest.phase === "mid-session" ? { phase: latest.phase } : {}),
+    report: copyReport(latest.report),
+  };
 }
 
 function copyContextItem(item: ContextState["items"][number]) {
@@ -267,7 +282,7 @@ export function createContextPromptFlow(
   store: ContextSizeStore,
 ): ContextPromptFlow {
   let current: Prompt | undefined;
-  let promptId = 0;
+  let pending: { request: ContextPromptRequest } | undefined;
 
   function requireCurrent(): Prompt {
     if (!current) {
@@ -277,34 +292,53 @@ export function createContextPromptFlow(
   }
 
   async function activate(source: ContextPromptRequest, editId?: string) {
-    const id = ++promptId;
-    const request = copyContextPromptRequest(source);
-    const saved = await store.get(request.key);
-    // A report can change the available space while the displayed form
-    // is being submitted. Only a new activation can reopen a closed form.
-    const show =
-      editId !== undefined ||
-      shouldAskContextSize(
-        request.report.totalWindow,
+    const reading = { request: copyContextPromptRequest(source) };
+    pending = reading;
+    try {
+      const saved = await store.get(reading.request.key);
+      const { request } = reading;
+      const show =
+        editId !== undefined ||
+        shouldAskContextSize(
+          request.report.totalWindow,
+          saved,
+          request.personPresent,
+        );
+      const prompt: Prompt = {
+        request,
         saved,
-        request.personPresent,
-      );
-    const prompt: Prompt = {
-      request,
-      saved,
-      editId,
-      writing: false,
-      status: show ? "open" : "closed",
-    };
-    if (id === promptId) current = prompt;
-    return buildState(prompt);
+        editId,
+        writing: false,
+        status: show ? "open" : "closed",
+      };
+      if (pending === reading) current = prompt;
+      return buildState(prompt);
+    } finally {
+      if (pending === reading) pending = undefined;
+    }
   }
 
-  function updateRequest(prompt: Prompt, latestRequest?: ContextPromptRequest) {
-    if (latestRequest && !matchesKey(prompt.request.key, latestRequest.key)) {
-      return wrongPair;
+  function updateRequest(
+    prompt: Prompt,
+    latestRequest?: ContextPromptRequest,
+    scope: "report" | "request" = "request",
+  ) {
+    if (!latestRequest) return null;
+    if (!matchesKey(prompt.request.key, latestRequest.key)) return wrongPair;
+    const next =
+      prompt.writing || scope === "report"
+        ? withContextReport(prompt.request, latestRequest)
+        : copyContextPromptRequest(latestRequest);
+    prompt.request = next;
+    // Keep each matching report as it arrives. The displayed prompt may
+    // refresh a different load before this settings read finishes.
+    if (
+      pending &&
+      matchesKey(pending.request.key, next.key) &&
+      isDeepStrictEqual(pending.request.change, next.change)
+    ) {
+      pending.request = withContextReport(pending.request, next);
     }
-    if (latestRequest) prompt.request = copyContextPromptRequest(latestRequest);
     return null;
   }
 
@@ -366,10 +400,10 @@ export function createContextPromptFlow(
     const prompt = requireCurrent();
     const { request, saved, editId } = prompt;
     function invalid(message: string) {
+      // Even a rejected submission can carry a matching capacity report.
+      updateRequest(prompt, latestRequest, "report");
       return buildState(prompt, message);
     }
-    // Even a rejected submission can carry a matching capacity report.
-    const requestProblem = updateRequest(prompt, latestRequest);
     if (prompt.status !== "open") {
       return invalid(
         "No context size prompt is open for this agent and model.",
@@ -399,13 +433,14 @@ export function createContextPromptFlow(
     ) {
       return invalid("This answer does not match the current edit.");
     }
-    if (requestProblem) return invalid(requestProblem);
-    if (prompt.writing) return invalid(saving);
     // Ordinary corrections refresh the saved answer before showing the draft.
     if (checkTokens && action === "save-context-size") {
       const size = readSave(values);
       if (!size.ok) return invalid(size.message);
     }
+    const requestProblem = updateRequest(prompt, latestRequest);
+    if (requestProblem) return buildState(prompt, requestProblem);
+    if (prompt.writing) return buildState(prompt, saving);
     return null;
   }
 
