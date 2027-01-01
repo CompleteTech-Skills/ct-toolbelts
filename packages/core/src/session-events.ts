@@ -285,7 +285,7 @@ export async function openSessionEvents(o: {
     },
     async refresh() {
       const pending = queue.then(() =>
-        o.files.withLock(path, async () => {
+        files.withLock(path, async () => {
           const state = await replay();
           events = state.events;
           loaded = state.loaded;
