@@ -4,6 +4,7 @@ import type { RoundSavePrompt } from "./round-save-dialog.ts";
 import type { PickerHandlers } from "./picker-server.ts";
 import type { ReplaceIfUnchangedResult } from "../../core/src/belt-library.ts";
 import type { BeltUpdateLibrary } from "../../core/src/belt-update-offer.ts";
+import type { SaveAnswerResult } from "../../core/src/save-question.ts";
 import {
   PICKER_SCRIPT,
   PICKER_STYLE,
@@ -34,7 +35,11 @@ export type UpdateOfferPageLifecycle = PickerHandlers & {
   close(): void;
 };
 
-type LifecycleState = "idle" | "offer" | "prompt" | "complete" | "closed";
+type LifecycleState =
+  "idle" | "offer" | "submitting" | "prompt" | "complete" | "closed";
+
+type PageOutcome =
+  GainedItemsOutcome | Extract<SaveAnswerResult, { status: "saved" }>;
 
 const terminalView = (message: string): PickerView => ({
   title: "Update belt",
@@ -42,12 +47,14 @@ const terminalView = (message: string): PickerView => ({
   announcement: message,
 });
 
-function outcomeMessage(outcome: GainedItemsOutcome): string {
+function outcomeMessage(outcome: PageOutcome): string {
   if (outcome.status === "updated") {
     return `Belt "${outcome.name}" was updated to version ${outcome.version}.`;
   }
   if (outcome.status === "saved") {
-    return `Belt "${outcome.name}" was saved as version ${outcome.version}.`;
+    return "name" in outcome
+      ? `Belt "${outcome.name}" was saved as version ${outcome.version}.`
+      : "The belt was saved.";
   }
   if (outcome.status === "changed") {
     return "The original belt changed during review. Nothing was overwritten; request a fresh update offer before retrying.";
@@ -63,7 +70,7 @@ function outcomeMessage(outcome: GainedItemsOutcome): string {
 
 function viewWithOutcome(
   view: PickerView,
-  outcome: GainedItemsOutcome | null,
+  outcome: PageOutcome | null,
 ): PickerView {
   if (!outcome) return view;
   const message = outcomeMessage(outcome);
@@ -98,10 +105,9 @@ export function createUpdateOfferPageLifecycle(
 
   let currentView: PickerView = terminalView("Waiting for an update offer.");
   let state: LifecycleState = "idle";
-  let actionInFlight: Promise<PickerUpdate> | null = null;
   let saveActionInFlight: Promise<PickerUpdate> | null = null;
   const waiters = new Set<() => void>();
-  let lastOutcome: GainedItemsOutcome | null = null;
+  let lastOutcome: PageOutcome | null = null;
   let writing = false;
   let saveAnswer: ((values: ActionValues | null) => void) | null = null;
   let queuedPresentations = 0;
@@ -123,6 +129,11 @@ export function createUpdateOfferPageLifecycle(
         : "Nothing was saved.",
     );
     changed();
+  };
+
+  const finishWrite = (): void => {
+    writing = false;
+    if (state === "closed") finishClose();
   };
 
   async function observeWrite<T extends ReplaceIfUnchangedResult>(
@@ -147,8 +158,7 @@ export function createUpdateOfferPageLifecycle(
       }
       return result;
     } finally {
-      writing = false;
-      if (state === "closed") finishClose();
+      finishWrite();
     }
   }
 
@@ -192,24 +202,33 @@ export function createUpdateOfferPageLifecycle(
             answer,
           ]);
           saveAnswer = null;
+          if (state !== "prompt") return null;
           if (!values || !submit) {
             // Direct prompt callers receive raw input without a save result.
             message = values ? "Answer received." : "Nothing was saved.";
             return values;
           }
 
-          const { result, view: nextView } = await submit(values);
-          if (result.status === "invalid" || result.status === "name-taken") {
-            view = nextView;
-            continue;
+          writing = true;
+          try {
+            const { result, view: nextView } = await submit(values);
+            if (result.status === "invalid" || result.status === "name-taken") {
+              view = nextView;
+              continue;
+            }
+            if (result.status === "saved") {
+              lastOutcome = result;
+              message = outcomeMessage(result);
+            } else {
+              message =
+                result.status === "opt-out"
+                  ? "Save questions are turned off for this project."
+                  : "Nothing was saved.";
+            }
+            return values;
+          } finally {
+            finishWrite();
           }
-          message =
-            result.status === "saved"
-              ? "The belt was saved."
-              : result.status === "opt-out"
-                ? "Save questions are turned off for this project."
-                : "Nothing was saved.";
-          return values;
         }
         return null;
       } finally {
@@ -217,7 +236,10 @@ export function createUpdateOfferPageLifecycle(
         if (state === "prompt") {
           state = "complete";
           currentView = terminalView(message);
-          if (queuedPresentations === 0) changed();
+          // Confirm a committed save without waiting for the next offer's read.
+          if (lastOutcome?.status === "saved" || queuedPresentations === 0) {
+            changed();
+          }
         }
       }
     },
@@ -242,7 +264,7 @@ export function createUpdateOfferPageLifecycle(
       presentationShown = false;
       try {
         const outcome = await bridge.presentUpdate();
-        if (state === "offer") finishUpdate(outcome);
+        finishUpdate(outcome);
         return outcome;
       } catch (error) {
         finishUpdate(null);
@@ -260,28 +282,22 @@ export function createUpdateOfferPageLifecycle(
   };
 
   const handleAction = (values: ActionValues): boolean => {
-    if (state !== "offer") return false;
-    const previousOutcome = lastOutcome;
-    const choice = values?.choice;
-    if (
-      Array.isArray(choice) &&
-      choice.length === 1 &&
-      choice[0] === "not-now"
-    ) {
-      lastOutcome = { status: "not-saved" };
-    }
-    const accepted = bridge.handleAction(values);
-    if (!accepted) {
-      lastOutcome = previousOutcome;
-    }
-    return accepted;
+    if (state !== "offer" || !bridge.handleAction(values)) return false;
+    // Retire the submitted form until the bridge shows a correction or finishes.
+    state = "submitting";
+    return true;
+  };
+
+  const offerResponse = async (): Promise<PickerUpdate> => {
+    if (state === "submitting") await waitForChange();
+    return renderUpdate(currentView);
   };
 
   const handlers: PickerHandlers = {
     async page() {
       if (
-        queuedPresentations > 0 &&
-        (state === "idle" || state === "complete")
+        state === "submitting" ||
+        (queuedPresentations > 0 && (state === "idle" || state === "complete"))
       ) {
         await waitForChange();
       }
@@ -293,7 +309,7 @@ export function createUpdateOfferPageLifecycle(
       [SAVE_QUESTION_ACTION]: async (values) => {
         if (saveActionInFlight) return saveActionInFlight;
         if (state !== "prompt" || !saveAnswer) {
-          return renderUpdate(currentView);
+          return offerResponse();
         }
 
         const action = (async () => {
@@ -310,25 +326,9 @@ export function createUpdateOfferPageLifecycle(
           if (saveActionInFlight === action) saveActionInFlight = null;
         }
       },
-      [UPDATE_BELT_ACTION]: async (values) => {
-        if (state !== "offer") {
-          return renderUpdate(currentView);
-        }
-        if (actionInFlight) return actionInFlight;
-
-        const action = (async () => {
-          if (!handleAction(values as ActionValues)) {
-            return renderUpdate(currentView);
-          }
-          await waitForChange();
-          return renderUpdate(currentView);
-        })();
-        actionInFlight = action;
-        try {
-          return await action;
-        } finally {
-          if (actionInFlight === action) actionInFlight = null;
-        }
+      [UPDATE_BELT_ACTION]: (values) => {
+        handleAction(values as ActionValues);
+        return offerResponse();
       },
     },
   };

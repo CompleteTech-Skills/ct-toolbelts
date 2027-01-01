@@ -253,6 +253,60 @@ test("one page request waits for the reviewed entry before showing the offer", a
   });
 });
 
+for (const [name, error] of [
+  ["taken", "That belt name is already taken."],
+  ["bad name", "Invalid belt name."],
+]) {
+  test(`reloading during a retry keeps the correction for "${name}" and hides the stale update`, async () => {
+    await withTempLibrary(async ({ library, entry, offer }) => {
+      if (name === "taken") {
+        const stored = await library.put(
+          JSON.stringify({ ...originalBelt, name }),
+          "saved",
+        );
+        assert.equal(stored.status, "stored");
+      }
+      const { lifecycle, reading, release } = pageWithPendingRead(
+        library,
+        offer,
+        2,
+      );
+      const update = lifecycle.presentUpdate();
+      await waitForOffer(lifecycle);
+      const newer = await library.put(
+        JSON.stringify({ ...originalBelt, version: "4.0.0" }),
+        entry.origin,
+        { replace: true },
+      );
+      assert.equal(newer.status, "stored");
+      const values = action("save-as-new", name);
+      const submit = lifecycle.actions[UPDATE_BELT_ACTION];
+      // The direct handler can also accept the choice before a repeated click.
+      if (name === "bad name")
+        assert.equal(lifecycle.handleAction(values), true);
+      const response = submit(values);
+      await reading;
+      const pages = [lifecycle.page(), lifecycle.page()];
+      const lateSave = lifecycle.actions[SAVE_QUESTION_ACTION](
+        ordinarySave("late"),
+      );
+      release(newer.entry);
+      const correction = await response;
+      assert.equal(correction.announcement, error);
+      assert.deepEqual(await lateSave, correction);
+      for (const html of await Promise.all(pages)) {
+        assert.ok(html.includes(correction.main));
+        assert.ok(html.includes(`value="${name}"`));
+        assert.ok(html.includes(error));
+        assert.match(html, /value="update"[^>]*disabled/);
+        assert.doesNotMatch(html, /1\.3\.0/);
+      }
+      await submit(action("not-now"));
+      assert.deepEqual(await update, { status: "not-saved" });
+    });
+  });
+}
+
 for (const [stage, name] of [
   ["first display", null],
   ["an invalid name", "bad name"],
@@ -288,7 +342,7 @@ for (const [stage, name] of [
       }
       await reading;
       const queued = ask();
-      const pages = name ? [] : [lifecycle.page(), lifecycle.page()];
+      const pages = [lifecycle.page(), lifecycle.page()];
       lifecycle.close();
       const later = ask();
       try {
@@ -358,6 +412,109 @@ function ordinarySave(name) {
     selected: ["0"],
   };
 }
+
+for (const closeEarly of [true, false]) {
+  test(`a round save confirms before the queued offer ${closeEarly ? "closes" : "appears"}`, async () => {
+    await withTempLibrary(async ({ library, entry, offer }) => {
+      const { lifecycle, shown, reading, release } = pageWithPendingRead(
+        library,
+        offer,
+      );
+      const dialog = createRoundSaveDialog({
+        library,
+        prompt: lifecycle.prompt,
+      });
+      const question = dialog.present(ordinaryQuestion, ordinaryEligibleItems);
+      await shown;
+      const update = lifecycle.presentUpdate();
+      const response = lifecycle.actions[SAVE_QUESTION_ACTION](
+        ordinarySave("ordinary-belt"),
+      );
+      await reading;
+      const answer = await question;
+      assert.equal(answer.name, "ordinary-belt");
+      const saved = (await library.list()).entries.find(
+        (item) => item.name === answer.name,
+      );
+      assert.ok(saved);
+      assert.equal((await library.get(saved.id)).version, "1.0.0");
+
+      const early = await Promise.race([
+        response,
+        new Promise((resolve) => setImmediate(resolve)),
+      ]);
+      const page = lifecycle.page();
+      if (closeEarly) lifecycle.close();
+      release(entry);
+      const html = await page;
+      if (closeEarly) {
+        assert.match(html, /The belt was saved\./);
+        assert.doesNotMatch(html, /Nothing was saved|<form/);
+      } else {
+        assert.match(html, /update-belt-answer/);
+        lifecycle.close();
+        assert.match(await lifecycle.page(), /Nothing was saved/);
+      }
+      assert.deepEqual(await update, { status: "not-saved" });
+      const confirmation = await response;
+      assert.match(confirmation.main, /The belt was saved\./);
+      assert.equal(confirmation.announcement, "The belt was saved.");
+      assert.doesNotMatch(confirmation.main, /<form/);
+      assert.equal(
+        early,
+        confirmation,
+        "the save must not wait for the queued read",
+      );
+    });
+  });
+}
+
+test("closing during a round save waits for the submitted write to finish", async () => {
+  await withTempLibrary(async ({ library, offer }) => {
+    const { lifecycle, shown } = pendingSavePage(library, offer);
+    const writing = deferred();
+    const release = deferred();
+    const dialog = createRoundSaveDialog({
+      prompt: lifecycle.prompt,
+      library: {
+        async put(...args) {
+          writing.resolve();
+          await release.promise;
+          return library.put(...args);
+        },
+      },
+    });
+    const question = dialog.present(ordinaryQuestion, ordinaryEligibleItems);
+    await shown;
+    const response = lifecycle.actions[SAVE_QUESTION_ACTION](
+      ordinarySave("ordinary-belt"),
+    );
+    await writing.promise;
+    lifecycle.close();
+    const during = await lifecycle.page();
+    release.resolve();
+    assert.equal((await question).name, "ordinary-belt");
+    assert.match(during, /Saving the belt/);
+    assert.equal((await response).announcement, "The belt was saved.");
+    assert.match(await lifecycle.page(), /The belt was saved\./);
+  });
+});
+
+test("closing before a round save starts prevents a late write", async () => {
+  await withTempLibrary(async ({ library, offer }) => {
+    const { lifecycle, shown } = pendingSavePage(library, offer);
+    const dialog = createRoundSaveDialog({ library, prompt: lifecycle.prompt });
+    const question = dialog.present(ordinaryQuestion, ordinaryEligibleItems);
+    await shown;
+    const response = lifecycle.actions[SAVE_QUESTION_ACTION](
+      ordinarySave("ordinary-belt"),
+    );
+    lifecycle.close();
+    assert.deepEqual(await question, { choice: "not-now" });
+    assert.equal((await response).announcement, "Nothing was saved.");
+    assert.equal((await library.list()).entries.length, 1);
+  });
+});
 
 test("a queued round save returns the correction form until the library stores the belt", async () => {
   await withTempLibrary(async ({ library, offer }) => {
