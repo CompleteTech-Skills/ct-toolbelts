@@ -164,6 +164,31 @@ test("an explicitly empty selection remains empty after a failed write", async (
   assert.match(html, /Select at least one item to save\./);
 });
 
+test("a retry keeps checkbox indexes bound to the submitted rows after a reorder", async () => {
+  const q = question();
+  let release;
+  const pendingWrite = new Promise((resolve) => (release = resolve));
+  let started;
+  const waiting = new Promise((resolve) => (started = resolve));
+  const pending = submitSaveQuestion(
+    q,
+    submittedForm("first-draft", ["0"]),
+    async () => {
+      started();
+      await pendingWrite;
+      return { status: "exists" };
+    },
+  );
+  await waiting;
+  q.items = [q.items[1], q.items[2], q.items[0]];
+  release();
+  const failed = await pending;
+  const html = renderPage(failed.view);
+  assert.deepEqual(checkedIndexes(html), ["0"]);
+  assert.match(html, /one/);
+  assert.doesNotMatch(html, /value="0" checked[^>]*>two/);
+});
+
 test("non-saving choices do not write", async () => {
   let writes = 0;
   for (const choice of ["not-now", "never-in-project"]) {

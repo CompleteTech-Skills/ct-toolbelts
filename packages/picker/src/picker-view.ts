@@ -283,19 +283,186 @@ function scheduleAnnouncement(announcement, message, requestId) {
 }
 function updateSaveAttribution(form) {
   if (!(form instanceof HTMLFormElement)) return;
-  const selected = new Set(Array.from(form.querySelectorAll('input[name="selected"]:checked'), (input) => input.value));
+  const controls = JSON.parse(form.getAttribute?.("data-save-attribution") ?? "[]");
+  const selected = new Map();
+  const folders = new Set();
+  for (const input of form.querySelectorAll('input[name="selected"]:checked')) {
+    const { folder, indexes, name } = controls[input.value] ?? { indexes: [input.value] };
+    if (folder !== undefined) {
+      if (folders.has(folder)) continue;
+      folders.add(folder);
+    }
+    for (const index of indexes) selected.set(String(index), name);
+  }
   for (const item of form.querySelectorAll("[data-save-attribution-item]")) {
-    item.hidden = !selected.has(item.getAttribute("data-save-attribution-item"));
+    const index = item.getAttribute("data-save-attribution-item");
+    item.hidden = !selected.has(index);
+    const name = selected.get(index);
+    if (name !== undefined) item.querySelector("[data-save-attribution-name]").textContent = name;
   }
   for (const group of form.querySelectorAll("[data-save-attribution-group]")) {
     group.hidden = group.querySelector('[data-save-attribution-item]:not([hidden])') === null;
   }
 }
+function updateSaveReview(form, review, selectionChanged) {
+  const checked = new Set(Array.from(form.querySelectorAll('input[name="selected"]:checked'), (input) => Number(input.value)));
+  const name = form.querySelector('input[name="name"]').value;
+  const groups = new Map();
+  const selectedRefs = new Map();
+  for (const [index, row] of review.rows.entries()) {
+    const group = groups.get(row.group) ?? { selected: 0, total: 0, unchecked: 0 };
+    group.total++;
+    if (checked.has(index)) {
+      group.selected++;
+      if (!selectedRefs.has(row.ref)) selectedRefs.set(row.ref, []);
+      selectedRefs.get(row.ref).push(row);
+    } else if (row.used) group.unchecked++;
+    groups.set(row.group, group);
+  }
+  const overall = checked.size + " of " + review.rows.length + " items selected overall.";
+  const summary = form.querySelector('[aria-label="Current group selection"]');
+  summary.querySelector("p").textContent = overall;
+  const lines = summary.querySelectorAll("li");
+  let index = 0;
+  for (const [label, group] of groups) {
+    lines[index++].textContent = label + ": " + group.selected + " of " + group.total +
+      " selected; " + group.unchecked + " used " + (group.unchecked === 1 ? "member is" : "members are") + " unchecked.";
+  }
+
+  // Save expands compatible references, then counts each folder, server and tool once.
+  const local = new Map();
+  const entries = new Map();
+  const problems = new Set();
+  let ambiguous;
+  let bytes = review.baseBytes + JSON.stringify(name).length - 2;
+  for (const row of [...selectedRefs.values()].flat()) {
+    ambiguous ??= row.ambiguous;
+    if (row.local) {
+      const tools = local.get(row.server) ?? [];
+      tools.push(...row.tools.map((tool) => tool.name));
+      local.set(row.server, tools);
+    }
+    if (!entries.has(row.key)) {
+      entries.set(row.key, {row, tools: new Map()});
+      bytes += row.bytes;
+    }
+    const entry = entries.get(row.key);
+    if (entry.row.version !== row.version) {
+      problems.add(row.tools ? "Origin conflict for " + row.server + ". Choose one origin per server."
+        : "Revision conflict for " + row.label + ". Choose one revision per item.");
+      continue;
+    }
+    for (const tool of row.tools ?? []) {
+      if (!entry.tools.has(tool.name)) {
+        entry.tools.set(tool.name, tool);
+        bytes += tool.bytes;
+      } else if (entry.tools.get(tool.name).pin !== tool.pin) {
+        problems.add("Revision conflict for " + row.server + "/" + tool.name + ". Choose one revision per item.");
+      }
+    }
+  }
+  let itemIndex = 0;
+  for (const {row, tools} of entries.values()) {
+    const field = "items[" + itemIndex++ + "]";
+    for (const problem of row.problems) problems.add(problem.replaceAll("items[0]", field));
+    if (!row.tools) continue;
+    if (tools.size < 1 || tools.size > 50) problems.add(row.server + " must have between 1 and 50 tools.");
+    if (tools.size) bytes += 6;
+    let toolIndex = 0;
+    for (const tool of tools.values()) {
+      const path = field + ".tools[" + toolIndex++ + "].";
+      for (const problem of tool.problems ?? []) problems.add("Invalid belt field " + path + problem);
+    }
+  }
+  if (!checked.size) problems.add("Select at least one item to save.");
+  if (entries.size > 50) problems.add("The belt can contain at most 50 entries.");
+  if (bytes > 256 * 1024) problems.add("Belt exceeds the maximum size. Keep the file at or below 256 KiB.");
+  const hint = form.querySelector("[data-save-origin-hint]");
+  if (hint) hint.hidden = !!ambiguous;
+  if (ambiguous) {
+    problems.clear();
+    problems.add(ambiguous);
+  }
+
+  const missing = local.size ? " No address for " + [...local.keys()].join(", ") + "." : "";
+  const status = problems.size ? [...problems].join(" ") + missing :
+    local.size ? "Local only." + missing : "The selection is portable.";
+  const feedback = overall + " " + status;
+  form.querySelector("[data-save-feedback]").textContent = feedback;
+  const impact = form.querySelector('[aria-label="Portability impact"]');
+  impact.replaceChildren();
+  impact.hidden = problems.size !== 0;
+  if (!problems.size) {
+    const add = (parent, tag, text) => {
+      const element = document.createElement(tag);
+      element.dir = "auto";
+      element.textContent = text;
+      parent.append(element);
+      return element;
+    };
+    add(impact, "h3", "Portability impact");
+    if (local.size) {
+      add(impact, "p", local.size + " addressless local " + (local.size === 1 ? "server is" : "servers are") +
+        " selected. A recipient may need the listed server already configured.");
+      const list = add(impact, "ul", "");
+      for (const [server, tools] of local) {
+        const item = add(list, "li", server + ": " + tools.join(", "));
+        add(item, "p", "A recipient may need the " + server + " server already configured because this belt has no address for it.");
+      }
+    } else add(impact, "p", "The selected tools do not require any addressless local servers.");
+    add(impact, "p", "You can still save this selection locally.");
+  }
+  const error = form.querySelector('[role="status"]');
+  if (error) {
+    const notice = !selectionChanged && review.notice && error.textContent.includes(review.notice) ? review.notice : "";
+    const applies = review.namePattern
+      ? !new RegExp(review.namePattern).test(name)
+      : review.rejectedName === undefined || name === review.rejectedName;
+    const message = applies ? review.error : "";
+    error.textContent = [message, notice].filter(Boolean).join(" ");
+    error.hidden = !error.textContent;
+  }
+  scheduleAnnouncement(document.getElementById("announcement"),
+    [error?.textContent, feedback].filter(Boolean).join(" "), latestRequest);
+}
 document.addEventListener("change", (event) => {
   const input = event.target;
-  if (!(input instanceof HTMLInputElement) || input.name !== "selected") return;
-  updateSaveAttribution(input.form);
+  if (!(input instanceof HTMLInputElement)) return;
+  if (input.name === "selected") {
+    const link = input.getAttribute?.("data-save-linked");
+    if (link != null && input.form) {
+      for (const sibling of input.form.querySelectorAll("[data-save-linked]")) {
+        if (sibling.getAttribute("data-save-linked") === link) sibling.checked = input.checked;
+      }
+    }
+    updateSaveAttribution(input.form);
+  } else if (input.name !== "name") return;
+  const review = input.form?.getAttribute?.("data-save-review");
+  if (review) updateSaveReview(input.form, JSON.parse(review), input.name === "selected");
 });
+async function requestPickerUpdate(form, submitter, data) {
+  const locked = [];
+  try {
+    // Group responses replace the whole draft. Capture its fields before
+    // disabling them, and keep newer edits out of the pending replacement.
+    if (submitter?.name === "save-selection-group") {
+      for (const control of form.elements) {
+        if (control.disabled) continue;
+        locked.push(control);
+        control.disabled = true;
+      }
+    }
+    const response = await fetch("/action", {
+      method: "POST",
+      body: new URLSearchParams(data),
+      headers: { "Accept": "application/json" }
+    });
+    if (!response.ok) throw new Error("Picker request failed");
+    return await response.json();
+  } finally {
+    for (const control of locked) control.disabled = false;
+  }
+}
 function isFocusableControl(node, HTMLElementCtor) {
   if (!(node instanceof HTMLElementCtor) || typeof node.focus !== "function") return false;
   if (node.isConnected === false || node.disabled || node.hidden) return false;
@@ -328,13 +495,7 @@ document.addEventListener("submit", async (event) => {
   const announcement = document.getElementById("announcement");
   try {
     const data = new FormData(form, event.submitter);
-    const response = await fetch("/action", {
-      method: "POST",
-      body: new URLSearchParams(data),
-      headers: { "Accept": "application/json" }
-    });
-    if (!response.ok) throw new Error("Picker request failed");
-    const update = await response.json();
+    const update = await requestPickerUpdate(form, event.submitter, data);
     if (requestId !== latestRequest) return;
     const main = document.getElementById("main");
     if (!main || typeof update.title !== "string" || typeof update.main !== "string") throw new Error("Invalid picker response");
