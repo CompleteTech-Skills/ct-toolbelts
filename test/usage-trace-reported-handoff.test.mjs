@@ -94,6 +94,10 @@ test("event traces resume correctly after complete reported usage snapshots", ()
       }
     }
 
+    const expectedIdentities = [...new Set(prefix.map(identityKey))].sort();
+    const estimatedIdentities = estimated.items.map(identityKey).sort();
+    assert.deepEqual(estimatedIdentities, expectedIdentities);
+
     for (const current of estimated.items) {
       const key = identityKey(current);
       const summary = expectedTexts.get(key) ?? "";
