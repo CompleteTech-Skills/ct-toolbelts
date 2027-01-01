@@ -105,6 +105,7 @@ export function replayRoundOpeningState(
   const active = new Map<string, RoundOpeningEntry>();
   let expectedRound = 1;
   let opening: readonly RoundOpeningEntry[] | null = null;
+  let openingKeys: Set<string> | null = null;
   let added = new Map<string, RoundOpeningEntry>();
   let completed = false;
   let found = false;
@@ -116,6 +117,7 @@ export function replayRoundOpeningState(
 
     if (event.round === round && opening === null) {
       opening = snapshot(active);
+      openingKeys = new Set(active.keys());
       found = true;
     }
 
@@ -130,9 +132,7 @@ export function replayRoundOpeningState(
         active.set(key, entry);
         if (
           event.round === round &&
-          !opening?.some(
-            (openingEntry) => itemKey(openingEntry.item) === key,
-          ) &&
+          !openingKeys?.has(key) &&
           !added.has(key)
         ) {
           added.set(key, entry);
