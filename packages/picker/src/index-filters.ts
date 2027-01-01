@@ -8,6 +8,7 @@ import {
   CATEGORIES,
   taskText,
   type Category,
+  type FieldOrigin,
   type IndexEntry,
 } from "../../core/src/index-entry.ts";
 
@@ -115,7 +116,7 @@ export function suggestRemoval(
     );
 }
 
-function originText(origin: "stated" | "worked-out"): string {
+function originText(origin: FieldOrigin): string {
   return origin === "worked-out"
     ? "worked out by Tool Belts"
     : "stated by the source";
@@ -139,12 +140,51 @@ function hiddenFilters(
   return hidden;
 }
 
+type OptionOrigin = FieldOrigin | "mixed";
+
+function optionOrigins(
+  name: FilterName,
+  entries: readonly IndexEntry[],
+): Map<string, OptionOrigin> {
+  const origins = new Map<string, OptionOrigin>();
+  function record(key: string, origin: FieldOrigin) {
+    const previous = origins.get(key);
+    origins.set(
+      key,
+      previous === undefined || previous === origin ? origin : "mixed",
+    );
+  }
+
+  for (const entry of entries) {
+    if (name === "task") {
+      if (entry.tasks === undefined) continue;
+      for (const task of entry.tasks.value) {
+        record(taskText(task).toLowerCase(), entry.tasks.origin);
+      }
+    } else {
+      const field = entry[name];
+      if (field !== undefined) record(field.value, field.origin);
+    }
+  }
+  return origins;
+}
+
+function optionOriginText(origin: OptionOrigin | undefined): string {
+  if (origin === undefined) return "no matching entries";
+  if (origin === "mixed") {
+    return `some ${originText("stated")}, some ${originText("worked-out")}`;
+  }
+  return originText(origin);
+}
+
 function selectField(
   name: FilterName,
   label: string,
   current: string | undefined,
   options: readonly string[],
+  entries: readonly IndexEntry[],
 ): ReturnType<typeof el> {
+  const origins = optionOrigins(name, entries);
   let selected = current;
   let values = options;
   let unavailableTask = false;
@@ -173,15 +213,18 @@ function selectField(
       "select",
       { name },
       el("option", { value: "" }, "Any"),
-      ...values.map((value) =>
-        el(
+      ...values.map((value) => {
+        const key = name === "task" ? value.toLowerCase() : value;
+        const detail =
+          unavailableTask && value === current
+            ? "no longer available"
+            : optionOriginText(origins.get(key));
+        return el(
           "option",
           { value, ...(value === selected ? { selected: true } : {}) },
-          unavailableTask && value === current
-            ? `${value} (no longer available)`
-            : value,
-        ),
-      ),
+          `${value} (${detail})`,
+        );
+      }),
     ),
   );
 }
@@ -220,12 +263,33 @@ export function indexFilterView(
   const isEmptyIndex = entries.length === 0;
   const matches = applyIndexFilters(entries, filters);
   const tasks = taskOptions(entries);
+  // Each option replaces just its own filter when submitted.
+  const { task, category, kind } = filters;
+  const entriesWithoutCategory = applyIndexFilters(entries, { task, kind });
   const form = actionForm(
     "filter-index",
     {},
-    selectField("task", "Task", filters.task, tasks),
-    selectField("category", "Category", filters.category, CATEGORIES),
-    selectField("kind", "Type", filters.kind, kinds),
+    selectField(
+      "task",
+      "Task",
+      task,
+      tasks,
+      applyIndexFilters(entries, { category, kind }),
+    ),
+    selectField(
+      "category",
+      "Category",
+      category,
+      CATEGORIES,
+      entriesWithoutCategory,
+    ),
+    selectField(
+      "kind",
+      "Type",
+      kind,
+      kinds,
+      applyIndexFilters(entries, { task, category }),
+    ),
     el("button", { type: "submit" }, "Show results"),
   );
 
@@ -254,10 +318,6 @@ export function indexFilterView(
     };
   }
 
-  const withoutCategory: IndexFilters = {};
-  if (filters.task !== undefined) withoutCategory.task = filters.task;
-  if (filters.kind !== undefined) withoutCategory.kind = filters.kind;
-  const entriesWithoutCategory = applyIndexFilters(entries, withoutCategory);
   const unknownCategoryCount = entriesWithoutCategory.filter(
     (entry) => entry.category === undefined,
   ).length;

@@ -88,7 +88,11 @@ test("keeps an unavailable task visible and clearable after index refresh", () =
         label: "scan old files (no longer available)",
         selected: true,
       },
-      { value: "scan new files", label: "scan new files", selected: false },
+      {
+        value: "scan new files",
+        label: "scan new files (stated by the source)",
+        selected: false,
+      },
     ],
   );
   assert.deepEqual(selectedValues(view, "category"), ["security"]);
@@ -125,14 +129,16 @@ test("keeps an unavailable task visible and clearable after index refresh", () =
     (node) => node.tag === "option",
   );
   assert.equal(
-    restoredTaskOptions.filter((option) => textOf(option) === "scan old files")
-      .length,
+    restoredTaskOptions.filter(
+      (option) =>
+        textOf(option) === "scan old files (worked out by Tool Belts)",
+    ).length,
     1,
   );
   assert.deepEqual(selectedValues(restoredView, "task"), ["scan old files"]);
   assert.equal(restoredView.announcement, "1 result");
   assert.match(
-    renderNodes(restoredView.body),
+    renderNodes(restoredView.body.slice(1)),
     /scan old files \(worked out by Tool Belts\)/,
   );
 });

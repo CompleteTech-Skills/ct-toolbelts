@@ -628,8 +628,12 @@ test("indexFilterView counts and origin labels match surviving rows across worke
       );
     }
 
-    const selectMatch = html.match(
-      /<option value="security" selected>security<\/option>/,
+    const optionOrigin =
+      expectedOrigin === undefined
+        ? "some stated by the source, some worked out by Tool Belts"
+        : expectedOriginLabel(expectedOrigin);
+    const selectMatch = html.includes(
+      `<option value="security" selected>security (${optionOrigin})</option>`,
     );
     assert.ok(selectMatch, "expected security option to remain selected");
   }
