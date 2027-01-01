@@ -39,22 +39,24 @@ export function explainListingMergeWitnesses<L extends MergeableListing>(
         repoRoots.add(listing.repo.toLowerCase());
       }
     }
-    const evidenceByMember = new Map<L, ListingMergeEvidence[]>();
-    const neighbors = new Map<L, Set<L>>();
-    for (const listing of members) {
-      evidenceByMember.set(listing, []);
-      neighbors.set(listing, new Set());
-    }
+    // Each position is a separate witness, even if the object or URL repeats.
+    const evidenceByMember = members.map((): ListingMergeEvidence[] => []);
+    const neighbors = members.map((): number[] => []);
     const link = (
-      left: L,
-      right: L,
+      left: number,
+      right: number,
       kind: ListingMergeEvidence["kind"],
     ): void => {
-      if (left === right) return;
-      evidenceByMember.get(left)!.push({ listingUrl: right.listingUrl, kind });
-      evidenceByMember.get(right)!.push({ listingUrl: left.listingUrl, kind });
-      neighbors.get(left)!.add(right);
-      neighbors.get(right)!.add(left);
+      evidenceByMember[left].push({
+        listingUrl: members[right].listingUrl,
+        kind,
+      });
+      evidenceByMember[right].push({
+        listingUrl: members[left].listingUrl,
+        kind,
+      });
+      neighbors[left].push(right);
+      neighbors[right].push(left);
     };
     for (let leftIndex = 0; leftIndex < members.length; leftIndex += 1) {
       const left = members[leftIndex]!;
@@ -74,7 +76,7 @@ export function explainListingMergeWitnesses<L extends MergeableListing>(
           right.path !== undefined &&
           left.path === right.path
         ) {
-          link(left, right, "repository-folder");
+          link(leftIndex, rightIndex, "repository-folder");
           continue;
         }
         if (
@@ -84,7 +86,7 @@ export function explainListingMergeWitnesses<L extends MergeableListing>(
           left.refAndPath === right.refAndPath &&
           left.name === right.name
         ) {
-          link(left, right, "repository-ref");
+          link(leftIndex, rightIndex, "repository-ref");
           continue;
         }
         if (sameRepo && left.name === right.name) {
@@ -127,7 +129,7 @@ export function explainListingMergeWitnesses<L extends MergeableListing>(
               (suffixPaths.size === 0 ||
                 (suffixPaths.size === 1 && suffixPaths.has(".")));
             if (pathMatches || rootMatches) {
-              link(left, right, "repository-ref");
+              link(leftIndex, rightIndex, "repository-ref");
               continue;
             }
           }
@@ -138,7 +140,7 @@ export function explainListingMergeWitnesses<L extends MergeableListing>(
           (left.path === undefined || right.path === undefined) &&
           (left.refAndPath === undefined || right.refAndPath === undefined)
         ) {
-          link(left, right, "repository-name");
+          link(leftIndex, rightIndex, "repository-name");
           continue;
         }
         const equalContent =
@@ -153,26 +155,29 @@ export function explainListingMergeWitnesses<L extends MergeableListing>(
           (repoRoots.size <= 1 ||
             (left.repo !== undefined && right.repo !== undefined))
         ) {
-          link(left, right, "content-hash");
+          link(leftIndex, rightIndex, "content-hash");
         }
       }
     }
 
-    const anchors = members.filter(
-      (listing) =>
+    const routes: (string[] | undefined)[] = [];
+    const queue: number[] = [];
+    for (const [index, listing] of members.entries()) {
+      if (
         merged.origin !== null &&
         listing.repo?.toLowerCase() === merged.origin.repo &&
         (merged.origin.path === undefined ||
-          listing.path === merged.origin.path),
-    );
-    const routes = new Map<L, string[]>();
-    const queue: L[] = [...anchors];
-    for (const anchor of anchors) routes.set(anchor, []);
+          listing.path === merged.origin.path)
+      ) {
+        routes[index] = [];
+        queue.push(index);
+      }
+    }
     for (let cursor = 0; cursor < queue.length; cursor += 1) {
       const current = queue[cursor]!;
-      for (const next of neighbors.get(current) ?? []) {
-        if (routes.has(next)) continue;
-        routes.set(next, [...routes.get(current)!, current.listingUrl]);
+      for (const next of neighbors[current]) {
+        if (routes[next] !== undefined) continue;
+        routes[next] = [...routes[current]!, members[current].listingUrl];
         queue.push(next);
       }
     }
@@ -180,14 +185,14 @@ export function explainListingMergeWitnesses<L extends MergeableListing>(
       id: merged.id,
       name: merged.name,
       origin: merged.origin,
-      witnesses: members.map((listing) => ({
+      witnesses: members.map((listing, index) => ({
         listing,
-        evidence: (evidenceByMember.get(listing) ?? []).sort(
+        evidence: evidenceByMember[index].sort(
           (left, right) =>
             compare(left.listingUrl, right.listingUrl) ||
             compare(left.kind, right.kind),
         ),
-        connectedThrough: routes.get(listing) ?? [],
+        connectedThrough: routes[index] ?? [],
       })),
     });
   }
