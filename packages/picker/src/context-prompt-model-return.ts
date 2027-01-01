@@ -73,6 +73,7 @@ export function createContextPromptModelReturn(
         state.problem ?? undefined,
         view.attempted,
         draft,
+        view.editId,
       );
       const returnForms = interrupted.map(({ key }) =>
         actionForm(

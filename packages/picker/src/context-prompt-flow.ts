@@ -271,6 +271,7 @@ type Prompt = {
   request: ContextPromptRequest;
   saved: ContextSizeAnswer;
   editId?: string;
+  firstAnswerPending: boolean;
   correction?: { problem: string; draft?: ContextSizeDraft };
   status: "open" | "closed" | "dismissed";
   writing: boolean;
@@ -370,6 +371,7 @@ export function createContextPromptFlow(
         request,
         saved,
         editId,
+        firstAnswerPending: editId === undefined && saved.state === "unasked",
         writing: false,
         status: show ? "open" : "closed",
       };
@@ -412,6 +414,7 @@ export function createContextPromptFlow(
   async function write(
     prompt: Prompt,
     size?: ReturnType<typeof readSave>,
+    firstAnswer = false,
   ): Promise<ContextPromptState> {
     if (size && !size.ok) {
       prompt.correction = {
@@ -427,8 +430,50 @@ export function createContextPromptFlow(
     // A later open or edit has its own prompt, even for the same pair.
     prompt.writing = true;
     try {
-      if (answer.state === "skipped") await store.skip(prompt.request.key);
-      else await store.set(prompt.request.key, answer.tokens);
+      const applied =
+        answer.state === "skipped"
+          ? firstAnswer
+            ? await store.skipIfUnasked(prompt.request.key)
+            : (await store.skip(prompt.request.key), true)
+          : firstAnswer
+            ? await store.setIfUnasked(prompt.request.key, answer.tokens)
+            : (await store.set(prompt.request.key, answer.tokens), true);
+      if (!applied) {
+        const latest = await store.get(prompt.request.key);
+        prompt.saved = latest;
+        const alreadyApplied =
+          answer.state === latest.state &&
+          (answer.state === "skipped" ||
+            (latest.state === "set" && answer.tokens === latest.tokens));
+        if (alreadyApplied) {
+          if (firstAnswer) prompt.firstAnswerPending = false;
+          prompt.status = "closed";
+          prompt.editId = undefined;
+          prompt.correction = undefined;
+          return buildState(prompt);
+        }
+        prompt.editId ??= randomUUID();
+        const problem =
+          answer.state === "set"
+            ? latest.state === "set"
+              ? `Already saved as ${latest.tokens} tokens; ${answer.tokens} tokens was not saved.`
+              : `This answer was skipped elsewhere; ${answer.tokens} tokens was not saved.`
+            : latest.state === "set"
+              ? `Already saved as ${latest.tokens} tokens; your skip was not applied.`
+              : "This answer changed elsewhere; your skip was not applied.";
+        prompt.correction = {
+          problem,
+          ...(size
+            ? {
+                draft: {
+                  value: size.attempted,
+                  status: "unsaved" as const,
+                },
+              }
+            : {}),
+        };
+        return buildState(prompt);
+      }
     } catch {
       prompt.correction = {
         problem: saveError(size?.attempted),
@@ -441,6 +486,7 @@ export function createContextPromptFlow(
       prompt.writing = false;
     }
     prompt.saved = answer;
+    if (firstAnswer) prompt.firstAnswerPending = false;
     prompt.status = "closed";
     prompt.editId = undefined;
     prompt.correction = undefined;
@@ -537,6 +583,7 @@ export function createContextPromptFlow(
       if (action === "cancel-context-size") return dismiss();
 
       const prompt = requireCurrent();
+      const firstAnswer = prompt.firstAnswerPending;
       if (refreshedAnswer) prompt.saved = copyAnswer(refreshedAnswer);
       if (prompt.saved.state !== "unasked") {
         // A refresh can discover a saved answer behind a first question.
@@ -545,6 +592,7 @@ export function createContextPromptFlow(
       return write(
         prompt,
         action === "save-context-size" ? readSave(values) : undefined,
+        firstAnswer,
       );
     },
   };
