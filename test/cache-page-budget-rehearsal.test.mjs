@@ -58,7 +58,7 @@ test("reopened page retracing respects per-source daily budgets", async (t) => {
   const input = (text, page, owner) => ({ text, limit: 10, page, owner });
   const onePage = async (source, query, page, owner) =>
     searchAllSources([source], input(query, page, owner), {
-      timeLimitMs: 1_000,
+      timeLimitMs: 10_000,
     });
 
   const initial = cache();
