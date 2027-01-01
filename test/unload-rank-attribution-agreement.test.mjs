@@ -163,9 +163,23 @@ test("unload rank movement agrees with refreshed attribution and rendered rows",
   );
 
   const rendered = renderNodes(page.view.body);
-  assert.ok(
-    rendered.indexOf("Shared") < rendered.indexOf("Neighbor"),
-    rendered,
+  const loadedSection = rendered.match(
+    /<section><h2>Loaded items<\/h2><ul>(.*?)<\/ul><\/section>/,
+  );
+  assert.ok(loadedSection, rendered);
+  assert.deepEqual(
+    Array.from(
+      loadedSection[1].matchAll(
+        /<li>(skill|tool): ([^<]+?) — about (\d+) tokens \(estimate\)/g,
+      ),
+      ([, kind, name, tokens]) => [kind, name, Number(tokens)],
+    ),
+    [
+      ["tool", "Shared", 700],
+      ["skill", "Shared", 450],
+      ["skill", "Neighbor", 300],
+      ["tool", "Neighbor", 300],
+    ],
   );
   assert.match(rendered, /Unloaded, but still counting/);
   assert.match(rendered, /skill: Old — about 200 tokens/);
