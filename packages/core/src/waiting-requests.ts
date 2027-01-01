@@ -343,5 +343,7 @@ export function createWaitingRequests(o: {
 export function agentWaitingMessage(request: WaitingRequest): string {
   const sanitizedName = request.itemName.replace(unsafeTextPattern, "");
   const name = sanitizedName.length > 0 ? sanitizedName : "This item";
-  return `${name} is waiting for the user. It was not loaded. Do not treat it as approved. You can carry on with other work.`;
+  const sanitizedVersion = request.version.replace(unsafeTextPattern, "");
+  const version = sanitizedVersion.length > 0 ? sanitizedVersion : "unknown";
+  return `The ${request.operation} request for ${name} (version ${version}) is waiting for the user. It was not loaded. Do not treat it as approved. You can carry on with other work.`;
 }

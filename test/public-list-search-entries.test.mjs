@@ -298,14 +298,12 @@ test("rejects invalid envelopes, bad records, wrong license, and case clashes", 
   );
 
   // Wrong license fails checkPublicBelt validation.
-  const unlicensed = buildBeltList([
-    {
-      name: "site-check.yaml",
-      text: SITE_CHECK_YAML.replace("license: CC-BY-4.0", "license: MIT"),
-    },
-  ]);
-  assert.equal(unlicensed.ok, true);
-  assert.throws(() => parsePublicBeltList(unlicensed.text), /CC-BY-4\.0/);
+  const wrongLicenseEnvelope = structuredClone(validEnvelope);
+  wrongLicenseEnvelope.belts[0].belt.license = "MIT";
+  assert.throws(
+    () => parsePublicBeltList(JSON.stringify(wrongLicenseEnvelope)),
+    /CC-BY-4\.0/,
+  );
 
   // Bad file prefix or name mismatch.
   assert.throws(

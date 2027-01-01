@@ -100,21 +100,33 @@ test("repoPage accepts valid owner/name and refuses bad repos", () => {
   }
 });
 
-test("starReminderView renders text and exactly three controls in order", () => {
+test("starReminderView discloses its destination and renders three controls in order", () => {
   const view = starReminderView(sampleMessage);
   assert.equal(view.announcement, null);
-  assert.equal(view.body.length, 4);
+  assert.equal(view.body.length, 5);
 
-  const [textNode, linkNode, notNowForm, neverForm] = view.body;
+  const [textNode, disclosureNode, linkNode, notNowForm, neverForm] = view.body;
   assert.equal(textNode.tag, "p");
   assert.deepEqual(textNode.children, [sampleMessage.text]);
+
+  assert.equal(disclosureNode.tag, "p");
+  assert.equal(
+    renderNodes([disclosureNode]),
+    "<p>Repository: <code>CompleteTech-Skills/ct-toolbelts</code>. Opens separately in a new tab.</p>",
+  );
 
   assert.equal(linkNode.tag, "a");
   assert.equal(
     linkNode.attrs.href,
     "https://github.com/CompleteTech-Skills/ct-toolbelts",
   );
-  assert.deepEqual(linkNode.children, ["Star on GitHub"]);
+  assert.equal(
+    linkNode.attrs["aria-label"],
+    "Star CompleteTech-Skills/ct-toolbelts on GitHub (opens in a new tab)",
+  );
+  assert.deepEqual(linkNode.children, [
+    "Star CompleteTech-Skills/ct-toolbelts on GitHub",
+  ]);
 
   assert.equal(notNowForm.tag, "form");
   const notNowInputs = notNowForm.children.filter(
@@ -153,7 +165,9 @@ test("starReminderView renders text and exactly three controls in order", () => 
   assert.deepEqual(neverButtons[0].children, ["Don't ask again"]);
 
   const html = renderNodes(view.body);
-  const starIdx = html.indexOf("Star on GitHub");
+  const starIdx = html.indexOf(
+    "Star CompleteTech-Skills/ct-toolbelts on GitHub",
+  );
   const notNowIdx = html.indexOf("Not now");
   const neverIdx = html.indexOf("Don&#39;t ask again");
   assert.ok(starIdx > -1 && starIdx < notNowIdx && notNowIdx < neverIdx);

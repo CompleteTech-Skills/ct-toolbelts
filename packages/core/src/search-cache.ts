@@ -32,10 +32,36 @@ export type LimitReached = {
   retryAt: number;
 };
 
-export type CachedAnswer<A> = (A | LimitReached) & {
+type SavedFailure = Extract<SavedAnswer, { ok: false }>;
+
+type CacheMetadata = {
   fetchedAt?: number;
   fromCache?: boolean;
 };
+
+// A failure can carry keys declared only on other members, even "results".
+type AnswerKeys<A> = A extends unknown ? keyof A : never;
+
+// Cloning may omit a detail or strip methods from its value.
+type FailureDetails<A> = {
+  [
+    K in Exclude<AnswerKeys<A>, keyof SavedFailure | keyof CacheMetadata>
+  ]?: unknown;
+};
+
+// Even a success-only callback can join another caller's failed request.
+// Connector deadlines can be unreadable even when declared as required.
+type CopiedFailure<A> = [A] extends [never]
+  ? SavedFailure
+  : A extends SavedFailure
+    ? SavedFailure & Pick<A, "kind" | "message">
+    : never;
+
+// Split a widened boolean before making failure details optional.
+type CopiedAnswer<A> =
+  (A & { ok: true }) | (CopiedFailure<A & { ok: false }> & FailureDetails<A>);
+
+export type CachedAnswer<A> = (CopiedAnswer<A> | LimitReached) & CacheMetadata;
 
 export interface SearchCache {
   search<A extends SavedAnswer>(
@@ -98,12 +124,134 @@ function nextUtcMidnight(now: number): number {
   );
 }
 
-function isRecord(value: unknown): boolean {
+function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function copySuccessful<A extends SavedAnswer>(answer: A): A {
-  return answer.ok ? structuredClone(answer) : answer;
+// Redirect references to the failure without letting structuredClone read
+// getters. Only share completed copies with other details if this one passes.
+function prepareFailureDetail(
+  value: unknown,
+  copies: Map<object, object>,
+): unknown {
+  const pending = new Map<object, object>();
+
+  function visit(item: unknown): unknown {
+    if (typeof item !== "object" || item === null) return item;
+    const known = copies.get(item) ?? pending.get(item);
+    if (known) return known;
+    // Error cloning can read inherited names and non-enumerable stacks.
+    if (types.isProxy(item) || types.isNativeError(item))
+      throw new TypeError("Unreadable failure detail");
+    // These are cloned by their internal value, ignoring custom properties.
+    if (
+      ArrayBuffer.isView(item) ||
+      types.isAnyArrayBuffer(item) ||
+      types.isDate(item) ||
+      types.isRegExp(item) ||
+      types.isBoxedPrimitive(item)
+    )
+      return item;
+    if (types.isMap(item)) {
+      const map = new Map<unknown, unknown>();
+      pending.set(item, map);
+      for (const [key, entry] of Map.prototype.entries.call(item))
+        map.set(visit(key), visit(entry));
+      return map;
+    }
+    if (types.isSet(item)) {
+      const set = new Set<unknown>();
+      pending.set(item, set);
+      for (const entry of Set.prototype.values.call(item))
+        set.add(visit(entry));
+      return set;
+    }
+
+    const record = Array.isArray(item) ? new Array(item.length) : {};
+    pending.set(item, record);
+    let changed = false;
+    for (const key of Object.keys(item)) {
+      const field = Object.getOwnPropertyDescriptor(item, key);
+      if (!field || !("value" in field))
+        throw new TypeError("Unreadable failure detail");
+      const child = visit(field.value);
+      if (!Object.is(child, field.value)) changed = true;
+      Object.defineProperty(record, key, { enumerable: true, value: child });
+    }
+    if (changed) return record;
+    // Keep unchanged objects subject to structuredClone's own checks.
+    pending.set(item, item);
+    return item;
+  }
+
+  const detail = visit(value);
+  checkFailureDetail(detail);
+  for (const [original, copy] of pending) copies.set(original, copy);
+  return detail;
+}
+
+function checkFailureDetail(value: unknown): void {
+  const copy = structuredClone(value);
+  if (typeof copy === "object" && copy !== null) {
+    // structuredClone retains shared bytes. V8's base serializer rejects shared
+    // buffers even behind nested views.
+    new Serializer().writeValue(copy);
+  }
+}
+
+function readRetryAt(answer: SavedFailure): number | undefined {
+  try {
+    return answer.retryAt;
+  } catch {
+    // An unreadable optional deadline still leaves a usable failure.
+    return undefined;
+  }
+}
+
+function copyFailure(
+  answer: SavedFailure,
+  retryAt: number | undefined,
+): SavedFailure {
+  // Read the contract directly, including inherited fields and Error.message.
+  const failure: SavedFailure = {
+    ok: false,
+    kind: answer.kind,
+    message: answer.message,
+  };
+  if (retryAt !== undefined) failure.retryAt = retryAt;
+
+  // Even enumerating a proxy can run getters via its descriptor trap.
+  if (types.isProxy(answer)) return failure;
+
+  let keys: string[];
+  try {
+    keys = Object.keys(answer);
+  } catch {
+    return failure;
+  }
+  const copies = new Map<object, object>([[answer, failure]]);
+  for (const key of keys) {
+    if (
+      key === "retryAt" ||
+      key === "fetchedAt" ||
+      key === "fromCache" ||
+      Object.hasOwn(failure, key)
+    )
+      continue;
+    try {
+      const field = Object.getOwnPropertyDescriptor(answer, key);
+      if (!field || !("value" in field)) continue;
+      Object.defineProperty(failure, key, {
+        enumerable: true,
+        value: prepareFailureDetail(field.value, copies),
+      });
+    } catch {
+      // An unreadable or uncloneable detail must not hide the source failure.
+    }
+  }
+  // Clone the accepted values together so references across fields, such as
+  // a detail used as a Map key, survive in each caller's copy.
+  return structuredClone(failure);
 }
 
 function parseState(text: string | undefined): State {
@@ -130,21 +278,24 @@ function parseState(text: string | undefined): State {
       if (!key || !Number.isSafeInteger(count) || count < 0)
         return emptyState();
     }
-    for (const [key, result] of Object.entries(candidate.results)) {
-      if (
-        !/^[a-f\d]{64}$/.test(key) ||
-        !Number.isFinite(result?.fetchedAt) ||
-        !Number.isFinite(result?.keepMs) ||
-        result?.answer?.ok !== true ||
-        !Array.isArray(result.answer.results)
-      ) {
-        return emptyState();
-      }
-    }
     for (const [source, retryAt] of Object.entries(candidate.blocks)) {
       if (!source || !Number.isFinite(retryAt)) return emptyState();
     }
-    return candidate;
+    const results: Record<string, StoredResult> = {};
+    for (const [key, result] of Object.entries(candidate.results)) {
+      if (
+        /^[a-f\d]{64}$/.test(key) &&
+        isRecord(result) &&
+        Number.isFinite(result.fetchedAt) &&
+        Number.isFinite(result.keepMs) &&
+        isRecord(result.answer) &&
+        result.answer.ok === true &&
+        Array.isArray(result.answer.results)
+      ) {
+        results[key] = result as StoredResult;
+      }
+    }
+    return { ...candidate, results };
   } catch {
     return emptyState();
   }
@@ -236,16 +387,25 @@ export function createSearchCache(options: {
       }
     }
     const pending = inFlight.get(key);
+    const memoryEntry = memory.get(key);
+    const storedEntry = state.results[key];
+    const saved =
+      memoryEntry && storedEntry
+        ? storedEntry.fetchedAt > memoryEntry.fetchedAt
+          ? storedEntry
+          : memoryEntry
+        : (memoryEntry ?? storedEntry);
     if (!policy.saveToDisk) {
       if (pending) pending.diskAllowed = false;
-      if (state.results[key]) {
-        if (!memory.has(key)) memory.set(key, state.results[key]);
+      if (storedEntry) {
+        if (saved === storedEntry) memory.set(key, storedEntry);
         delete state.results[key];
         removed = true;
       }
+    } else if (memoryEntry && storedEntry && saved === storedEntry) {
+      memory.delete(key);
     }
     if (removed) await persist(state, true);
-    const saved = memory.get(key) ?? state.results[key];
     if (saved && now - saved.fetchedAt < policy.keepMs)
       return { ...saved.answer, fetchedAt: saved.fetchedAt, fromCache: true };
     if (pending) return undefined;
@@ -278,37 +438,35 @@ export function createSearchCache(options: {
       unsavedCounts.set(requestDay, (unsavedCounts.get(requestDay) ?? 0) + 1);
   }
 
-  async function record(
-    source: string,
+  // Keep answers and retry deadlines locally until their writes succeed.
+  async function recordSuccess(
     key: string,
     keepMs: number,
     pending: Pending,
-    answer: SavedAnswer,
+    answer: StoredResult["answer"],
     fetchedAt: number,
   ): Promise<void> {
-    // If saving the response fails, keep the answer or retry deadline locally
-    // without rewriting a stale snapshot.
-    if (answer.ok) {
+    if (inFlight.get(key) !== pending) return;
+    const result: StoredResult = {
+      fetchedAt,
+      keepMs,
+      answer: structuredClone(answer),
+    };
+    memory.set(key, result);
+    if (!pending.diskAllowed) return;
+    await withState(async (state) => {
       if (inFlight.get(key) !== pending) return;
-      const result: StoredResult = {
-        fetchedAt,
-        keepMs,
-        answer: copySuccessful(answer),
-      };
-      memory.set(key, result);
-      if (!pending.diskAllowed) return;
-      await withState(async (state) => {
-        if (inFlight.get(key) !== pending) return;
-        state.results[key] = result;
-        if (await persist(state)) memory.delete(key);
-      }).catch(() => undefined);
-    } else if (answer.retryAt !== undefined && answer.retryAt > fetchedAt) {
-      unsavedBlocks.set(
-        source,
-        Math.max(unsavedBlocks.get(source) ?? 0, answer.retryAt),
-      );
-      await withState((state) => persist(state)).catch(() => undefined);
-    }
+      state.results[key] = result;
+      if (await persist(state)) memory.delete(key);
+    }).catch(() => undefined);
+  }
+
+  async function recordBlock(source: string, retryAt: number): Promise<void> {
+    unsavedBlocks.set(
+      source,
+      Math.max(unsavedBlocks.get(source) ?? 0, retryAt),
+    );
+    await withState((state) => persist(state)).catch(() => undefined);
   }
 
   return {
@@ -348,13 +506,24 @@ export function createSearchCache(options: {
         async function request(): Promise<CachedAnswer<SavedAnswer>> {
           const answer = await ask();
           const fetchedAt = options.now();
-          await serialized(file, () =>
-            record(source, key, snapshot.keepMs, pending, answer, fetchedAt),
-          );
-          return answer.ok ? { ...answer, fetchedAt } : answer;
+          if (answer.ok) {
+            await serialized(file, () =>
+              recordSuccess(key, snapshot.keepMs, pending, answer, fetchedAt),
+            );
+            return { ...answer, fetchedAt };
+          }
+
+          const retryAt = readRetryAt(answer);
+          try {
+            return copyFailure(answer, retryAt);
+          } finally {
+            // Honor a readable deadline even if kind or message throws.
+            if (retryAt !== undefined && retryAt > fetchedAt)
+              await serialized(file, () => recordBlock(source, retryAt));
+          }
         }
       });
-      return copySuccessful((await promise) as CachedAnswer<A>);
+      return structuredClone(await promise) as CachedAnswer<A>;
     },
     async clear() {
       await serialized(file, () =>
@@ -439,3 +608,5 @@ const { createHash, randomUUID } = process.getBuiltinModule("node:crypto");
 const { mkdir, open, readFile, rename, rm } =
   process.getBuiltinModule("node:fs/promises");
 const { dirname } = process.getBuiltinModule("node:path");
+const { types } = process.getBuiltinModule("node:util");
+const { Serializer } = process.getBuiltinModule("node:v8");

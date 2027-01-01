@@ -13,6 +13,7 @@ import {
   readServerOfferChoices,
   serverOfferDetailsView,
   serverOfferFieldName,
+  serverOfferSourceIdentity,
 } from "../packages/picker/src/server-offer-details.ts";
 
 const schema = JSON.parse(
@@ -356,30 +357,35 @@ test("readServerOfferChoices records refusal and unanswered rows without mixing 
       index: 0,
       server: "docs-scoped-v1",
       kind: "runs-program",
+      source: serverOfferSourceIdentity(plan.offers[0]),
       decision: "refuse",
     },
     {
       index: 1,
       server: "docs-scoped-v2",
       kind: "runs-program",
+      source: serverOfferSourceIdentity(plan.offers[1]),
       decision: "add",
     },
     {
       index: 2,
       server: "docs-unscoped-v1230",
       kind: "runs-program",
+      source: serverOfferSourceIdentity(plan.offers[2]),
       decision: "unanswered",
     },
     {
       index: 3,
       server: "docs-unscoped-extra",
       kind: "runs-program",
+      source: serverOfferSourceIdentity(plan.offers[3]),
       decision: "refuse",
     },
     {
       index: 4,
       server: "docs-https",
       kind: "contacts-address",
+      source: serverOfferSourceIdentity(plan.offers[4]),
       decision: "unanswered",
     },
   ]);

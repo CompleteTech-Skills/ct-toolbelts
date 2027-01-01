@@ -205,6 +205,10 @@ export function buildLocalToolSelection(
     }
   }
 
+  const notice =
+    "beltNotice" in snapshot.state
+      ? { beltNotice: snapshot.state.beltNotice }
+      : {};
   let state: SearchState;
   if (input.respondingSources !== undefined) {
     state = searchStateFrom(
@@ -212,11 +216,23 @@ export function buildLocalToolSelection(
       rows,
       skipped,
       input.respondingSources,
+      notice.beltNotice,
     );
   } else if (snapshot.state.state === "offline") {
-    state = { state: "offline", text: snapshot.text, rows, skipped };
+    state = { state: "offline", text: snapshot.text, rows, skipped, ...notice };
   } else {
-    state = { state: "results", text: snapshot.text, rows, skipped };
+    state = {
+      state: "results",
+      text: snapshot.text,
+      rows,
+      skipped,
+      ...notice,
+      allSourcesFailed:
+        snapshot.state.state === "results" &&
+        snapshot.state.allSourcesFailed === true
+          ? true
+          : undefined,
+    };
   }
 
   const view = searchView(state);

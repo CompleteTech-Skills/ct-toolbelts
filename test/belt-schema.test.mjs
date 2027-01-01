@@ -16,10 +16,11 @@ const docs = await readFile(
   "utf8",
 );
 const extractExample = (text) =>
-  text.match(/```json\r?\n([\s\S]*?)\r?\n```/)?.[1];
-const exampleText = extractExample(docs);
-assert.ok(exampleText, "reference page contains a JSON example");
-const example = JSON.parse(exampleText);
+  [...text.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/g)]
+    .map((match) => JSON.parse(match[1]))
+    .find((value) => value.format_version === 1);
+const example = extractExample(docs);
+assert.ok(example, "reference page contains a complete JSON belt example");
 
 const ajv = new Ajv2020({ strict: true });
 addFormats(ajv);
@@ -140,14 +141,8 @@ test("permits an origin-less server as saved local data", () => {
 });
 
 test("extracts the reference example with LF and CRLF line endings", () => {
-  assert.deepEqual(
-    JSON.parse(extractExample(docs.replace(/\r?\n/g, "\r\n"))),
-    example,
-  );
-  assert.deepEqual(
-    JSON.parse(extractExample(docs.replace(/\r?\n/g, "\n"))),
-    example,
-  );
+  assert.deepEqual(extractExample(docs.replace(/\r?\n/g, "\r\n")), example);
+  assert.deepEqual(extractExample(docs.replace(/\r?\n/g, "\n")), example);
 });
 
 test("accepts exact repo limits and refuses malformed GitHub repositories", () => {

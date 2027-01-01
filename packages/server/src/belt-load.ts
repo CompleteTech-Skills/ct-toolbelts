@@ -155,6 +155,8 @@ export async function loadBelt(
     const warning = await deps.score(ready);
     if (!mayLoad(warning, false)) {
       const scoreMessage = formatScoreMessage(warning, ready);
+      const failureSuffix =
+        failures.length > 0 ? ` ${formatFailures(failures)}` : "";
       if (warning.confirm === "click") {
         const confirmed = await deps.confirmScore(warning, ready);
         if (confirmed !== true) {
@@ -162,15 +164,15 @@ export async function loadBelt(
             status: confirmed === false ? "refused" : "waiting",
             message:
               confirmed === false
-                ? `Belt load refused. ${scoreMessage}`
-                : `Waiting for confirmation. ${scoreMessage}`,
+                ? `Belt load refused. ${scoreMessage}${failureSuffix}`
+                : `Waiting for confirmation. ${scoreMessage}${failureSuffix}`,
             failures,
           };
         }
       } else {
         return {
           status: "waiting",
-          message: `Waiting for confirmation. ${scoreMessage}`,
+          message: `Waiting for confirmation. ${scoreMessage}${failureSuffix}`,
           failures,
         };
       }

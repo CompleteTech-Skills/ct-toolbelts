@@ -6,7 +6,13 @@ import type {
   IndexQuery,
   IndexSearchResult,
 } from "./index-search.ts";
+import { searchTermKey } from "./index-search.ts";
 import type { LocalIndex } from "./local-index.ts";
+import {
+  queryHiddenMatchDetail,
+  type HiddenFilterField,
+  type HiddenStoredValue,
+} from "./query-hidden-match-detail.ts";
 import {
   startLocalQuery,
   type LocalQueryPageOptions,
@@ -52,6 +58,8 @@ export type AgentQuerySession = {
 
 const MAX_NAME_LENGTH = 80;
 const MAX_REF_ECHO_LENGTH = 120;
+const MAX_MATCHED_FIELDS = 3;
+const MAX_MATCHED_WORDS_PER_FIELD = 2;
 const CONTROL_CHARS_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 const WHITESPACE_RE = /\s+/g;
 
@@ -72,10 +80,25 @@ function cleanMultiline(text: string): string {
     .trim();
 }
 
+function safePrefix(text: string, maxLength: number): string {
+  let end = maxLength;
+  if (
+    end > 0 &&
+    end < text.length &&
+    text.charCodeAt(end - 1) >= 0xd800 &&
+    text.charCodeAt(end - 1) <= 0xdbff &&
+    text.charCodeAt(end) >= 0xdc00 &&
+    text.charCodeAt(end) <= 0xdfff
+  ) {
+    end--;
+  }
+  return text.slice(0, end);
+}
+
 function truncateText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
-  if (maxLength <= 1) return text.slice(0, maxLength);
-  return `${text.slice(0, maxLength - 1).trimEnd()}…`;
+  if (maxLength <= 1) return safePrefix(text, maxLength);
+  return `${safePrefix(text, maxLength - 1).trimEnd()}…`;
 }
 
 function formatMarked(
@@ -112,9 +135,17 @@ function formatMatched(matched: readonly FieldMatch[]): string {
     }
   }
   const parts: string[] = [];
+  let omitted = 0;
   for (const [field, words] of byField) {
-    parts.push(`${field}(${words.join(", ")})`);
+    if (parts.length >= MAX_MATCHED_FIELDS) {
+      omitted += words.length;
+      continue;
+    }
+    const shown = words.slice(0, MAX_MATCHED_WORDS_PER_FIELD);
+    omitted += words.length - shown.length;
+    parts.push(`${field}(${shown.join(", ")})`);
   }
+  if (omitted > 0) parts.push(`+${omitted} more`);
   return parts.join(", ");
 }
 
@@ -286,6 +317,89 @@ function formatEntryDetails(entry: IndexEntry): string {
   return lines.join("\n");
 }
 
+function formatStoredValue(stored: HiddenStoredValue): string {
+  if (stored.status === "absent") return "absent";
+  const value = Array.isArray(stored.value)
+    ? stored.value.map(cleanOneLine).join("; ")
+    : cleanOneLine(stored.value);
+  const origin = stored.status === "inferred" ? "worked out" : "stated";
+  return `${JSON.stringify(value)} (${origin})`;
+}
+
+function formatFilterEvidence(entry: IndexEntry, query: IndexQuery): string[] {
+  const detail = queryHiddenMatchDetail([entry], entry.id, query);
+  if (detail.status !== "available" || detail.failures.length === 0) {
+    return [];
+  }
+
+  const lines = ["Filter comparison:"];
+  const failed = new Map<HiddenFilterField, (typeof detail.failures)[number]>();
+  for (const failure of detail.failures) failed.set(failure.field, failure);
+  const filters = query.filters;
+  const fields: HiddenFilterField[] = ["kind", "category", "task", "useCase"];
+  for (const field of fields) {
+    const requested = filters?.[field];
+    if (requested === undefined) continue;
+    if (
+      (field === "task" || field === "useCase") &&
+      searchTermKey(requested) === ""
+    ) {
+      continue;
+    }
+    const failure = failed.get(field);
+    if (failure !== undefined) {
+      lines.push(
+        `- ${field}: requested ${JSON.stringify(cleanOneLine(failure.requested))}; actual ${formatStoredValue(failure.stored)}`,
+      );
+      continue;
+    }
+    const actual: HiddenStoredValue =
+      field === "kind"
+        ? {
+            status: entry.kind.origin === "worked-out" ? "inferred" : "stated",
+            value: entry.kind.value,
+          }
+        : field === "category"
+          ? entry.category === undefined
+            ? { status: "absent" }
+            : {
+                status:
+                  entry.category.origin === "worked-out"
+                    ? "inferred"
+                    : "stated",
+                value: entry.category.value,
+              }
+          : field === "task"
+            ? entry.tasks === undefined
+              ? { status: "absent" }
+              : {
+                  status:
+                    entry.tasks.origin === "worked-out" ? "inferred" : "stated",
+                  value: entry.tasks.value.map((task) => taskText(task)),
+                }
+            : entry.useCases === undefined
+              ? { status: "absent" }
+              : {
+                  status:
+                    entry.useCases.origin === "worked-out"
+                      ? "inferred"
+                      : "stated",
+                  value: [...entry.useCases.value],
+                };
+    lines.push(
+      `- ${field}: matches ${JSON.stringify(cleanOneLine(requested))}; actual ${formatStoredValue(actual)}`,
+    );
+  }
+  return lines;
+}
+
+function formatResolvedEntry(entry: IndexEntry, query: IndexQuery): string {
+  return [
+    formatEntryDetails(entry),
+    ...formatFilterEvidence(entry, query),
+  ].join("\n");
+}
+
 function decodePrintedReference(ref: string): string | undefined {
   if (!ref.startsWith('"') || !ref.endsWith('"')) {
     return undefined;
@@ -315,6 +429,10 @@ export function startAgentQuery(
   index: Pick<LocalIndex, "all">,
   query: IndexQuery,
 ): AgentQuerySession {
+  const detailQuery: IndexQuery = {
+    ...query,
+    ...(query.filters === undefined ? {} : { filters: { ...query.filters } }),
+  };
   const session = startLocalQuery(index, query);
   const initialOffset =
     query !== null && typeof query === "object" && !Array.isArray(query)
@@ -351,7 +469,7 @@ export function startAgentQuery(
         const rawEntry = session.details(ref);
         return rawEntry === undefined
           ? formatUnavailable(ref)
-          : formatEntryDetails(rawEntry);
+          : formatResolvedEntry(rawEntry, detailQuery);
       }
       if (kind === "printed") {
         const decoded = decodePrintedReference(ref);
@@ -359,7 +477,7 @@ export function startAgentQuery(
           decoded === undefined ? undefined : session.details(decoded);
         return printedEntry === undefined
           ? formatUnavailable(ref)
-          : formatEntryDetails(printedEntry);
+          : formatResolvedEntry(printedEntry, detailQuery);
       }
       const rawEntry = session.details(ref);
       const decoded = decodePrintedReference(ref);
@@ -376,7 +494,7 @@ export function startAgentQuery(
       if (entry === undefined) {
         return formatUnavailable(ref);
       }
-      return formatEntryDetails(entry);
+      return formatResolvedEntry(entry, detailQuery);
     },
   };
 }

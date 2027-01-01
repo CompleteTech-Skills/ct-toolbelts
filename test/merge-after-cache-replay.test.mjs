@@ -41,6 +41,16 @@ const fixtures = {
       repo: "github.com/example/skills",
       path: "folder-one",
     },
+    {
+      source: "alpha",
+      name: "locale-z",
+      listingUrl: "https://alpha.example/z",
+    },
+    {
+      source: "alpha",
+      name: "locale-umlaut",
+      listingUrl: "https://alpha.example/ä",
+    },
   ],
   beta: [
     {
@@ -127,7 +137,7 @@ test("duplicate resolution is stable after reopening a mixed search cache", asyn
 
   assert.deepEqual(replay, first);
   assert.deepEqual(replayCalls, { alpha: 1, beta: 0, gamma: 0 });
-  assert.equal(first.results.length, 6);
+  assert.equal(first.results.length, 8);
 
   const membership = first.results.map(({ id, origin, foundOn, listings }) => ({
     id,
@@ -177,6 +187,13 @@ test("duplicate resolution is stable after reopening a mixed search cache", asyn
   const originals = Object.values(fixtures).flat();
   const preserved = first.results.flatMap((group) => group.listings);
   assert.equal(preserved.length, originals.length);
+  const preservedKeys = [...preserved]
+    .map((listing) => `${listing.source}/${listing.listingUrl}`)
+    .sort(compareCodeUnit);
+  assert.ok(
+    preservedKeys.indexOf("alpha/https://alpha.example/z") <
+      preservedKeys.indexOf("alpha/https://alpha.example/ä"),
+  );
   assert.deepEqual(
     [...preserved].sort((a, b) =>
       compareCodeUnit(

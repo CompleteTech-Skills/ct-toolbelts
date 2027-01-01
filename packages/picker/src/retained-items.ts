@@ -48,6 +48,41 @@ export function findRetained(items: readonly ItemInSession[]): RetainedItem[] {
     .map(({ id, kind, name, tokens }) => ({ id, kind, name, tokens }));
 }
 
+type DisambiguatedItem = {
+  item: RetainedItem;
+  suffix: string;
+};
+
+function disambiguateRetained(
+  sorted: readonly RetainedItem[],
+): DisambiguatedItem[] {
+  const counts = new Map<RetainedItem["kind"], Map<string, number>>();
+  for (const item of sorted) {
+    let byName = counts.get(item.kind);
+    if (!byName) {
+      byName = new Map<string, number>();
+      counts.set(item.kind, byName);
+    }
+    byName.set(item.name, (byName.get(item.name) ?? 0) + 1);
+  }
+
+  const seen = new Map<RetainedItem["kind"], Map<string, number>>();
+  return sorted.map((item) => {
+    const total = counts.get(item.kind)?.get(item.name) ?? 1;
+    if (total <= 1) {
+      return { item, suffix: "" };
+    }
+    let byName = seen.get(item.kind);
+    if (!byName) {
+      byName = new Map<string, number>();
+      seen.set(item.kind, byName);
+    }
+    const index = (byName.get(item.name) ?? 0) + 1;
+    byName.set(item.name, index);
+    return { item, suffix: ` (${index} of ${total})` };
+  });
+}
+
 export function retainedSection(
   items: readonly RetainedItem[],
   newSession: NewSessionSupport,
@@ -55,11 +90,14 @@ export function retainedSection(
   const sorted = sortedChecked(items);
   if (sorted.length === 0) return null;
 
-  const rows = sorted.map((item) =>
+  const totalTokens = sorted.reduce((sum, item) => sum + item.tokens, 0);
+  const rows = disambiguateRetained(sorted).map(({ item, suffix }) =>
     el(
       "li",
       {},
-      el("strong", {}, item.kind, ": ", item.name),
+      suffix
+        ? el("strong", {}, item.kind, ": ", item.name, suffix)
+        : el("strong", {}, item.kind, ": ", item.name),
       el("p", {}, `about ${item.tokens} tokens (estimate)`),
       el("p", {}, "Unloaded, still in context"),
     ),
@@ -86,6 +124,11 @@ export function retainedSection(
       "p",
       {},
       "These items were unloaded, still use context and still count in the load score until a new session starts.",
+    ),
+    el(
+      "p",
+      {},
+      `A new session would clear an estimated ${totalTokens} ${totalTokens === 1 ? "token" : "tokens"} from these items.`,
     ),
     el("ul", {}, ...rows),
     newSessionContent,

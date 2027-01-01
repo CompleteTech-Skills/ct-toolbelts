@@ -4,6 +4,7 @@ import {
   handleUnload,
   loadedItemsView,
 } from "../packages/picker/src/loaded-items.ts";
+import { findRetained } from "../packages/picker/src/retained-items.ts";
 import { renderNodes, renderPage } from "../packages/picker/src/picker-view.ts";
 
 const makeWarning = (overrides = {}) => ({
@@ -257,4 +258,114 @@ test("retained items with duplicate ids are rejected when newSession is supplied
     () => loadedItemsView(snapshot, undefined, { supported: true }),
     RangeError,
   );
+});
+
+test("retained rows stay stable when new-session support changes and disappear when context clears", () => {
+  const retained = findRetained([
+    {
+      id: "skill:guide",
+      kind: "skill",
+      name: "guide",
+      tokens: 500,
+      loaded: false,
+      inContext: true,
+    },
+    {
+      id: "tool:docs/read",
+      kind: "tool",
+      name: "docs/read",
+      tokens: 200,
+      loaded: false,
+      inContext: true,
+      definitionInContext: true,
+    },
+    {
+      id: "tool:private/search",
+      kind: "tool",
+      name: "private/search",
+      tokens: 150,
+      loaded: false,
+      inContext: true,
+      definitionInContext: false,
+    },
+  ]);
+  const snapshot = makeSnapshot({
+    loaded: [{ id: "tool:active", kind: "tool", name: "active", tokens: 300 }],
+    staying: retained,
+    warning: makeWarning({
+      score: "60",
+      level: "slow-down",
+      label: "Slow down",
+      symbol: ">",
+    }),
+  });
+
+  const unavailable = loadedItemsView(snapshot, undefined, {
+    supported: false,
+    reason: "This agent adapter cannot start a new session.",
+  });
+  const unavailableHtml = renderNodes(unavailable.body);
+  assert.match(unavailableHtml, /Still in the conversation/);
+  assert.match(unavailableHtml, /skill: guide/);
+  assert.match(unavailableHtml, /tool: docs\/read/);
+  assert.doesNotMatch(unavailableHtml, /private\/search/);
+  assert.match(
+    unavailableHtml,
+    /This agent adapter cannot start a new session\./,
+  );
+  assert.match(unavailableHtml, /Start a new session in your agent\./);
+  assert.doesNotMatch(unavailableHtml, /<button[^>]*>Start a new session/);
+  assert.equal(countOccurrences(unavailableHtml, "<button"), 1);
+  assert.match(
+    unavailable.announcement,
+    /Still in the conversation: skill guide, tool docs\/read/,
+  );
+
+  const supported = loadedItemsView(snapshot, undefined, { supported: true });
+  const supportedHtml = renderNodes(supported.body);
+  assert.match(supportedHtml, /Still in the conversation/);
+  assert.match(supportedHtml, /skill: guide/);
+  assert.match(supportedHtml, /tool: docs\/read/);
+  assert.doesNotMatch(supportedHtml, /private\/search/);
+  assert.match(supportedHtml, /Start a new session/);
+  assert.match(
+    supportedHtml,
+    /The new session starts without this conversation\./,
+  );
+  assert.match(supportedHtml, /name="action" value="new-session"/);
+  assert.match(supportedHtml, /name="confirm" value="yes"/);
+  assert.equal(countOccurrences(supportedHtml, "<button"), 2);
+  assert.match(
+    supported.announcement,
+    /Still in the conversation: skill guide, tool docs\/read/,
+  );
+
+  for (const html of [unavailableHtml, supportedHtml]) {
+    assert.match(html, /<\/strong> 60<\/p>/);
+    assert.match(html, /Slow down/);
+    assert.match(html, /Unload active/);
+    assert.equal(countOccurrences(html, 'name="action" value="unload"'), 1);
+    assert.equal(countOccurrences(html, 'name="item" value="tool:active"'), 1);
+  }
+  const retainedSectionStart = "<section><h2>Still in the conversation</h2>";
+  assert.equal(
+    unavailableHtml.slice(0, unavailableHtml.indexOf(retainedSectionStart)),
+    supportedHtml.slice(0, supportedHtml.indexOf(retainedSectionStart)),
+  );
+
+  const cleared = loadedItemsView({ ...snapshot, staying: [] }, undefined, {
+    supported: true,
+  });
+  const clearedHtml = renderNodes(cleared.body);
+  assert.doesNotMatch(clearedHtml, /Still in the conversation/);
+  assert.doesNotMatch(clearedHtml, /Start a new session/);
+  assert.doesNotMatch(
+    clearedHtml,
+    /The new session starts without this conversation\./,
+  );
+  assert.doesNotMatch(
+    clearedHtml,
+    /This agent adapter cannot start a new session\./,
+  );
+  assert.equal(cleared.announcement, null);
 });

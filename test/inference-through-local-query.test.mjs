@@ -155,8 +155,14 @@ test("infers distinct evidence from name, tags and description and surfaces work
     [listings.descriptionEvidence.id],
   );
   assert.deepEqual(taskFilter.hits[0].matched, [
-    { field: "task", word: "convert" },
-    { field: "task", word: "pdf" },
+    {
+      field: "task",
+      word: "convert",
+    },
+    {
+      field: "task",
+      word: "pdf",
+    },
   ]);
 
   const docDetails = entryDetails(inferred, listings.descriptionEvidence.id);

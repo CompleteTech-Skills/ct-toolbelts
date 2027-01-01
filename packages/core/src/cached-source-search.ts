@@ -17,6 +17,9 @@ type SharedRequest = {
   callers: number;
 };
 
+const DEFAULT_LIMIT = 10;
+const DEFAULT_PAGE = 1;
+
 const sharedRequests = new WeakMap<SearchCache, Map<string, SharedRequest>>();
 
 /** Adapt a connector to parallel search while caching each source independently. */
@@ -34,12 +37,19 @@ export function createCachedSourceSearch(
     source: connector.source,
     async search(input, signal): Promise<SourceAnswer<SourceListing>> {
       if (signal?.aborted) throw signal.reason;
+      const cacheInput: SearchInput = {
+        ...input,
+        text: input.text,
+        owner: input.owner,
+        limit: input.limit ?? DEFAULT_LIMIT,
+        page: input.page ?? DEFAULT_PAGE,
+      };
       const key = JSON.stringify([
         connector.source,
-        input.text.trim(),
-        input.owner,
-        input.limit,
-        input.page,
+        cacheInput.text.trim(),
+        cacheInput.owner,
+        cacheInput.limit,
+        cacheInput.page,
       ]);
       let shared = inFlight.get(key);
       while (shared?.controller.signal.aborted) {
@@ -75,8 +85,8 @@ export function createCachedSourceSearch(
         const controller = new AbortController();
         let pending: SharedRequest;
         const promise = cache
-          .search(connector.source, input, policy, () =>
-            connector.search(input, controller.signal),
+          .search(connector.source, cacheInput, policy, () =>
+            connector.search(cacheInput, controller.signal),
           )
           .finally(() => {
             if (inFlight.get(key) === pending) inFlight.delete(key);
@@ -89,27 +99,32 @@ export function createCachedSourceSearch(
         // Let the cache apply each adapter's policy even when this adapter
         // joins an upstream request already reserved by another one. The cache
         // shares the pending answer and runs reserve() for every caller.
-        answerPromise = cache.search(connector.source, input, policy, () => {
-          // cache.clear() drops its pending request map without knowing
-          // about this adapter's map. If this callback runs, the cache has
-          // started a distinct upstream request, so give it its own
-          // controller and caller count instead of reusing the old one.
-          const previous = shared!;
-          if (active) previous.callers--;
-          const request: SharedRequest = {
-            controller: new AbortController(),
-            callers: active ? 1 : 0,
-            promise: answerPromise,
-          };
-          if (!active) request.controller.abort();
-          shared = request;
-          inFlight.set(key, request);
-          return connector
-            .search(input, request.controller.signal)
-            .finally(() => {
-              if (inFlight.get(key) === request) inFlight.delete(key);
-            });
-        });
+        answerPromise = cache.search(
+          connector.source,
+          cacheInput,
+          policy,
+          () => {
+            // cache.clear() drops its pending request map without knowing
+            // about this adapter's map. If this callback runs, the cache has
+            // started a distinct upstream request, so give it its own
+            // controller and caller count instead of reusing the old one.
+            const previous = shared!;
+            if (active) previous.callers--;
+            const request: SharedRequest = {
+              controller: new AbortController(),
+              callers: active ? 1 : 0,
+              promise: answerPromise,
+            };
+            if (!active) request.controller.abort();
+            shared = request;
+            inFlight.set(key, request);
+            return connector
+              .search(cacheInput, request.controller.signal)
+              .finally(() => {
+                if (inFlight.get(key) === request) inFlight.delete(key);
+              });
+          },
+        );
       }
       shared.callers++;
       const leave = () => {

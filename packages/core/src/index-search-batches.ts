@@ -258,6 +258,12 @@ export async function ingestSearchBatch(
   permissions: SearchBatchPermissions,
 ): Promise<IngestSearchBatchResult> {
   const { entries, rejected } = searchEntriesFromResults(combined, permissions);
+  const moreSources = Array.isArray(combined.moreSources)
+    ? [...combined.moreSources]
+    : [];
+  const skipped = Array.isArray(combined.skipped)
+    ? combined.skipped.map((item) => ({ ...item }))
+    : [];
   const checked = checkPermissions(permissions);
   for (const entry of entries) {
     if (!checked.mayBeSaved) continue;
@@ -270,11 +276,7 @@ export async function ingestSearchBatch(
   return {
     entries,
     rejected,
-    moreSources: Array.isArray(combined.moreSources)
-      ? [...combined.moreSources]
-      : [],
-    skipped: Array.isArray(combined.skipped)
-      ? combined.skipped.map((item) => ({ ...item }))
-      : [],
+    moreSources,
+    skipped,
   };
 }

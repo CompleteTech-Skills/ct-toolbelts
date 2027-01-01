@@ -68,9 +68,12 @@ function pinLabel(pin: SavedPin, currentProject: string | null): string {
   return `${pin.belt} — ${pin.agent} — ${pinScopeLabel(pin, currentProject)}`;
 }
 
+const PINS_UNAVAILABLE_MESSAGE =
+  "Saved pins are unavailable right now. This does not mean there are no pins. Reopen the screen to read the current list.";
+
 function pinView(
   context: PinManagementContext,
-  pins: readonly SavedPin[],
+  pins: readonly SavedPin[] | null,
   message: string | null = null,
 ): PickerView {
   const body: ViewNode[] = [
@@ -157,7 +160,11 @@ function pinView(
   body.push(actionForm("pin-save", {}, ...controls));
 
   body.push(el("h2", {}, "Existing pins"));
-  if (pins.length === 0) {
+  if (pins === null) {
+    body.push(
+      el("p", { class: "error", role: "alert" }, PINS_UNAVAILABLE_MESSAGE),
+    );
+  } else if (pins.length === 0) {
     body.push(el("p", {}, "No pins saved."));
   } else {
     for (const pin of pins) {
@@ -179,7 +186,13 @@ function pinView(
   body.push(
     actionForm("pin-cancel", {}, el("button", { type: "submit" }, "Cancel")),
   );
-  return { title: "Manage pinned belts", body, announcement: message };
+  const announcement =
+    pins === null
+      ? message === null
+        ? PINS_UNAVAILABLE_MESSAGE
+        : `${message} ${PINS_UNAVAILABLE_MESSAGE}`
+      : message;
+  return { title: "Manage pinned belts", body, announcement };
 }
 
 export function createPinManagementScreen(
@@ -207,7 +220,13 @@ export function createPinManagementScreen(
   });
 
   async function view(message: string | null = null): Promise<PickerView> {
-    return pinView(boundContext, await store.list(), message);
+    let pins: readonly SavedPin[] | null;
+    try {
+      pins = await store.list();
+    } catch {
+      pins = null;
+    }
+    return pinView(boundContext, pins, message);
   }
 
   async function update(message: string | null = null) {
@@ -252,7 +271,18 @@ export function createPinManagementScreen(
         } catch {
           return update("That pin is no longer available.");
         }
-        const current = await store.list();
+        let current: SavedPin[];
+        try {
+          current = await store.list();
+        } catch {
+          return renderUpdate(
+            pinView(
+              boundContext,
+              null,
+              "Could not read saved pins; no pin was removed.",
+            ),
+          );
+        }
         const target = current.find((pin) => pinKey(pin) === submitted);
         if (!Array.isArray(parsed) || !target) {
           return update("That pin is no longer available.");

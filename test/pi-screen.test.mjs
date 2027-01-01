@@ -354,6 +354,19 @@ test("terminal cursor and delete keys do not change the query", () => {
   assert.deepEqual(events, [{ type: "query", text: "alpha" }]);
 });
 
+test("focusQuery returns keyboard input to the query from actions", () => {
+  const events = [];
+  const screen = createScreen(makeView(), (event) => events.push(event));
+
+  screen.handleInput("\x1b[Z");
+  assert.equal(screen.query(), "");
+  screen.focusQuery();
+  screen.handleInput("x");
+  assert.equal(screen.query(), "x");
+  screen.handleInput("\r");
+  assert.deepEqual(events, [{ type: "query", text: "x" }]);
+});
+
 test("wide symbols wrap without exceeding terminal columns", () => {
   for (const symbol of ["✅", "⚡", "☕", "⌚"]) {
     const screen = createScreen(makeView({ title: symbol }), () => {});
@@ -383,4 +396,17 @@ test("backspace edits the query and tab cycles cleanly", () => {
   screen.handleInput("\b");
   screen.handleInput("\r");
   assert.deepEqual(events.at(-1), { type: "query", text: "abc" });
+});
+
+test("query edits are readable without emitting screen events", () => {
+  const events = [];
+  const screen = createScreen(makeView(), (event) => events.push(event));
+
+  screen.handleInput("typed");
+  screen.handleInput(" ");
+  screen.handleInput("name");
+  screen.handleInput("\x7f");
+
+  assert.equal(screen.query(), "typed nam");
+  assert.deepEqual(events, []);
 });

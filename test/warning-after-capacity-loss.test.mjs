@@ -370,7 +370,7 @@ test("same capacity-loss sequence keeps confirmation waiting when user is absent
   );
 });
 
-test("zero reported capacity also clears a previous strong warning and stays distinct from known zero", () => {
+test("zero reported capacity clears a strong warning and differs from a zero-item score", () => {
   const personPresent = true;
   const previousStrong = evaluatePreview({
     input: { items: HIGH_LOAD_ITEMS, totalContext: TOTAL_CONTEXT },
@@ -394,13 +394,15 @@ test("zero reported capacity also clears a previous strong warning and stays dis
   assert.equal(zeroCapacity.score.display, "unknown");
   assert.equal(zeroCapacity.score.level, null);
 
-  assert.equal(zeroCapacity.warning.score, "unknown");
-  assert.equal(zeroCapacity.warning.level, null);
-  assert.equal(zeroCapacity.warning.label, "Unknown");
-  assert.equal(zeroCapacity.warning.symbol, "?");
-  assert.equal(zeroCapacity.warning.message, null);
-  assert.equal(zeroCapacity.warning.confirm, "none");
-  assert.ok(zeroCapacity.warning.note?.includes(UNKNOWN_CAPACITY_MESSAGE));
+  assertWarningMatches(zeroCapacity, {
+    score: "unknown",
+    level: null,
+    label: "Unknown",
+    symbol: "?",
+    message: null,
+    note: "No context space remains, so there is no score. Estimate: some score inputs are estimated.",
+    confirm: "none",
+  });
   assert.ok(!zeroCapacity.text.includes(previousStrong.warning.score));
   assert.ok(!zeroCapacity.text.includes(SLOW_DOWN_MESSAGE));
   assert.notEqual(zeroCapacity.text, knownZero.text);

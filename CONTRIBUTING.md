@@ -45,6 +45,10 @@ In a skill entry, write `repo` as `github.com/owner/repo` in lower case. Give th
 
 In a tool server entry, give an npm package with an exact version (or an HTTPS address) and each tool's SHA-256 fingerprint.
 
+### Updating an existing belt
+
+Change `version` when its contents or intent change; keep `format_version` at `1` unless the file format changes. See the [worked belt update](docs/belt-update-example.md) for a changed tool and an unchanged skill.
+
 See [docs/belt-format.md](docs/belt-format.md) for all fields and limits. See [docs/index-entry.md](docs/index-entry.md) for categories.
 
 ## 3. Rules
@@ -65,6 +69,42 @@ npm run check
 This runs formatting, type checking, and tests.
 
 Automatic checks of repositories, commits, and skill names are planned (#128). Until then, reviewers check them by hand.
+
+### Fixing duplicate entry errors
+
+These synthetic JSON examples are valid belt text (JSON is accepted as YAML). Verify the intended pin before removing a duplicate; never guess.
+
+Same skill `repo` and `path` at two commits (rejected at `items[1]`):
+
+```json
+{"format_version":1,"name":"dup-skill","version":"1.0.0","items":[
+  {"kind":"skill","name":"check-old","repo":"github.com/example-org/sample-skills","path":"skills/site-check","commit":"0123456789abcdef0123456789abcdef01234567"},
+  {"kind":"skill","name":"check-new","repo":"github.com/example-org/sample-skills","path":"skills/site-check","commit":"89abcdef0123456789abcdef0123456789abcdef"}]}
+```
+
+Keep one entry; verify which commit is the intended pin:
+```json
+{"format_version":1,"name":"dup-skill","version":"1.0.0","items":[{"kind":"skill","name":"site-check","repo":"github.com/example-org/sample-skills","path":"skills/site-check","commit":"89abcdef0123456789abcdef0123456789abcdef"}]}
+```
+
+Repeated `server` name and repeated tool `name` (rejected at `items[1].server` and `items[0].tools[1].name`):
+```json
+{"format_version":1,"name":"dup-tool","version":"1.0.0","items":[
+  {"kind":"tool","server":"site-tools","package":"npm:@example-org/site-tools@1.2.3","tools":[{"name":"check_links","fingerprint":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"name":"check_links","fingerprint":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]},
+  {"kind":"tool","server":"site-tools","package":"npm:@example-org/site-tools@1.2.3","tools":[{"name":"check_images","fingerprint":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]}]}
+```
+
+Group distinct tools under one `server` with one entry per tool `name`; verify which server origin (package version or URL) and tool fingerprint are the intended pins:
+```json
+{"format_version":1,"name":"dup-tool","version":"1.0.0","items":[{"kind":"tool","server":"site-tools","package":"npm:@example-org/site-tools@1.2.3","tools":[{"name":"check_links","fingerprint":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},{"name":"check_images","fingerprint":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]}]}
+```
+
+Two different servers may share the same tool `name` (valid):
+```json
+{"format_version":1,"name":"shared-tool-name","version":"1.0.0","items":[
+  {"kind":"tool","server":"site-tools","package":"npm:@example-org/site-tools@1.2.3","tools":[{"name":"check_links","fingerprint":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]},
+  {"kind":"tool","server":"docs-tools","package":"npm:@example-org/docs-tools@2.0.0","tools":[{"name":"check_links","fingerprint":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}]}]}
+```
 
 ## 5. What the check does not cover
 

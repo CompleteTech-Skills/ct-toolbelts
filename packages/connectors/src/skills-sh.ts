@@ -102,7 +102,13 @@ function parseItemSource(rawSource: string, name: string): ParsedSource | null {
 
   const repo = `github.com/${owner.toLowerCase()}/${repoName.toLowerCase()}`;
   const skill = skillPart ?? name;
-  const listingUrl = `${LISTING_HOME}${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/${encodeURIComponent(skill)}`;
+  let encodedSkill: string;
+  try {
+    encodedSkill = encodeURIComponent(skill);
+  } catch {
+    return null;
+  }
+  const listingUrl = `${LISTING_HOME}${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/${encodedSkill}`;
   return { kind: "github", provider: owner, repo, listingUrl };
 }
 
@@ -206,7 +212,7 @@ export function createSkillsShConnector(options: {
           !name ||
           !rawSource ||
           typeof installs !== "number" ||
-          !Number.isFinite(installs) ||
+          !Number.isSafeInteger(installs) ||
           installs < 0
         ) {
           dropped += 1;

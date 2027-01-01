@@ -145,6 +145,26 @@ function selectField(
   current: string | undefined,
   options: readonly string[],
 ): ReturnType<typeof el> {
+  let selected = current;
+  let values = options;
+  let unavailableTask = false;
+  if (name === "task" && current !== undefined) {
+    // Matching ignores case, but a native single select must submit one spelling.
+    const key = current.toLowerCase();
+    const matches = (value: string) => value.toLowerCase() === key;
+    const available = options.includes(current)
+      ? current
+      : options.find(matches);
+    if (available === undefined) {
+      unavailableTask = true;
+      values = [current, ...options];
+    } else {
+      selected = available;
+      values = options.filter(
+        (value) => value === available || !matches(value),
+      );
+    }
+  }
   return el(
     "label",
     {},
@@ -153,36 +173,53 @@ function selectField(
       "select",
       { name },
       el("option", { value: "" }, "Any"),
-      ...options.map((value) =>
+      ...values.map((value) =>
         el(
           "option",
-          {
-            value,
-            ...((
-              name === "task"
-                ? value.toLowerCase() === current?.toLowerCase()
-                : value === current
-            )
-              ? { selected: true }
-              : {}),
-          },
-          value,
+          { value, ...(value === selected ? { selected: true } : {}) },
+          unavailableTask && value === current
+            ? `${value} (no longer available)`
+            : value,
         ),
       ),
     ),
   );
 }
 
+/** Keep one observed spelling per lowercase key and, for navigation, search key. */
+export function taskOptions(
+  entries: readonly IndexEntry[],
+  searchKey?: (value: string) => string,
+): string[] {
+  const byKey = new Map<string, Map<string, string>>();
+  for (const entry of entries) {
+    for (const task of entry.tasks?.value ?? []) {
+      const value = taskText(task);
+      const key = value.toLowerCase();
+      let group = byKey.get(key);
+      if (group === undefined) {
+        group = new Map();
+        byKey.set(key, group);
+      }
+      const variant = searchKey?.(value) ?? key;
+      const existing = group.get(variant);
+      if (existing === undefined || value < existing) {
+        group.set(variant, value);
+      }
+    }
+  }
+  return [...byKey.entries()]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .flatMap(([, group]) => [...group.values()].sort());
+}
+
 export function indexFilterView(
   entries: readonly IndexEntry[],
   filters: IndexFilters,
 ): PickerView {
+  const isEmptyIndex = entries.length === 0;
   const matches = applyIndexFilters(entries, filters);
-  const tasks = [
-    ...new Set(
-      entries.flatMap((entry) => entry.tasks?.value.map(taskText) ?? []),
-    ),
-  ];
+  const tasks = taskOptions(entries);
   const form = actionForm(
     "filter-index",
     {},
@@ -192,14 +229,85 @@ export function indexFilterView(
     el("button", { type: "submit" }, "Show results"),
   );
 
+  if (isEmptyIndex) {
+    const hasActiveFilters = filterNames.some(
+      (name) => filters[name] !== undefined,
+    );
+    return {
+      title: "Browse index",
+      body: [
+        form,
+        el(
+          "section",
+          {},
+          el("h2", {}, "Empty index"),
+          el(
+            "p",
+            {},
+            hasActiveFilters
+              ? "There are no indexed items to browse. Removing filters will not show results until items are indexed."
+              : "There are no indexed items to browse.",
+          ),
+        ),
+      ],
+      announcement: "0 results; there are no indexed items to browse",
+    };
+  }
+
+  const withoutCategory: IndexFilters = {};
+  if (filters.task !== undefined) withoutCategory.task = filters.task;
+  if (filters.kind !== undefined) withoutCategory.kind = filters.kind;
+  const entriesWithoutCategory = applyIndexFilters(entries, withoutCategory);
+  const unknownCategoryCount = entriesWithoutCategory.filter(
+    (entry) => entry.category === undefined,
+  ).length;
+
+  const suggestions = suggestRemoval(entries, filters);
+  const first = suggestions[0];
+  const hasOnlyCategoryFilter =
+    filters.category !== undefined &&
+    filters.task === undefined &&
+    filters.kind === undefined;
+  const hasEquivalentRecoveryAction =
+    matches.length === 0 &&
+    (suggestions.some((suggestion) => suggestion.filter === "category") ||
+      (first === undefined && hasOnlyCategoryFilter));
+
   const categoryCounts = CATEGORIES.flatMap((category) => {
     const count = applyIndexFilters(entries, { ...filters, category }).length;
     return count > 0 ? [{ category, count }] : [];
   });
+  const unknownCategoryNote =
+    unknownCategoryCount > 0
+      ? [
+          el(
+            "p",
+            {},
+            unknownCategoryCount === 1
+              ? "1 otherwise matching entry has no category (Category not known). Choosing other selects only entries labelled other."
+              : `${unknownCategoryCount} otherwise matching entries have no category (Category not known). Choosing other selects only entries labelled other.`,
+          ),
+        ]
+      : [];
+  const clearCategoryControl =
+    filters.category !== undefined && !hasEquivalentRecoveryAction
+      ? [
+          actionForm(
+            "filter-index",
+            hiddenFilters(filters, "category"),
+            el(
+              "button",
+              { type: "submit" },
+              `Clear category filter (${entriesWithoutCategory.length} ${entriesWithoutCategory.length === 1 ? "result" : "results"})`,
+            ),
+          ),
+        ]
+      : [];
   const browse = el(
     "section",
     {},
     el("h2", {}, "Browse by category"),
+    ...unknownCategoryNote,
     ...categoryCounts.map(({ category, count }) =>
       actionForm(
         "filter-index",
@@ -207,10 +315,17 @@ export function indexFilterView(
         el("button", { type: "submit" }, `${category} (${count})`),
       ),
     ),
+    ...clearCategoryControl,
   );
 
-  const resultNodes = matches.map((entry) =>
-    el(
+  const resultNodes = matches.map((entry) => {
+    const taskOrigin = entry.tasks?.origin;
+    const taskItems = entry.tasks?.value.length
+      ? entry.tasks.value.map((task) =>
+          el("li", {}, `${taskText(task)} (${originText(taskOrigin!)})`),
+        )
+      : [el("li", {}, "None listed")];
+    return el(
       "section",
       {},
       el("h3", {}, entry.name),
@@ -222,19 +337,11 @@ export function indexFilterView(
         ` (${originText(entry.kind.origin)})`,
       ),
       el("p", {}, "Category: ", categoryText(entry.category)),
-      el(
-        "p",
-        {},
-        "Tasks: ",
-        ...(entry.tasks?.value.flatMap((task) => [
-          `${taskText(task)} (${originText(entry.tasks!.origin)})`,
-        ]) ?? ["None listed"]),
-      ),
-    ),
-  );
+      el("p", {}, "Tasks:"),
+      el("ul", {}, ...taskItems),
+    );
+  });
 
-  const suggestions = suggestRemoval(entries, filters);
-  const first = suggestions[0];
   const announcement = `${matches.length} ${matches.length === 1 ? "result" : "results"}${first === undefined ? "" : `; remove the ${first.filter} filter (${first.found} results)`}`;
   const body = [form, browse];
   if (matches.length > 0) {

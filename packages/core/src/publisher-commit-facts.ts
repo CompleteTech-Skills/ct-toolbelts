@@ -81,6 +81,14 @@ const UNKNOWN_REASONS = new Set<
   Extract<CommitMembership, { status: "unknown" }>["reason"]
 >(["offline", "rate-limited", "not-found", "moved", "invalid-response"]);
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 function asciiLower(value: string): string | null {
   let result = "";
   for (let i = 0; i < value.length; i += 1) {
@@ -393,14 +401,38 @@ export async function resolvePublisherCommitFacts(
   evidence: DefaultBranchEvidence | null | undefined,
   providers: readonly KnownProvider[] = KNOWN_PROVIDERS,
 ): Promise<PublisherCommitFacts> {
+  const skillSnapshot: SkillRevision = {
+    repo: skill.repo,
+    commit: skill.commit,
+    ...(skill.provider === undefined ? {} : { provider: skill.provider }),
+    ...(skill.official === undefined
+      ? {}
+      : { official: { basis: skill.official.basis } }),
+  };
+  const evidenceSnapshot: DefaultBranchEvidence | null | undefined =
+    isPlainRecord(evidence)
+      ? ({
+          ...evidence,
+          membership: isPlainRecord(evidence.membership)
+            ? { ...evidence.membership }
+            : evidence.membership,
+        } as DefaultBranchEvidence)
+      : evidence;
+  const providerSnapshot = providers.map((provider) => ({
+    id: provider.id,
+    name: provider.name,
+    organization: provider.organization,
+    organizationId: provider.organizationId,
+  }));
+
   const identity = await resolvePublisher(
     {
-      repo: skill.repo,
-      provider: skill.provider,
-      official: skill.official,
+      repo: skillSnapshot.repo,
+      provider: skillSnapshot.provider,
+      official: skillSnapshot.official,
     },
     lookUp,
-    providers,
+    providerSnapshot,
   );
 
   const repository = identity.status === "unknown" ? null : identity.repository;
@@ -409,8 +441,8 @@ export async function resolvePublisherCommitFacts(
   const { commit, membership } = evaluateMembership(
     repository,
     movedFrom,
-    skill.commit,
-    evidence,
+    skillSnapshot.commit,
+    evidenceSnapshot,
   );
 
   const trustedItemFacts: PublisherFacts = Object.freeze({

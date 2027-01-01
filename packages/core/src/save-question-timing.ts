@@ -52,12 +52,34 @@ type MemoryState = {
 };
 
 const sha256Pattern = /^[0-9a-f]{64}$/;
+const fileQueues = new WeakMap<CacheFile, Promise<void>>();
+
+function runWithFileQueue<T>(
+  file: CacheFile,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const previous = fileQueues.get(file) ?? Promise.resolve();
+  const task = previous.then(() =>
+    file.withLock ? file.withLock(operation) : operation(),
+  );
+  const tail = task.then(
+    () => undefined,
+    () => undefined,
+  );
+  fileQueues.set(file, tail);
+  void tail.then(() => {
+    if (fileQueues.get(file) === tail) {
+      fileQueues.delete(file);
+    }
+  });
+  return task;
+}
 
 function itemKey(item: ItemRef): string {
   return `${item.kind}\0${item.id}`;
 }
 
-function compareItems(a: ItemRef, b: ItemRef): number {
+export function compareItems(a: ItemRef, b: ItemRef): number {
   if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
   if (a.id !== b.id) return a.id < b.id ? -1 : 1;
   return 0;
@@ -109,9 +131,13 @@ function parseMemory(text: string | undefined): MemoryState | null {
       return null;
     }
     const asked: string[] = [];
+    const seen = new Set<string>();
     for (const key of rawEntry.asked) {
       if (typeof key !== "string" || !sha256Pattern.test(key)) return null;
-      if (!asked.includes(key)) asked.push(key);
+      if (!seen.has(key)) {
+        seen.add(key);
+        asked.push(key);
+      }
     }
     projects[hash] = { optedOut: rawEntry.optedOut, asked };
   }
@@ -141,6 +167,17 @@ export function addedItems(
   return [...added.values()].sort(compareItems);
 }
 
+/** Return events through the most recent completed round boundary. */
+export function completedRoundPrefix(
+  events: readonly SessionEvent[],
+): readonly SessionEvent[] {
+  let boundary = -1;
+  for (let index = 0; index < events.length; index++) {
+    if (events[index].type === "round-end") boundary = index;
+  }
+  return boundary < 0 ? [] : events.slice(0, boundary + 1);
+}
+
 /** Return the order-independent SHA-256 key for a set of items. */
 export function setKey(items: readonly ItemRef[]): string {
   const unique = new Map<string, ItemRef>();
@@ -156,8 +193,6 @@ export function setKey(items: readonly ItemRef[]): string {
 
 /** Open the per-project save question memory backed by a CacheFile. */
 export function openSaveMemory(file: CacheFile): SaveMemory {
-  let writeQueue: Promise<void> = Promise.resolve();
-
   async function readMemory(): Promise<MemoryState | null> {
     let raw: string | undefined;
     try {
@@ -169,14 +204,7 @@ export function openSaveMemory(file: CacheFile): SaveMemory {
   }
 
   function runLocked<T>(operation: () => Promise<T>): Promise<T> {
-    const task = writeQueue.then(() =>
-      file.withLock ? file.withLock(operation) : operation(),
-    );
-    writeQueue = task.then(
-      () => undefined,
-      () => undefined,
-    );
-    return task;
+    return runWithFileQueue(file, operation);
   }
 
   function runWrite(update: (state: MemoryState) => void): Promise<void> {
@@ -196,21 +224,21 @@ export function openSaveMemory(file: CacheFile): SaveMemory {
       if (!Number.isSafeInteger(afterRounds) || afterRounds < 1) {
         throw new RangeError("afterRounds must be a positive integer");
       }
+      const pKey = projectKey(o.project);
       const items = addedItems(o.events, o.beltItems);
+      let completedRounds = 0;
+      for (const event of o.events) {
+        if (event.type === "round-end") completedRounds++;
+      }
       const state = await readMemory();
       if (state === null) {
         return { ask: false, items, reason: "memory-unreadable" };
       }
-      const pKey = projectKey(o.project);
       const entry = Object.hasOwn(state.projects, pKey)
         ? state.projects[pKey]
         : undefined;
       if (entry?.optedOut) {
         return { ask: false, items, reason: "opted-out" };
-      }
-      let completedRounds = 0;
-      for (const event of o.events) {
-        if (event.type === "round-end") completedRounds++;
       }
       if (completedRounds < afterRounds) {
         return { ask: false, items, reason: "too-early" };

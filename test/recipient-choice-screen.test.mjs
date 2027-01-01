@@ -125,7 +125,7 @@ test("mixed belt shows every unavailable label, affected tool, explanation, rema
   assert.equal(update.title, "Check item availability");
   assert.match(
     update.announcement ?? "",
-    /3 unavailable items and 2 remaining/,
+    /Unavailable: 2 skills and 2 tools in 1 server group; remaining: 1 skill and 1 tool in 1 server group for mixed-belt\./,
   );
 
   // Resolving load-rest returns only the selected remainder

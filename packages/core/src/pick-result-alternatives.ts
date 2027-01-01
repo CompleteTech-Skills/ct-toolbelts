@@ -15,23 +15,9 @@ export type PickAlternativePage = {
   nextOffset?: number;
 };
 
-function indexRow(id: string): PickDisplayRow {
-  return { id, line: id };
-}
-
-function indexFallback(result: PickResult): PickRecommendation {
-  return {
-    pick: null,
-    confidence: null,
-    basis: "index",
-    reason: result.reason,
-    alternatives: result.order.map(indexRow),
-  };
-}
-
 /**
  * Present a pick alongside the other results in the original index order.
- * Display text is matched only by stable ID; missing rows fall back to IDs.
+ * Use the ID itself when display text is missing or ambiguous.
  */
 export function presentPickResult(
   result: PickResult,
@@ -44,12 +30,38 @@ export function presentPickResult(
     byId.set(row.id, matches);
   }
 
+  function displayRow(id: string): PickDisplayRow {
+    const matches = byId.get(id);
+    return matches?.length === 1 ? { ...matches[0]! } : { id, line: id };
+  }
+
+  function indexFallback(reason: string): PickRecommendation {
+    return {
+      pick: null,
+      confidence: null,
+      basis: "index",
+      reason,
+      alternatives: result.order.map(displayRow),
+    };
+  }
+
   if (result.pick?.kind === "item") {
     const selectedId = result.pick.id;
     const orderMatches = result.order.filter((id) => id === selectedId);
     const rowMatches = byId.get(selectedId) ?? [];
-    if (orderMatches.length !== 1 || rowMatches.length !== 1) {
-      return indexFallback(result);
+    if (orderMatches.length !== 1) {
+      return indexFallback(
+        orderMatches.length === 0
+          ? "The selected ID is missing from the ranking. Showing results in index order."
+          : "The selected ID appears more than once in the ranking. Showing results in index order.",
+      );
+    }
+    if (rowMatches.length !== 1) {
+      return indexFallback(
+        rowMatches.length === 0
+          ? "The selected ID has no display row. Showing results in index order."
+          : "The selected ID has multiple display rows. Showing results in index order.",
+      );
     }
     return {
       pick: { kind: "item", ...rowMatches[0]! },
@@ -58,10 +70,7 @@ export function presentPickResult(
       reason: result.reason,
       alternatives: result.order
         .filter((id) => id !== selectedId)
-        .map((id) => {
-          const matches = byId.get(id) ?? [];
-          return matches.length === 1 ? { ...matches[0]! } : indexRow(id);
-        }),
+        .map(displayRow),
     };
   }
 
@@ -71,23 +80,11 @@ export function presentPickResult(
       confidence: result.basis === "model" ? result.confidence : null,
       basis: result.basis,
       reason: result.reason,
-      alternatives: result.order.map((id) => {
-        const matches = byId.get(id) ?? [];
-        return matches.length === 1 ? { ...matches[0]! } : indexRow(id);
-      }),
+      alternatives: result.order.map(displayRow),
     };
   }
 
-  return {
-    pick: null,
-    confidence: null,
-    basis: "index",
-    reason: result.reason,
-    alternatives: result.order.map((id) => {
-      const matches = byId.get(id) ?? [];
-      return matches.length === 1 ? { ...matches[0]! } : indexRow(id);
-    }),
-  };
+  return indexFallback(result.reason);
 }
 
 /** Read a bounded page of alternatives, using offsets from the original list. */

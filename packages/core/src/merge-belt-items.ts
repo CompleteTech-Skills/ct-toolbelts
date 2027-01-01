@@ -8,6 +8,7 @@ import type {
 export type MergeBeltItemsResult = {
   items: BeltItem[];
   gained: string[];
+  gainedItems: BeltItem[];
   conflicts: string[];
 };
 
@@ -63,6 +64,7 @@ export function mergeBeltItems(
 ): MergeBeltItemsResult {
   const items: BeltItem[] = [];
   const gained: string[] = [];
+  const gainedItems: BeltItem[] = [];
   const conflicts: string[] = [];
   const gainedSet = new Set<string>();
   const conflictSet = new Set<string>();
@@ -77,7 +79,10 @@ export function mergeBeltItems(
         const copy = cloneSkill(source);
         skillByKey.set(key, copy);
         items.push(copy);
-        if (trackGained) addUnique(gained, gainedSet, copy.name);
+        if (trackGained) {
+          addUnique(gained, gainedSet, copy.name);
+          gainedItems.push(copy);
+        }
         return;
       }
       if (current.commit !== source.commit) {
@@ -98,8 +103,14 @@ export function mergeBeltItems(
         const existingTool = copy.tools.find((t) => t.name === tool.name);
         if (!existingTool) {
           copy.tools.push(cloneTool(tool));
-          if (trackGained)
+          if (trackGained) {
             addUnique(gained, gainedSet, toolLabel(copy.server, tool.name));
+            gainedItems.push({
+              kind: "tool",
+              server: copy.server,
+              tools: [cloneTool(tool)],
+            });
+          }
         } else if (existingTool.fingerprint !== tool.fingerprint) {
           addUnique(conflicts, conflictSet, toolLabel(copy.server, tool.name));
         }
@@ -128,12 +139,18 @@ export function mergeBeltItems(
       );
       if (!existingTool) {
         currentServer.tools.push(cloneTool(tool));
-        if (trackGained)
+        if (trackGained) {
           addUnique(
             gained,
             gainedSet,
             toolLabel(currentServer.server, tool.name),
           );
+          gainedItems.push({
+            kind: "tool",
+            server: currentServer.server,
+            tools: [cloneTool(tool)],
+          });
+        }
       } else if (existingTool.fingerprint !== tool.fingerprint) {
         addUnique(
           conflicts,
@@ -147,5 +164,5 @@ export function mergeBeltItems(
   for (const item of existing) apply(item, false);
   for (const item of added) apply(item, true);
 
-  return { items, gained, conflicts };
+  return { items, gained, gainedItems, conflicts };
 }

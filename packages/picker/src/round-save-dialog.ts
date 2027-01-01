@@ -19,6 +19,7 @@ import {
   saveQuestionAnswer,
   saveQuestionView,
   submitSaveQuestion,
+  type SaveQuestionSubmission,
 } from "./save-belt-screen.ts";
 
 export type RoundSaveLibrary = {
@@ -29,6 +30,9 @@ export type RoundSavePrompt = (
   view: PickerView,
   question: SaveQuestion,
   eligibleItems: readonly ItemRef[],
+  // A page that must respond to the submission can await the dialog's write
+  // and present corrections before releasing its place in the picker queue.
+  submit?: (values: ActionValues) => Promise<SaveQuestionSubmission>,
 ) => ActionValues | null | undefined | Promise<ActionValues | null | undefined>;
 
 export type RoundSaveDialogOptions = {
@@ -73,13 +77,25 @@ export function createRoundSaveDialog(
     let view = saveQuestionView(question);
 
     while (true) {
-      const values = await options.prompt(view, question, eligibleItems);
+      // Reuse the page's final submission. Plain prompts just return values
+      // and leave validation and persistence to the dialog as before.
+      let submitted: Promise<SaveQuestionSubmission> | undefined;
+      const submit = (values: ActionValues) => {
+        submitted = submitSaveQuestion(question, values, put);
+        return submitted;
+      };
+      const values = await options.prompt(
+        view,
+        question,
+        eligibleItems,
+        submit,
+      );
       if (values === null || values === undefined) {
         settled.set(question, { status: "not-saved" });
         return { choice: "not-now" };
       }
 
-      const submission = await submitSaveQuestion(question, values, put);
+      const submission = await (submitted ?? submit(values));
       const { result } = submission;
 
       if (result.status === "name-taken" || result.status === "invalid") {

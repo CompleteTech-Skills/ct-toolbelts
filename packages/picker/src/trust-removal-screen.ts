@@ -18,6 +18,12 @@ import {
   type ViewNode,
 } from "./picker-view.ts";
 import type { PickerHandlers } from "./picker-server.ts";
+import { previewTrustRemovalObservedVersionImpact } from "./trust-removal-observed-version-impact.ts";
+import {
+  trustRemovalDetailsView,
+  TRUST_INSPECT_CANCEL_ACTION,
+} from "./trust-removal-details.ts";
+export { TRUST_INSPECT_CANCEL_ACTION } from "./trust-removal-details.ts";
 
 export type TrustSettingsStore = {
   read(): Promise<TrustState>;
@@ -25,8 +31,11 @@ export type TrustSettingsStore = {
 };
 
 export const TRUST_REMOVE_ACTION = "trust-remove";
+export const TRUST_INSPECT_ACTION = "trust-inspect";
 export const TRUST_REFRESH_ACTION = "trust-refresh";
 export const TRUST_CANCEL_ACTION = "trust-cancel";
+
+const REFRESH_SUCCESS = "List refreshed.";
 
 const GROUP_ORDER: readonly {
   readonly group: TrustRow["group"];
@@ -95,7 +104,12 @@ type RowDetails = {
   readonly itemId: string | null;
   readonly valid: boolean | null;
   readonly operations: readonly string[];
-  readonly observedCount: number | null;
+  readonly observedVersions:
+    | readonly {
+        readonly itemId: string;
+        readonly version: string;
+      }[]
+    | null;
 };
 
 function readRowDetails(key: string): RowDetails {
@@ -109,7 +123,7 @@ function readRowDetails(key: string): RowDetails {
       itemId: null,
       valid: null,
       operations: [],
-      observedCount: null,
+      observedVersions: null,
     };
   }
   if (!Array.isArray(parsed)) {
@@ -119,7 +133,7 @@ function readRowDetails(key: string): RowDetails {
       itemId: null,
       valid: null,
       operations: [],
-      observedCount: null,
+      observedVersions: null,
     };
   }
   if (parsed.length === 3 && parsed[2] === "membership") {
@@ -129,7 +143,7 @@ function readRowDetails(key: string): RowDetails {
       itemId: null,
       valid: null,
       operations: [],
-      observedCount: null,
+      observedVersions: null,
     };
   }
   if (parsed.length === 8) {
@@ -139,14 +153,24 @@ function readRowDetails(key: string): RowDetails {
     const operations = Array.isArray(parsed[6])
       ? parsed[6].filter((item): item is string => typeof item === "string")
       : [];
-    const observedCount = Array.isArray(parsed[7]) ? parsed[7].length : null;
+    const observedVersions = Array.isArray(parsed[7])
+      ? parsed[7]
+          .filter(
+            (entry): entry is [string, string] =>
+              Array.isArray(entry) &&
+              entry.length === 2 &&
+              typeof entry[0] === "string" &&
+              typeof entry[1] === "string",
+          )
+          .map(([itemId, version]) => ({ itemId, version }))
+      : null;
     return {
       isMembership: false,
       scope,
       itemId,
       valid,
       operations,
-      observedCount,
+      observedVersions,
     };
   }
   return {
@@ -155,7 +179,7 @@ function readRowDetails(key: string): RowDetails {
     itemId: null,
     valid: null,
     operations: [],
-    observedCount: null,
+    observedVersions: null,
   };
 }
 
@@ -182,8 +206,8 @@ function rowSummary(row: TrustRow): string {
     if (details.itemId !== null && details.itemId !== row.scopeId) {
       parts.push(`item: ${cleanText(details.itemId)}`);
     }
-    if (details.observedCount !== null && details.observedCount > 0) {
-      parts.push(`observed versions: ${details.observedCount}`);
+    if (details.observedVersions !== null) {
+      parts.push(`observed versions: ${details.observedVersions.length}`);
     }
     if (details.valid === false) parts.push("invalid");
     if (row.savedAt !== null) parts.push(`saved: ${cleanText(row.savedAt)}`);
@@ -199,6 +223,7 @@ function rowLabel(row: TrustRow): string {
 
 function renderRow(row: TrustRow): ViewNode {
   const description = rowLabel(row);
+  const observedVersions = readRowDetails(row.key).observedVersions;
   return el(
     "li",
     {},
@@ -206,6 +231,29 @@ function renderRow(row: TrustRow): ViewNode {
       TRUST_REMOVE_ACTION,
       { key: row.key },
       el("span", {}, description),
+      observedVersions === null
+        ? ""
+        : el(
+            "div",
+            {
+              role: "group",
+              "aria-label": `Observed item versions (${observedVersions.length})`,
+            },
+            el("p", {}, `Observed item versions (${observedVersions.length}):`),
+            observedVersions.length === 0
+              ? el("p", {}, "No item versions were observed.")
+              : el(
+                  "ul",
+                  {},
+                  ...observedVersions.map(({ itemId, version }) =>
+                    el(
+                      "li",
+                      {},
+                      `${cleanText(itemId)} — version: ${cleanText(version)}`,
+                    ),
+                  ),
+                ),
+          ),
       " ",
       el(
         "button",
@@ -216,10 +264,24 @@ function renderRow(row: TrustRow): ViewNode {
         "Remove",
       ),
     ),
+    observedVersions === null
+      ? ""
+      : actionForm(
+          TRUST_INSPECT_ACTION,
+          { key: row.key },
+          el(
+            "button",
+            {
+              type: "submit",
+              "aria-label": `Inspect version impact for ${description}`,
+            },
+            "Inspect version impact",
+          ),
+        ),
   );
 }
 
-function trustRemovalView(
+export function trustRemovalView(
   rows: readonly TrustRow[] | null,
   message: string | null = null,
   isError = false,
@@ -233,17 +295,23 @@ function trustRemovalView(
   ];
 
   if (message !== null) {
-    body.push(el("p", isError ? { class: "error" } : {}, message));
+    const pageMessage =
+      message === REFRESH_SUCCESS && rows?.length === 0
+        ? `${message} No saved entries.`
+        : message;
+    body.push(el("p", isError ? { class: "error" } : {}, pageMessage));
   }
 
   if (rows === null) {
-    body.push(
-      el(
-        "p",
-        { class: "error" },
-        "Current settings could not be read. Refresh to try again.",
-      ),
-    );
+    if (message === null) {
+      body.push(
+        el(
+          "p",
+          { class: "error" },
+          "Current settings could not be read. Refresh to try again.",
+        ),
+      );
+    }
   } else {
     for (const section of GROUP_ORDER) {
       const groupRows = rows.filter((row) => row.group === section.group);
@@ -284,7 +352,11 @@ function trustRemovalView(
   };
 }
 
-/** Build a user-only settings screen over listTrust and removeTrust. */
+/**
+ * Build a user-only settings screen over listTrust and removeTrust.
+ * The live region announces "List refreshed." on every successful refresh.
+ * When all groups are empty, only the page paragraph adds "No saved entries."
+ */
 export function createTrustRemovalScreen(
   store: TrustSettingsStore,
 ): PickerHandlers {
@@ -305,9 +377,21 @@ export function createTrustRemovalScreen(
     }
   }
 
-  async function renderCurrent(message: string | null = null, isError = false) {
+  async function renderCurrent(
+    message: string | null = null,
+    isError = false,
+    readFailureMessage?: string,
+  ) {
+    const rows = await safeReadRows();
+    const visibleMessage =
+      rows === null
+        ? (readFailureMessage ??
+          (message === null
+            ? "Current settings could not be read. Refresh to try again."
+            : `${message}\n\nCurrent settings could not be read. Refresh to try again.`))
+        : message;
     return renderUpdate(
-      trustRemovalView(await safeReadRows(), message, isError),
+      trustRemovalView(rows, visibleMessage, rows === null || isError),
     );
   }
 
@@ -349,6 +433,7 @@ export function createTrustRemovalScreen(
             return renderCurrent(
               "That entry is no longer present. The list has been refreshed.",
               true,
+              "That entry is no longer present, but current settings could not be read. Refresh to try again.",
             );
           }
           if (error instanceof RefusedTrustRemovalError) {
@@ -363,7 +448,39 @@ export function createTrustRemovalScreen(
           );
         }
       },
-      [TRUST_REFRESH_ACTION]: async () => renderCurrent("List refreshed."),
+      [TRUST_INSPECT_ACTION]: async (values) => {
+        const key = singleValue(values, "key");
+        if (key === null) {
+          return renderCurrent("Choose one saved entry to inspect.", true);
+        }
+        try {
+          const freshSnapshot = await store.read();
+          const preview = previewTrustRemovalObservedVersionImpact(
+            freshSnapshot,
+            key,
+          );
+          if (preview.status === "stale") {
+            return renderCurrent(
+              "That entry is no longer present. The list has been refreshed.",
+              true,
+            );
+          }
+          return renderUpdate(trustRemovalDetailsView(preview, key));
+        } catch {
+          return renderCurrent(
+            "Current settings could not be read. Refresh to try again.",
+            true,
+          );
+        }
+      },
+      [TRUST_INSPECT_CANCEL_ACTION]: async () =>
+        renderCurrent("No changes made."),
+      [TRUST_REFRESH_ACTION]: async () =>
+        renderCurrent(
+          REFRESH_SUCCESS,
+          false,
+          "The list could not be refreshed because current settings could not be read. Refresh to try again.",
+        ),
       [TRUST_CANCEL_ACTION]: async () => ({
         title: "Review approvals and trust",
         main: "No changes made.",

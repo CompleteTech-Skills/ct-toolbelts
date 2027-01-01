@@ -1,5 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
 import { readBelt, type BeltProblem } from "./belt-reader.ts";
-import type { ImportResult } from "./import-preview.ts";
+import { projectImportRows, type ImportResult } from "./import-preview.ts";
 import type { LibraryEntry, PutResult } from "./belt-library.ts";
 
 export type ReviewedImportLibrary = {
@@ -35,6 +36,9 @@ export async function storeReviewedImport(o: {
     };
   }
   if (JSON.stringify(checked.belt) !== JSON.stringify(o.preview.belt)) {
+    return { status: "invalid-preview" };
+  }
+  if (!isDeepStrictEqual(projectImportRows(checked.belt), o.preview.rows)) {
     return { status: "invalid-preview" };
   }
 

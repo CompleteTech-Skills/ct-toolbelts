@@ -10,10 +10,12 @@ import { mergeBeltItems } from "./merge-belt-items.ts";
 export type BeltUpdateOffer = {
   entry: LibraryEntry;
   gained: string[];
+  gainedItems: BeltItem[];
   conflicts: string[];
   nextVersion: string;
+  updateUnavailableReason?: string;
   items: BeltItem[];
-  choices: ["update", "save-as-new", "not-now"];
+  choices: Array<"update" | "save-as-new" | "not-now">;
 };
 
 export type BeltUpdateLibrary = {
@@ -41,6 +43,9 @@ export type BeltUpdateResult =
 const VALID_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const SEMVER =
   /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const MAX_VERSION_LENGTH = 64;
+const VERSION_CAPACITY_MESSAGE =
+  "This belt cannot be updated in place because its next minor version would exceed the 64-character version limit.";
 
 function bumpMinor(version: string): string {
   const match = SEMVER.exec(version);
@@ -52,25 +57,45 @@ function bumpMinor(version: string): string {
   return `${major}.${minor}.0`;
 }
 
-function buildBeltText(
+function updateVersion(version: string): {
+  nextVersion: string;
+  updateUnavailableReason?: string;
+} {
+  const nextVersion = bumpMinor(version);
+  return nextVersion.length > MAX_VERSION_LENGTH
+    ? { nextVersion, updateUnavailableReason: VERSION_CAPACITY_MESSAGE }
+    : { nextVersion };
+}
+
+const MAX_BELT_BYTES = 256 * 1024;
+const textEncoder = new TextEncoder();
+
+/** Build the same candidate for preview and submission, without writing it. */
+export function beltUpdateDestination(
+  offer: BeltUpdateOffer,
   belt: Belt,
-  name: string,
-  version: string,
-  items: readonly BeltItem[],
-): string {
+  copyName?: string,
+): { text: string; origin: BeltOrigin } {
   const doc: Belt = {
     format_version: 1,
-    name,
-    version,
+    name: copyName ?? offer.entry.name,
+    version: copyName === undefined ? offer.nextVersion : "1.0.0",
     ...(belt.description !== undefined
       ? { description: belt.description }
       : {}),
     ...(belt.license !== undefined ? { license: belt.license } : {}),
     ...(belt.tasks !== undefined ? { tasks: [...belt.tasks] } : {}),
     ...(belt.category !== undefined ? { category: belt.category } : {}),
-    items: [...items],
+    items: [...offer.items],
   };
-  return JSON.stringify(doc, null, 2);
+  const pretty = JSON.stringify(doc, null, 2);
+  return {
+    origin: copyName === undefined ? offer.entry.origin : "saved",
+    text:
+      textEncoder.encode(pretty).length <= MAX_BELT_BYTES
+        ? pretty
+        : JSON.stringify(doc),
+  };
 }
 
 export function offerBeltUpdate(
@@ -81,13 +106,19 @@ export function offerBeltUpdate(
   const merged = mergeBeltItems(belt.items, added);
   if (merged.gained.length === 0) return null;
 
+  const version = updateVersion(belt.version);
   return {
     entry: { ...entry },
     gained: merged.gained,
+    gainedItems: merged.gainedItems,
     conflicts: merged.conflicts,
-    nextVersion: bumpMinor(belt.version),
+    ...version,
     items: merged.items,
-    choices: ["update", "save-as-new", "not-now"],
+    choices: [
+      ...(version.updateUnavailableReason ? [] : (["update"] as const)),
+      "save-as-new",
+      "not-now",
+    ],
   };
 }
 
@@ -108,18 +139,16 @@ export async function answerBeltUpdate(o: {
   }
 
   if (record.choice === "update") {
+    if (offer.updateUnavailableReason) {
+      return { status: "invalid", problems: [offer.updateUnavailableReason] };
+    }
     if (belt.name !== offer.entry.name) return { status: "changed" };
-    const text = buildBeltText(
-      belt,
-      offer.entry.name,
-      offer.nextVersion,
-      offer.items,
-    );
+    const { text, origin } = beltUpdateDestination(offer, belt);
     const result = await library.replaceIfUnchanged(
       offer.entry.id,
       offer.entry.text,
       text,
-      offer.entry.origin,
+      origin,
     );
     if (result.status === "stored") {
       return { status: "updated", entry: result.entry };
@@ -142,8 +171,8 @@ export async function answerBeltUpdate(o: {
     if (problems.length > 0) {
       return { status: "invalid", problems };
     }
-    const text = buildBeltText(belt, name as string, "1.0.0", offer.items);
-    const result = await library.put(text, "saved");
+    const { text, origin } = beltUpdateDestination(offer, belt, name as string);
+    const result = await library.put(text, origin);
     if (result.status === "stored") {
       return { status: "saved", entry: result.entry };
     }
