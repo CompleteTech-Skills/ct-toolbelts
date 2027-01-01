@@ -46,7 +46,24 @@ export type ListingForIndex = {
   categories?: string[];
 };
 
+const MAX_ID = 500;
+const MAX_NAME = 200;
+const MAX_DESCRIPTION = 2000;
+const MAX_LABEL = 120;
 const MAX_LIST = 20;
+
+export type ListingEntryRejection = {
+  kind: "identity" | "metadata" | "invalid";
+  field: string;
+  limit?: number;
+  actual?: number;
+  index?: number;
+  message: string;
+};
+
+export type CheckedListingEntry =
+  | { ok: true; entry: IndexEntry }
+  | { ok: false; rejection: ListingEntryRejection };
 const origins = ["stated", "worked-out"] as const;
 const kinds = ["skill", "tool", "belt"] as const;
 const categorySet: ReadonlySet<string> = new Set(CATEGORIES);
@@ -186,27 +203,31 @@ export function checkIndexEntry(value: unknown): IndexEntry {
   }
 
   const result: IndexEntry = {
-    id: stringValue(input.id, "id", 500),
-    name: stringValue(input.name, "name", 200),
+    id: stringValue(input.id, "id", MAX_ID),
+    name: stringValue(input.name, "name", MAX_NAME),
     kind: marked(input.kind, "kind", (item, field) => {
       if (!kinds.includes(item as (typeof kinds)[number]))
         throw new TypeError(`${field} is invalid`);
       return item as "skill" | "tool" | "belt";
     }),
     sources: marked(input.sources, "sources", (item, field) =>
-      stringList(item, field, 120),
+      stringList(item, field, MAX_LABEL),
     ),
     private: booleanValue(input.private, "private"),
     mayBeSaved: booleanValue(input.mayBeSaved, "mayBeSaved"),
   };
 
   if (Object.hasOwn(input, "description"))
-    result.description = stringValue(input.description, "description", 2000);
+    result.description = stringValue(
+      input.description,
+      "description",
+      MAX_DESCRIPTION,
+    );
   if (Object.hasOwn(input, "version"))
-    result.version = stringValue(input.version, "version", 120);
+    result.version = stringValue(input.version, "version", MAX_LABEL);
   if (Object.hasOwn(input, "provider")) {
     result.provider = marked(input.provider, "provider", (item, field) =>
-      stringValue(item, field, 120),
+      stringValue(item, field, MAX_LABEL),
     );
   }
   if (Object.hasOwn(input, "tasks"))
@@ -220,16 +241,21 @@ export function checkIndexEntry(value: unknown): IndexEntry {
   }
   if (Object.hasOwn(input, "useCases")) {
     result.useCases = marked(input.useCases, "useCases", (item, field) =>
-      stringList(item, field, 120),
+      stringList(item, field, MAX_LABEL),
     );
   }
   if (Object.hasOwn(input, "sourceTags"))
-    result.sourceTags = stringList(input.sourceTags, "sourceTags", 120, true);
+    result.sourceTags = stringList(
+      input.sourceTags,
+      "sourceTags",
+      MAX_LABEL,
+      true,
+    );
   if (Object.hasOwn(input, "sourceCategories"))
     result.sourceCategories = stringList(
       input.sourceCategories,
       "sourceCategories",
-      120,
+      MAX_LABEL,
       true,
     );
   return result;
@@ -274,7 +300,7 @@ function boundedPrefix(value: string, max: number): ListingTextPrefix {
   };
 }
 
-export function entryFromListing(
+function buildEntryCandidate(
   listing: ListingForIndex,
   options: { mayBeSaved: boolean; private?: boolean },
 ): IndexEntry {
@@ -289,15 +315,15 @@ export function entryFromListing(
       listing.repo && listing.path
         ? `skill:${JSON.stringify(["repo", listing.repo, listing.path])}`
         : `skill:${JSON.stringify(["url", listing.listingUrl])}`,
-    name: shorten(listing.name, 200)!,
+    name: shorten(listing.name, MAX_NAME)!,
     kind: { value: "skill", origin: "stated" },
     sources: { value: listing.sources, origin: "stated" },
     private: options.private ?? false,
     mayBeSaved: options.mayBeSaved,
   };
-  const description = shorten(listing.description, 2000);
-  const version = shorten(listing.version, 120);
-  const provider = shorten(listing.provider, 120);
+  const description = shorten(listing.description, MAX_DESCRIPTION);
+  const version = shorten(listing.version, MAX_LABEL);
+  const provider = shorten(listing.provider, MAX_LABEL);
   if (description !== undefined) entry.description = description;
   if (version !== undefined) entry.version = version;
   if (provider !== undefined)
@@ -307,7 +333,96 @@ export function entryFromListing(
   if (listing.tags !== undefined) entry.sourceTags = listing.tags;
   if (listing.categories !== undefined)
     entry.sourceCategories = listing.categories;
-  return checkIndexEntry(entry);
+  return entry;
+}
+
+function checkListLimits(
+  value: unknown,
+  field: string,
+  allowEmpty: boolean,
+): ListingEntryRejection | undefined {
+  if (!Array.isArray(value)) return undefined;
+  if (value.length > MAX_LIST) {
+    return {
+      kind: "metadata",
+      field,
+      limit: MAX_LIST,
+      actual: value.length,
+      message: `${field} must be a ${allowEmpty ? "list" : "non-empty list"} of at most ${MAX_LIST} values`,
+    };
+  }
+  for (let index = 0; index < value.length; index++) {
+    if (!Object.hasOwn(value, index)) return undefined;
+    const item = value[index];
+    if (typeof item === "string" && item.length > MAX_LABEL) {
+      return {
+        kind: "metadata",
+        field,
+        limit: MAX_LABEL,
+        actual: item.length,
+        index,
+        message: `${field}[${index}] must be a non-empty string of at most ${MAX_LABEL} characters`,
+      };
+    }
+  }
+  return undefined;
+}
+
+function checkCandidateLimits(
+  entry: IndexEntry,
+): ListingEntryRejection | undefined {
+  if (typeof entry.id === "string" && entry.id.length > MAX_ID) {
+    return {
+      kind: "identity",
+      field: "id",
+      limit: MAX_ID,
+      actual: entry.id.length,
+      message: `id must be a non-empty string of at most ${MAX_ID} characters`,
+    };
+  }
+  return (
+    checkListLimits(entry.sources.value, "sources", false) ??
+    checkListLimits(entry.sourceTags, "sourceTags", true) ??
+    checkListLimits(entry.sourceCategories, "sourceCategories", true)
+  );
+}
+
+function invalidFieldFromMessage(message: string): string {
+  const match = /^(?:entry\.)?([A-Za-z]+)/.exec(message);
+  return match?.[1] ?? "entry";
+}
+
+export function tryEntryFromListing(
+  listing: ListingForIndex,
+  options: { mayBeSaved: boolean; private?: boolean },
+): CheckedListingEntry {
+  const candidate = buildEntryCandidate(listing, options);
+  const rejection = checkCandidateLimits(candidate);
+  if (rejection !== undefined) return { ok: false, rejection };
+  try {
+    return { ok: true, entry: checkIndexEntry(candidate) };
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return {
+        ok: false,
+        rejection: {
+          kind: "invalid",
+          field: invalidFieldFromMessage(error.message),
+          message: error.message,
+        },
+      };
+    }
+    throw error;
+  }
+}
+
+export function entryFromListing(
+  listing: ListingForIndex,
+  options: { mayBeSaved: boolean; private?: boolean },
+): IndexEntry {
+  const result = tryEntryFromListing(listing, options);
+  if (result.ok) return result.entry;
+  throw new TypeError(result.rejection.message);
 }
 
 export function taskText(task: Task): string {
