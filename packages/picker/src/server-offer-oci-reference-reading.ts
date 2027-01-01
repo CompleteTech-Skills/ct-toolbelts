@@ -104,21 +104,12 @@ export function parseOciPackageReference(
 function isOciOffer(
   offer: ServerOffer,
 ): offer is Extract<ServerOffer, { kind: "runs-program" }> {
-  return (
-    offer.kind === "runs-program" &&
-    (offer.command[0] === "docker" || offer.package.startsWith("oci:"))
-  );
+  return offer.kind === "runs-program" && offer.command[0] === "docker";
 }
 
 function declarationForOciOffer(
   offer: Extract<ServerOffer, { kind: "runs-program" }>,
 ): string {
-  if (offer.package.startsWith("oci:")) {
-    if (offer.package.includes("@")) {
-      return offer.package;
-    }
-    return `${offer.package}@${offer.version}`;
-  }
   return `oci:${offer.package}@${offer.version}`;
 }
 

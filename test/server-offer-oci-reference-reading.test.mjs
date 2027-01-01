@@ -94,6 +94,41 @@ test("keeps identical tags on different registries distinct with full image name
   assert.match(html, /<code>run_private<\/code>/);
 });
 
+test("preserves an OCI registry named oci through planning and display", () => {
+  const plan = planServerOffers(
+    [
+      {
+        server: "oci-registry-tool",
+        package: "oci:oci:5000/maps@1.0.0",
+        tools: [{ name: "map_tiles" }],
+      },
+    ],
+    [],
+  );
+
+  assert.equal(plan.offers[0].package, "oci:5000/maps");
+  assert.equal(plan.offers[0].version, "1.0.0");
+  assert.deepEqual(plan.offers[0].command, [
+    "docker",
+    "run",
+    "--rm",
+    "-i",
+    "oci:5000/maps:1.0.0",
+  ]);
+
+  const html = renderNodes([serverOfferOciReferenceReading(plan)]);
+
+  assert.match(
+    html,
+    /Literal belt declaration<\/dt><dd><code>oci:oci:5000\/maps@1\.0\.0<\/code><\/dd>/,
+  );
+  assert.match(
+    html,
+    /Mapped image reference<\/dt><dd><code>oci:5000\/maps:1\.0\.0<\/code><\/dd>/,
+  );
+  assert.match(html, /Image name<\/dt><dd><code>oci:5000\/maps<\/code><\/dd>/);
+});
+
 test("rejects unsupported OCI declarations without producing an image reference", () => {
   const tooLongTag = `1.0.0-${"a".repeat(123)}`;
   assert.equal(tooLongTag.length, 129);
