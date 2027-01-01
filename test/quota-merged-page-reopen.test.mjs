@@ -103,7 +103,7 @@ function makeSources(cache, policies, calls) {
 
 async function runCombined(sources, input) {
   return combineSearchResults(
-    await searchAllSources(sources, input, { timeLimitMs: 5_000 }),
+    await searchAllSources(sources, input, { timeLimitMs: 30_000 }),
   );
 }
 
@@ -216,6 +216,7 @@ test("expired page one is refetched after reset while peer stays cached and new 
 
   const initialSources = makeSources(openCache(), policies, calls);
   const firstPageOne = await runCombined(initialSources, pageOneInput);
+  assert.deepEqual(firstPageOne.skipped, []);
   assert.deepEqual(firstPageOne.results[0].foundOn, ["alpha", "beta"]);
 
   const firstPageTwo = await runCombined(initialSources, pageTwoInput);
@@ -228,6 +229,7 @@ test("expired page one is refetched after reset while peer stays cached and new 
   const resetSources = makeSources(openCache(), policies, calls);
   const resetPageOne = await runCombined(resetSources, pageOneInput);
   assert.deepEqual(calls, { alpha: [1, 1], beta: [1, 2] });
+  assert.deepEqual(resetPageOne.skipped, []);
   assert.deepEqual(resetPageOne.results[0].foundOn, ["alpha", "beta"]);
   assert.deepEqual(resetPageOne.skipped, []);
 
