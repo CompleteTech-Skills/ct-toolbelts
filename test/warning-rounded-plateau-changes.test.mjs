@@ -128,6 +128,29 @@ test("explains a transition through unknown capacity", () => {
   assert.doesNotMatch(change.announcement, /Warning level changed/);
 });
 
+test("says the score is still unknown when loaded details change without capacity", () => {
+  const before = calculateLoadScore({
+    items: [{ kind: "skill", tokens: 1_000, loaded: true, inContext: true }],
+  });
+  const after = calculateLoadScore({
+    items: [
+      { kind: "skill", tokens: 1_000, loaded: true, inContext: true },
+      { kind: "skill", tokens: 1_000, loaded: true, inContext: true },
+    ],
+  });
+  const change = compare(before, after);
+  const view = rendered(change);
+
+  assert.equal(change.previousWarning.level, null);
+  assert.equal(change.currentWarning.level, null);
+  assert.match(change.announcement, /Load score is still unknown\./);
+  assert.match(change.announcement, /Loaded item count changed from 1 to 2/);
+  assert.doesNotMatch(change.announcement, /changed from unknown to unknown/);
+  assert.match(view, /Load score is still unknown\./);
+  assert.match(view, /Loaded item count changed from 1 to 2/);
+  assert.doesNotMatch(view, /changed from unknown to unknown/);
+});
+
 test("shows warning and confirmation details when unknown capacity becomes a strong warning", () => {
   const unknown = calculateLoadScore({
     items: [{ kind: "skill", tokens: 30_000, loaded: true, inContext: true }],

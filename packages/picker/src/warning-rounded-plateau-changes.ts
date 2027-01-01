@@ -85,6 +85,8 @@ export function describeWarningRoundedPlateauChange(
   let summary: string;
   if (levelTransition) {
     summary = `Warning level changed from ${previousWarning.label} to ${currentWarning.label}; ${scoreSummary(currentWarning)}`;
+  } else if (previousWarning.level === null && currentWarning.level === null) {
+    summary = "Load score is still unknown.";
   } else if (previousWarning.level === null || currentWarning.level === null) {
     summary = `Load score changed from ${previousWarning.score} to ${currentWarning.score}.`;
   } else if (sameDisplay && details.length > 0) {
