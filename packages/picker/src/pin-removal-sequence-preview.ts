@@ -1,6 +1,5 @@
 import { isAbsolute, resolve } from "node:path";
 import {
-  openPinStore,
   type PinAgent,
   type PinStore,
   type SavedPin,
@@ -48,18 +47,6 @@ export type PinRemovalSequencePreview = {
   finalCoverage: PinRemovalFinalCoverage[];
 };
 
-function memoryStore(pins: readonly SavedPin[]): PinStore {
-  let contents = JSON.stringify({ format: 1, pins });
-  return openPinStore({
-    async read() {
-      return contents;
-    },
-    async replace(next) {
-      contents = next;
-    },
-  });
-}
-
 function sameProject(a: string | null, b: string | null): boolean {
   if (a === null || b === null) return a === b;
   return process.platform === "win32"
@@ -67,11 +54,22 @@ function sameProject(a: string | null, b: string | null): boolean {
     : a === b;
 }
 
-function samePin(a: SavedPin, b: SavedPin): boolean {
+function pinKey(pin: SavedPin): string {
+  const project =
+    pin.project !== null && process.platform === "win32"
+      ? pin.project.toLowerCase()
+      : pin.project;
+  return JSON.stringify([pin.belt, pin.agent, project]);
+}
+
+function suppliesSession(
+  pin: SavedPin,
+  agent: PinAgent,
+  project: string | null,
+) {
   return (
-    a.belt === b.belt &&
-    a.agent === b.agent &&
-    sameProject(a.project, b.project)
+    pin.agent === agent &&
+    (pin.project === null || sameProject(pin.project, project))
   );
 }
 
@@ -111,16 +109,28 @@ export async function previewPinRemovalSequence(
   const removals = input.removals.map((pin) => ({
     belt: pin.belt,
     agent: pin.agent,
-    project: pin.project,
+    project: pin.project === null ? null : resolve(pin.project),
   }));
 
   const original = await store.list();
-  const simulated = memoryStore(original);
   const sessions: PinRemovalSession[] = [];
+  const suppliers: SavedPin[][] = [];
+  const suppliersByPin = new Map<string, Set<number>>();
+  const remainingPinKeys = new Set(original.map(pinKey));
   for (const agent of agents) {
     for (const project of [null, ...new Set(projects)]) {
-      const belts = await simulated.forSession(agent, project);
-      const available = belts.includes(belt);
+      const sessionIndex = sessions.length;
+      const sessionSuppliers = original.filter((pin) =>
+        suppliesSession(pin, agent, project),
+      );
+      suppliers.push(sessionSuppliers);
+      for (const pin of sessionSuppliers) {
+        const key = pinKey(pin);
+        const indexes = suppliersByPin.get(key) ?? new Set<number>();
+        indexes.add(sessionIndex);
+        suppliersByPin.set(key, indexes);
+      }
+      const available = sessionSuppliers.some((pin) => pin.belt === belt);
       sessions.push({
         agent,
         project,
@@ -130,13 +140,8 @@ export async function previewPinRemovalSequence(
           {
             step: 0,
             available,
-            suppliedBy: original
-              .filter(
-                (pin) =>
-                  pin.belt === belt &&
-                  pin.agent === agent &&
-                  (pin.project === null || sameProject(pin.project, project)),
-              )
+            suppliedBy: sessionSuppliers
+              .filter((pin) => pin.belt === belt)
               .map((pin) => ({ ...pin })),
           },
         ],
@@ -146,34 +151,29 @@ export async function previewPinRemovalSequence(
 
   const steps: PinRemovalSequenceStep[] = [];
   for (const [index, selection] of removals.entries()) {
-    const before = await Promise.all(
-      sessions.map(async (session) =>
-        (await simulated.forSession(session.agent, session.project)).includes(
-          belt,
-        ),
-      ),
-    );
-    const removed = await simulated.unpin(selection);
-    const remaining = await simulated.list();
+    const key = pinKey(selection);
+    const affected = suppliersByPin.get(key) ?? new Set<number>();
+    const removed = remainingPinKeys.delete(key);
+    for (const sessionIndex of affected) {
+      const current = suppliers[sessionIndex];
+      const next = current.filter((pin) => pinKey(pin) !== key);
+      suppliers[sessionIndex] = next;
+    }
+    suppliersByPin.delete(key);
     const lostSessions: PinRemovalSequenceStep["lostSessions"] = [];
     for (const [sessionIndex, session] of sessions.entries()) {
-      const belts = await simulated.forSession(session.agent, session.project);
-      const available = belts.includes(belt);
-      if (before[sessionIndex] && !available) {
+      const sessionSuppliers = suppliers[sessionIndex];
+      const available = sessionSuppliers.some((pin) => pin.belt === belt);
+      const previous = session.steps.at(-1)?.available ?? false;
+      if (previous && !available) {
         lostSessions.push({ agent: session.agent, project: session.project });
         session.firstMissingStep ??= index + 1;
       }
       session.steps.push({
         step: index + 1,
         available,
-        suppliedBy: remaining
-          .filter(
-            (pin) =>
-              pin.belt === belt &&
-              pin.agent === session.agent &&
-              (pin.project === null ||
-                sameProject(pin.project, session.project)),
-          )
+        suppliedBy: sessionSuppliers
+          .filter((pin) => pin.belt === belt)
           .map((pin) => ({ ...pin })),
       });
     }
@@ -186,12 +186,16 @@ export async function previewPinRemovalSequence(
     });
   }
 
-  const finalCoverage = await Promise.all(
-    sessions.map(async ({ agent, project }) => ({
-      agent,
-      project,
-      belts: await simulated.forSession(agent, project),
-    })),
-  );
+  const finalCoverage = sessions.map(({ agent, project }, index) => {
+    const seen = new Set<string>();
+    const belts: string[] = [];
+    for (const pin of suppliers[index]) {
+      if (!seen.has(pin.belt)) {
+        seen.add(pin.belt);
+        belts.push(pin.belt);
+      }
+    }
+    return { agent, project, belts };
+  });
   return { sessions, steps, finalCoverage };
 }
