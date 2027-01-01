@@ -72,36 +72,36 @@ Automatic checks of repositories, commits, and skill names are planned (#128). U
 
 ### Fixing duplicate entry errors
 
-These synthetic JSON examples are valid belt text (JSON is accepted as YAML). Verify the intended pin before removing a duplicate; never guess.
+These synthetic JSON examples are complete public belt files (JSON is accepted as YAML) with `"license":"CC-BY-4.0"` and matching filenames. Verify the intended pin before removing a duplicate; never guess. Real repositories, commits, package origins, fingerprints, and skill contents still need separate verification.
 
-Same skill `repo` and `path` at two commits (rejected at `items[1]`):
+Same skill `repo` and `path` at two commits in `belts/dup-skill.yaml` (rejected at `items[1]`):
 
 ```json
-{"format_version":1,"name":"dup-skill","version":"1.0.0","items":[
+{"format_version":1,"name":"dup-skill","version":"1.0.0","license":"CC-BY-4.0","items":[
   {"kind":"skill","name":"check-old","repo":"github.com/example-org/sample-skills","path":"skills/site-check","commit":"0123456789abcdef0123456789abcdef01234567"},
   {"kind":"skill","name":"check-new","repo":"github.com/example-org/sample-skills","path":"skills/site-check","commit":"89abcdef0123456789abcdef0123456789abcdef"}]}
 ```
 
-Keep one entry; verify which commit is the intended pin:
+Keep one entry in `belts/dup-skill.yaml`; verify which commit is the intended pin:
 ```json
-{"format_version":1,"name":"dup-skill","version":"1.0.0","items":[{"kind":"skill","name":"site-check","repo":"github.com/example-org/sample-skills","path":"skills/site-check","commit":"89abcdef0123456789abcdef0123456789abcdef"}]}
+{"format_version":1,"name":"dup-skill","version":"1.0.0","license":"CC-BY-4.0","items":[{"kind":"skill","name":"site-check","repo":"github.com/example-org/sample-skills","path":"skills/site-check","commit":"89abcdef0123456789abcdef0123456789abcdef"}]}
 ```
 
-Repeated `server` name and repeated tool `name` (rejected at `items[1].server` and `items[0].tools[1].name`):
+Repeated `server` name and repeated tool `name` in `belts/dup-tool.yaml` (rejected at `items[1].server` and `items[0].tools[1].name`):
 ```json
-{"format_version":1,"name":"dup-tool","version":"1.0.0","items":[
+{"format_version":1,"name":"dup-tool","version":"1.0.0","license":"CC-BY-4.0","items":[
   {"kind":"tool","server":"site-tools","package":"npm:@example-org/site-tools@1.2.3","tools":[{"name":"check_links","fingerprint":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"name":"check_links","fingerprint":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]},
   {"kind":"tool","server":"site-tools","package":"npm:@example-org/site-tools@1.2.3","tools":[{"name":"check_images","fingerprint":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]}]}
 ```
 
-Group distinct tools under one `server` with one entry per tool `name`; verify which server origin (package version or URL) and tool fingerprint are the intended pins:
+Group distinct tools under one `server` with one entry per tool `name` in `belts/dup-tool.yaml`; verify which server origin (package version or URL) and tool fingerprint are the intended pins:
 ```json
-{"format_version":1,"name":"dup-tool","version":"1.0.0","items":[{"kind":"tool","server":"site-tools","package":"npm:@example-org/site-tools@1.2.3","tools":[{"name":"check_links","fingerprint":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},{"name":"check_images","fingerprint":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]}]}
+{"format_version":1,"name":"dup-tool","version":"1.0.0","license":"CC-BY-4.0","items":[{"kind":"tool","server":"site-tools","package":"npm:@example-org/site-tools@1.2.3","tools":[{"name":"check_links","fingerprint":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},{"name":"check_images","fingerprint":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]}]}
 ```
 
-Two different servers may share the same tool `name` (valid):
+Two different servers may share the same tool `name` in `belts/shared-tool-name.yaml` (valid):
 ```json
-{"format_version":1,"name":"shared-tool-name","version":"1.0.0","items":[
+{"format_version":1,"name":"shared-tool-name","version":"1.0.0","license":"CC-BY-4.0","items":[
   {"kind":"tool","server":"site-tools","package":"npm:@example-org/site-tools@1.2.3","tools":[{"name":"check_links","fingerprint":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]},
   {"kind":"tool","server":"docs-tools","package":"npm:@example-org/docs-tools@2.0.0","tools":[{"name":"check_links","fingerprint":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}]}]}
 ```
