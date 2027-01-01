@@ -336,6 +336,27 @@ test("restores original used items after manually checking an unused tool and ke
   );
 });
 
+test("restore keeps exact rows when used and unused items share a conflicting reference", async () => {
+  const q = buildLongQuestion();
+  q.items[0].ref.id = "shared";
+  q.items[1].ref.id = "shared";
+  q.items[0].checked = true;
+  q.items[1].checked = false;
+  const restored = await submitSaveQuestionWithRestoreUsed(
+    q,
+    {
+      action: [SAVE_QUESTION_ACTION],
+      choice: [RESTORE_USED_CHOICE],
+      name: ["draft"],
+      selected: [],
+    },
+    async () => {
+      throw new Error("restore must not write");
+    },
+  );
+  assert.deepEqual(checkedIndexes(renderPage(restored.view)), ["0", "3", "5"]);
+});
+
 test("empty original selection clears manually checked items without losing edited name", async () => {
   const q = buildEmptyUsedQuestion();
   assert.deepEqual(originalUsedItemRefs(q), []);

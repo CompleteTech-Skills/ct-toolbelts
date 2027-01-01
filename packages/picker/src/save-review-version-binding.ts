@@ -12,7 +12,9 @@ import {
 import {
   rebaseSaveReviewSelection,
   saveReviewSelectionRebaseView,
+  snapshotSaveReviewAnswer,
   type SaveReviewSelectionRebase,
+  type SaveReviewContext,
 } from "./save-review-selection-rebase.ts";
 import type { ActionValues, PickerView } from "./picker-view.ts";
 
@@ -58,7 +60,10 @@ function one(values: ActionValues, key: string): string | null {
 function answerDraft(
   question: SaveQuestion,
   values: ActionValues,
-): { name: string | undefined; selected: readonly ItemRef[] } {
+): SaveReviewContext & {
+  name: string | undefined;
+  selected: readonly ItemRef[];
+} {
   const answer = saveQuestionAnswer(question, values);
   if (!answer || typeof answer !== "object") {
     return { name: undefined, selected: [] };
@@ -69,6 +74,7 @@ function answerDraft(
     selected: Array.isArray(record.selected)
       ? (record.selected as ItemRef[])
       : [],
+    ...snapshotSaveReviewAnswer(question, values.selected ?? []),
   };
 }
 

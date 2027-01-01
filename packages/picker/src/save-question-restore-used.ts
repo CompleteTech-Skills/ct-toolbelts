@@ -289,7 +289,11 @@ export async function submitSaveQuestionWithRestoreUsed(
   if (action === SAVE_QUESTION_ACTION && choice === RESTORE_USED_CHOICE) {
     const currentSelected = selectedRefsFromValues(question, values);
     const before = summarizeRestoreUsed(question, currentSelected);
-    const restoredRefs = originalUsedItemRefs(question);
+    // Preserve row identity for equal references with conflicting candidates.
+    // The form renderer uses the exact references to keep those checkboxes apart.
+    const restoredRefs = question.items
+      .filter((item) => item.checked)
+      .map((item) => item.ref);
     const message = !before.hasChanges
       ? before.originalUsedRefs.length === 0
         ? "No used items were originally checked. Your belt name was kept. Nothing was saved yet."

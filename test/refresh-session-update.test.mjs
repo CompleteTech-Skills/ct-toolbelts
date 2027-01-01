@@ -158,23 +158,75 @@ test("candidate changes are detected when session and offer belt baselines diffe
   assert.equal(stored.belt.items[1].commit, "b".repeat(40));
 });
 
-test("removal during review replaces the offer with a no longer available message and saves nothing", async () => {
-  const f = fixture();
-  let prompts = 0;
-  const dialog = dialogFor(f, async () => {
-    prompts++;
-    if (prompts === 1)
-      f.session = { ...f.session, events: [itemEvent("unload", f.a)] };
-    return promptChoice("update");
+function assertStatusOnly(view) {
+  const html = renderPage(view);
+  assert.doesNotMatch(
+    html,
+    /<form\b|<input\b|<button\b|Save as new|Added items|skills\/added|Creates a copy|in place to version/,
+  );
+  assert.match(html, /role="status"/);
+  assert.ok(view.announcement);
+}
+
+function assertExpiredOffer(view) {
+  assertStatusOnly(view);
+  assert.doesNotMatch(renderPage(view), /1\.3\.0|1\.0\.0/);
+}
+
+for (const status of ["changed", "missing-belt"]) {
+  test(`session refresh ends the offer for ${status}`, async () => {
+    const f = fixture();
+    const result = await dialogFor(f, (view) => {
+      assert.match(renderPage(view), /in place to version 1\.3\.0/);
+      if (status === "changed") {
+        const version = "4.0.0";
+        f.entries.set(f.original.id, {
+          ...f.original,
+          version,
+          text: JSON.stringify({ ...base, version }),
+        });
+      } else {
+        f.entries.delete(f.original.id);
+      }
+      return promptChoice("update");
+    }).present();
+
+    assert.equal(result.status, status);
+    assert.equal(f.writes, 0);
+    assert.equal(f.replaceCalls, 0);
+    assert.match(result.view.announcement, /fresh update offer/i);
+    assertExpiredOffer(result.view);
   });
-  const result = await dialog.present();
-  assert.equal(result.status, "no-gains");
-  assert.equal(prompts, 1);
-  assert.match(renderPage(result.view), /no longer.*update/i);
-  assert.equal(f.writes, 0);
-  assert.equal(f.replaceCalls, 0);
-  assert.equal((await f.library.get(f.original.id)).text, f.original.text);
-});
+}
+
+for (const choice of ["update", "save-as-new"]) {
+  for (const status of ["no-gains", "missing-metadata"]) {
+    test(`${choice} ends with only a status message after ${status}`, async () => {
+      const f = fixture();
+      let prompts = 0;
+      const result = await dialogFor(f, (view) => {
+        assert.equal(++prompts, 1);
+        assert.match(renderPage(view), /copy at version 1\.0\.0/);
+        if (status === "no-gains") {
+          f.session.events.push(itemEvent("unload", f.a));
+        } else {
+          f.session.candidates = [];
+        }
+        return promptChoice(choice, "sample-copy");
+      }).present();
+      assert.equal(result.status, status);
+      assert.equal(prompts, 1);
+      const message =
+        status === "no-gains" ? /no longer.*update/i : /metadata/i;
+      assert.match(renderPage(result.view), message);
+      assert.match(result.view.announcement, message);
+      assertExpiredOffer(result.view);
+      assert.equal(f.writes, 0);
+      assert.equal(f.replaceCalls, 0);
+      assert.equal((await f.library.get(f.original.id)).text, f.original.text);
+    });
+  }
+}
 
 test("changed tool fingerprint with same name requires a fresh choice and updates refreshed content", async () => {
   const f = fixture();
@@ -243,26 +295,11 @@ test("new sibling addition is included after a fresh choice", async () => {
   );
 });
 
-test("missing metadata after refresh is explained without saving", async () => {
-  const f = fixture();
-  let prompts = 0;
-  const dialog = dialogFor(f, async () => {
-    prompts++;
-    f.session = { ...f.session, candidates: [] };
-    return promptChoice("update");
-  });
-  const result = await dialog.present();
-  assert.equal(result.status, "missing-metadata");
-  assert.match(renderPage(result.view), /metadata/i);
-  assert.equal(prompts, 1);
-  assert.equal(f.writes, 0);
-  assert.equal(f.replaceCalls, 0);
-});
-
-test("cancellation and not-now never write; unchanged update uses conditional replacement", async () => {
+test("cancellation and not-now end the dialog without writes", async () => {
   const cancelled = fixture();
   const cancelResult = await dialogFor(cancelled, async () => null).present();
   assert.equal(cancelResult.status, "cancelled");
+  assertExpiredOffer(cancelResult.view);
   assert.equal(cancelled.writes, 0);
   assert.equal(cancelled.replaceCalls, 0);
 
@@ -271,22 +308,43 @@ test("cancellation and not-now never write; unchanged update uses conditional re
     promptChoice("not-now"),
   ).present();
   assert.equal(dismissResult.status, "not-saved");
+  assertExpiredOffer(dismissResult.view);
   assert.equal(dismissed.writes, 0);
   assert.equal(dismissed.replaceCalls, 0);
+});
 
+test("an unchanged update confirms the conditional replacement", async () => {
   const unchanged = fixture();
   const updateResult = await dialogFor(unchanged, async () =>
     promptChoice("update"),
   ).present();
   assert.equal(updateResult.status, "updated");
+  const confirmation = renderPage(updateResult.view);
+  assert.match(confirmation, /sample-belt&quot; updated to version 1\.3\.0\./);
+  assertStatusOnly(updateResult.view);
   assert.equal(unchanged.replaceCalls, 1);
   assert.equal(unchanged.writes, 0);
+});
 
+test("Save as new confirms the stored copy without inviting another write", async () => {
   const saveNew = fixture();
+  const get = saveNew.library.get;
+  const readsAfterSave = [];
+  saveNew.library.get = (id) => {
+    if (saveNew.writes) readsAfterSave.push(id);
+    return get(id);
+  };
   const savedResult = await dialogFor(saveNew, async () =>
     promptChoice("save-as-new", "sample-copy"),
   ).present();
   assert.equal(savedResult.status, "saved");
+  assert.deepEqual(readsAfterSave, []);
+  assertStatusOnly(savedResult.view);
+  assert.match(
+    renderPage(savedResult.view),
+    /sample-copy&quot; at version 1\.0\.0/,
+  );
+  assert.match(savedResult.view.announcement, /sample-copy.*1\.0\.0/);
   assert.equal(saveNew.writes, 1);
   assert.equal(saveNew.replaceCalls, 0);
   assert.equal(
@@ -323,6 +381,43 @@ test("a taken save-as-new name stays in the dialog until a free name is saved", 
     [...f.entries.values()].some((entry) => entry.name === "sample-copy-new"),
     true,
   );
+});
+
+test("session changes after a copy collision keep the attempted name and collision message", async () => {
+  const f = fixture();
+  f.entries.set("library-reserved-copy", {
+    ...f.original,
+    id: "library-reserved-copy",
+    name: "busy",
+    text: JSON.stringify({ ...base, name: "busy" }),
+  });
+  const put = f.library.put;
+  f.library.put = async (...args) => {
+    const result = await put(...args);
+    f.session = {
+      ...f.session,
+      events: [...f.session.events, itemEvent("load", f.b)],
+      candidates: [
+        ...f.session.candidates,
+        { ref: f.b, item: skill("newly-added", "skills/newly-added") },
+      ],
+    };
+    return result;
+  };
+  let prompts = 0;
+  const result = await dialogFor(f, (view) => {
+    prompts++;
+    if (prompts === 1) return promptChoice("save-as-new", "busy");
+    const html = renderPage(view);
+    assert.match(html, /value="busy"/);
+    assert.match(html, /That belt name is already taken\./);
+    assert.match(view.announcement, /That belt name is already taken\./);
+    assert.match(html, /newly-added/);
+    return promptChoice("save-as-new", "corrected");
+  }).present();
+  assert.equal(result.status, "saved");
+  assert.equal(prompts, 2);
+  assert.equal(f.writes, 2);
 });
 
 test("an invalid save-as-new name stays in the dialog until corrected", async () => {
@@ -402,5 +497,211 @@ test("tool server origin changes even with the same server and tool names", asyn
   }).present();
   assert.equal(result.status, "cancelled");
   assert.equal(prompts, 2);
+  assert.equal(f.replaceCalls, 0);
+});
+
+for (const status of [
+  "changed",
+  "missing-belt",
+  "no-gains",
+  "missing-metadata",
+]) {
+  test(`a copy collision ends the session offer before another prompt for ${status}`, async () => {
+    const f = fixture();
+    f.entries.set("reserved", {
+      ...f.original,
+      id: "reserved",
+      name: "taken",
+      text: JSON.stringify({ ...base, name: "taken" }),
+    });
+    const put = f.library.put;
+    f.library.put = async (...args) => {
+      const result = await put(...args);
+      assert.equal(result.status, "exists");
+      if (status === "changed") {
+        const version = "4.0.0";
+        f.entries.set(f.original.id, {
+          ...f.original,
+          version,
+          text: JSON.stringify({ ...base, version }),
+        });
+      } else if (status === "missing-belt") {
+        f.entries.delete(f.original.id);
+      } else if (status === "no-gains") {
+        f.session = { ...f.session, events: [] };
+      } else {
+        f.session = { ...f.session, candidates: [] };
+      }
+      return result;
+    };
+    let prompts = 0;
+    const result = await dialogFor(f, () => {
+      assert.equal(
+        ++prompts,
+        1,
+        "the expired offer must not ask for another name",
+      );
+      return promptChoice("save-as-new", "taken");
+    }).present();
+    assert.equal(result.status, status);
+    assertExpiredOffer(result.view);
+    assert.equal(f.writes, 1);
+    assert.equal(f.replaceCalls, 0);
+  });
+}
+
+function assertCheckFailed(result) {
+  assert.equal(result.status, "not-saved");
+  assertExpiredOffer(result.view);
+  for (const text of [renderPage(result.view), result.view.announcement]) {
+    assert.match(text, /offer could not be checked/i);
+    assert.match(text, /nothing was saved/i);
+    assert.doesNotMatch(text, /EIO/);
+  }
+}
+
+test("a failed read after a collision ends the offer until another review", async () => {
+  const f = fixture();
+  f.entries.set("reserved", {
+    ...f.original,
+    id: "reserved",
+    name: "busy",
+    text: JSON.stringify({ ...base, name: "busy" }),
+  });
+  const before = [...f.entries.values()];
+  const get = f.library.get;
+  f.library.get = async (id) => {
+    if (f.writes) {
+      f.library.get = get;
+      throw new Error("EIO");
+    }
+    return get(id);
+  };
+  let prompts = 0;
+  const dialog = dialogFor(f, (view) => {
+    assert.match(renderPage(view), /in place to version 1\.3\.0/);
+    return promptChoice("save-as-new", ++prompts === 1 ? "busy" : "corrected");
+  });
+
+  assertCheckFailed(await dialog.present());
+  assert.equal(prompts, 1);
+  assert.equal(f.writes, 1);
+  assert.equal(f.replaceCalls, 0);
+  assert.deepEqual([...f.entries.values()], before);
+
+  const fresh = await dialog.present();
+  assert.equal(fresh.status, "saved");
+  assert.match(fresh.view.announcement, /corrected.*1\.0\.0/);
+  assert.equal(prompts, 2);
+});
+
+for (const [stage, failAt] of [
+  ["opening", 1],
+  ["submission", 2],
+  ["name correction", 3],
+]) {
+  test(`a session read failure during ${stage} leaves only a status message`, async () => {
+    const f = fixture();
+    let reads = 0;
+    let prompts = 0;
+    const dialog = createSessionUpdateDialog({
+      library: f.library,
+      loaded: { id: f.original.id, version: f.original.version },
+      beltItems: [],
+      async getSession() {
+        if (++reads === failAt) throw new Error("EIO");
+        return f.session;
+      },
+      prompt() {
+        assert.equal(++prompts, 1);
+        return stage === "name correction"
+          ? promptChoice("save-as-new", "bad name")
+          : promptChoice("update");
+      },
+    });
+    assertCheckFailed(await dialog.present());
+    assert.equal(prompts, stage === "opening" ? 0 : 1);
+    assert.equal(f.writes, 0);
+    assert.equal(f.replaceCalls, 0);
+  });
+}
+
+test("a same-version edit allows a copy of the reviewed items under a corrected name", async () => {
+  const f = fixture();
+  const put = f.library.put;
+  const edited = {
+    ...f.original,
+    text: JSON.stringify({ ...base, description: "Revised" }),
+  };
+  f.library.put = async (...args) => {
+    f.entries.set(f.original.id, edited);
+    f.library.put = put;
+    return { status: "exists" };
+  };
+  let prompts = 0;
+  const result = await dialogFor(f, (view) => {
+    if (++prompts === 1) return promptChoice("save-as-new", "taken");
+    assert.equal(prompts, 2);
+    const html = renderPage(view);
+    assert.match(html, /value="update"[^>]*disabled/);
+    assert.match(html, /name="name" value="taken"/);
+    assert.match(html, /copy at version 1\.0\.0/);
+    assert.doesNotMatch(html, /value="save-as-new"[^>]*disabled|1\.3\.0/);
+    return promptChoice("save-as-new", "free");
+  }).present();
+  assert.equal(result.status, "saved");
+  assertStatusOnly(result.view);
+  assert.deepEqual(f.entries.get(f.original.id), edited);
+  const copy = [...f.entries.values()].find((entry) => entry.name === "free");
+  assert.equal(copy.version, "1.0.0");
+  assert.equal(JSON.parse(copy.text).description, base.description);
+  assert.equal(f.replaceCalls, 0);
+});
+
+test("a later collision detects removal even when Update is already disabled", async () => {
+  const f = fixture();
+  let attempts = 0;
+  f.library.put = async () => {
+    if (++attempts === 1) {
+      f.entries.set(f.original.id, {
+        ...f.original,
+        text: JSON.stringify({ ...base, description: "Revised" }),
+      });
+    } else {
+      f.entries.delete(f.original.id);
+    }
+    return { status: "exists" };
+  };
+  let prompts = 0;
+  const result = await dialogFor(f, (view) => {
+    if (++prompts === 1) return promptChoice("save-as-new", "taken");
+    assert.equal(prompts, 2);
+    assert.match(renderPage(view), /value="update"[^>]*disabled/);
+    return promptChoice("save-as-new", "also-taken");
+  }).present();
+  assert.equal(result.status, "missing-belt");
+  assertExpiredOffer(result.view);
+  assert.equal(attempts, 2);
+  assert.equal(f.replaceCalls, 0);
+});
+
+test("a session copy retry keeps Update retired after a concurrent edit", async () => {
+  const f = fixture();
+  f.library.put = async () => {
+    f.entries.set(f.original.id, {
+      ...f.original,
+      text: JSON.stringify({ ...base, description: "Revised" }),
+    });
+    return { status: "exists" };
+  };
+  let prompts = 0;
+  const result = await dialogFor(f, (view) => {
+    if (++prompts === 1) return promptChoice("save-as-new", "taken");
+    assert.match(renderPage(view), /value="update"[^>]*disabled/);
+    return promptChoice("update");
+  }).present();
+  assert.equal(result.status, "changed");
+  assertExpiredOffer(result.view);
+  assert.match(result.view.announcement, /fresh update offer/i);
   assert.equal(f.replaceCalls, 0);
 });
