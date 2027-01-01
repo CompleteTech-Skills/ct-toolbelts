@@ -10,11 +10,19 @@ export type ListingMetadata = {
 
 export type MetadataListing = MergeableListing & ListingMetadata;
 
+const metadataFields = ["description", "provider", "tags", "scores"] as const;
+type MetadataField = (typeof metadataFields)[number];
+
 export type MetadataRefresh<L extends MetadataListing> = {
   id: string;
   before: MergedListing<L>;
   after: MergedListing<L>;
-  changedFields: ("description" | "provider" | "tags" | "scores")[];
+  changedFields: MetadataField[];
+};
+
+export type ListingMetadataComparison<L extends MetadataListing> = {
+  refreshes: MetadataRefresh<L>[];
+  reassociations: Omit<MetadataRefresh<L>, "changedFields">[];
 };
 
 function compare(left: string, right: string): number {
@@ -47,56 +55,69 @@ function stableValue(value: unknown): string {
   return JSON.stringify(value) ?? "undefined";
 }
 
-function contributions<L extends MetadataListing>(
-  merged: MergedListing<L>,
-): string[] {
-  return merged.listings.map(identity).sort(compare);
-}
-
-function metadata<L extends MetadataListing>(
-  merged: MergedListing<L>,
-  field: "description" | "provider" | "tags" | "scores",
-): string[] {
-  return merged.listings
-    .map(
-      (listing) => `${identity(listing)}\u0000${stableValue(listing[field])}`,
-    )
-    .sort(compare);
+// With no fields, compare identities alone. Otherwise each key keeps the
+// selected values together on one observation of that identity.
+function sameContributions(
+  before: readonly MetadataListing[],
+  after: readonly MetadataListing[],
+  fields: readonly MetadataField[] = [],
+): boolean {
+  if (before.length !== after.length) return false;
+  const key = (listing: MetadataListing) => {
+    const id = identity(listing);
+    if (fields.length === 0) return id;
+    const values = fields.map((field) => listing[field]);
+    return `${id}\u0000${stableValue(values)}`;
+  };
+  const left = before.map(key).sort(compare);
+  const right = after.map(key).sort(compare);
+  return left.every((value, index) => value === right[index]);
 }
 
 /**
- * Find merged results whose descriptive listing metadata changed between two
- * snapshots. Result identity and the multiset of contributing listing
- * identities must remain the same, so origin changes and withdrawals are not
- * reported as metadata refreshes. Duplicate listings are matched by content,
- * never by their array position.
+ * Find merged results with changes to individual metadata fields. Use the
+ * detailed comparison to also see changes in how those values were paired.
  */
 export function compareMergedListingMetadata<L extends MetadataListing>(
   previous: readonly MergedListing<L>[],
   current: readonly MergedListing<L>[],
 ): MetadataRefresh<L>[] {
+  return compareMergedListingMetadataDetailed(previous, current).refreshes;
+}
+
+/**
+ * Compare results with the same ID, origin and multiset of contributors.
+ * Report a reassociation only when the complete observations changed but
+ * every field still has the same values and counts per listing identity.
+ */
+export function compareMergedListingMetadataDetailed<L extends MetadataListing>(
+  previous: readonly MergedListing<L>[],
+  current: readonly MergedListing<L>[],
+): ListingMetadataComparison<L> {
   const oldById = new Map(previous.map((item) => [item.id, item]));
-  const fields = ["description", "provider", "tags", "scores"] as const;
-  const refreshes: MetadataRefresh<L>[] = [];
+  const result: ListingMetadataComparison<L> = {
+    refreshes: [],
+    reassociations: [],
+  };
   for (const after of current) {
     const before = oldById.get(after.id);
-    if (before === undefined) continue;
-    const oldContributions = contributions(before);
-    const newContributions = contributions(after);
-    if (stableValue(oldContributions) !== stableValue(newContributions))
+    if (
+      before === undefined ||
+      before.origin?.repo !== after.origin?.repo ||
+      before.origin?.path !== after.origin?.path ||
+      !sameContributions(before.listings, after.listings)
+    )
       continue;
-    const changedFields = fields.filter(
-      (field) =>
-        stableValue(metadata(before, field)) !==
-        stableValue(metadata(after, field)),
+    if (sameContributions(before.listings, after.listings, metadataFields))
+      continue;
+
+    const changedFields = metadataFields.filter(
+      (field) => !sameContributions(before.listings, after.listings, [field]),
     );
+    const change = { id: after.id, before, after };
     if (changedFields.length > 0)
-      refreshes.push({
-        id: after.id,
-        before,
-        after,
-        changedFields: [...changedFields],
-      });
+      result.refreshes.push({ ...change, changedFields });
+    else result.reassociations.push(change);
   }
-  return refreshes;
+  return result;
 }
