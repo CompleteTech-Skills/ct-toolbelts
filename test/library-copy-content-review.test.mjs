@@ -71,6 +71,38 @@ test("equivalent YAML formatting and reordered items render the same contents", 
   assert.doesNotMatch(html, /Added:|Removed:|Pinned version changes/);
 });
 
+test("compares belt description, license, tasks, and category", async () => {
+  const a = {
+    ...belt([skill("checker", commitA)]),
+    description: "First description",
+    license: "MIT",
+    tasks: ["check one"],
+    category: "testing-and-quality",
+  };
+  const b = {
+    ...belt([skill("checker", commitA)]),
+    description: "Second description",
+    license: "Apache-2.0",
+    tasks: ["check two"],
+    category: "documentation",
+  };
+  const { html } = await render(
+    entry("s", "saved", a),
+    entry("i", "imported", b),
+  );
+  assert.match(
+    html,
+    /Belt — Description: First description → Second description/,
+  );
+  assert.match(html, /Belt — License: MIT → Apache-2\.0/);
+  assert.match(
+    html,
+    /Belt — Tasks: \[&quot;check one&quot;\] → \[&quot;check two&quot;\]/,
+  );
+  assert.match(html, /Belt — Category: testing-and-quality → documentation/);
+  assert.doesNotMatch(html, /The belt contents are the same/);
+});
+
 test("separates pinned changes, membership changes, and descriptive field changes", async () => {
   const a = belt([
     skill("old-label", commitA),

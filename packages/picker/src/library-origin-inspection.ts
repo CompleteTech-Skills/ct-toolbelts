@@ -25,8 +25,8 @@ export async function createLibraryOriginInspectionView(
         return refreshed.entries.find((entry) => entry.id === id);
       },
     },
-    saved?.id ?? "missing-saved-copy",
-    imported?.id ?? "missing-imported-copy",
+    saved?.id ?? null,
+    imported?.id ?? null,
   );
   const body = [review];
   if (listing.unreadable.length > 0) {

@@ -106,15 +106,30 @@ test("inspect same-version content differences, return refreshed, then select", 
   assert.equal(selected.entry.id, edited.id);
 });
 
-test("one missing origin is shown as unreadable and cancellation yields no choice", async () => {
+test("one missing origin is identified as absent and cancellation yields no choice", async () => {
   const saved = entry("saved-id", "saved", pinA);
   const library = reader([saved]);
   const screen = createLibraryOriginSelectionScreen(saved, library);
   const inspection = await screen.actions[LIBRARY_ORIGIN_INSPECT_ACTION](
     values(LIBRARY_ORIGIN_INSPECT_ACTION),
   );
-  assert.match(inspection.main, /Could not read this library entry/);
-  assert.match(inspection.main, /Contents cannot be compared/);
+  assert.match(
+    inspection.main,
+    /Imported copy: <\/strong>No copy is available/,
+  );
+  assert.match(inspection.main, /no copy on one side to compare/);
+  assert.doesNotMatch(inspection.main, /Could not read this library entry/);
+
+  const imported = entry("import-id", "imported", pinB);
+  library.set([imported]);
+  const afterRemoval = await createLibraryOriginSelectionScreen(
+    saved,
+    library,
+  ).actions[LIBRARY_ORIGIN_INSPECT_ACTION](
+    values(LIBRARY_ORIGIN_INSPECT_ACTION),
+  );
+  assert.match(afterRemoval.main, /Saved copy: <\/strong>No copy is available/);
+  assert.doesNotMatch(afterRemoval.main, /Could not read this library entry/);
 
   library.set([saved], ["unreadable record"]);
   const returned = await screen.actions[
