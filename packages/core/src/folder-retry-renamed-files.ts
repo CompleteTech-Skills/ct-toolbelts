@@ -97,6 +97,7 @@ async function readCachedRequests(
 export async function runRenamedFileRetry(
   options: RenamedFileRetryOptions,
 ): Promise<RenamedFileRetryRun> {
+  const { cacheRoot, readSnapshot } = options;
   const totalRequests = options.requests.length;
   const plans: PlannedRequest[] = [];
   const planByRequestIndex = new Map<number, PlannedRequest>();
@@ -122,8 +123,8 @@ export async function runRenamedFileRetry(
   const batch = await cacheSkillFolderBatch(
     plans.map((plan) => plan.identity),
     {
-      cacheRoot: options.cacheRoot,
-      readSnapshot: options.readSnapshot,
+      cacheRoot,
+      readSnapshot,
     },
   );
 
@@ -140,7 +141,7 @@ export async function runRenamedFileRetry(
     targets: readonly PlannedRequest[],
   ): Promise<void> {
     if (targets.length === 0) return;
-    const entries = await readCachedRequests(targets, options.cacheRoot);
+    const entries = await readCachedRequests(targets, cacheRoot);
     const byRequest = new Map<number, RenamedFileRetryOutcome[]>();
     for (const entry of entries) {
       let bucket = byRequest.get(entry.requestIndex);
