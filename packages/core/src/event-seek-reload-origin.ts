@@ -57,27 +57,36 @@ export function createEventSeekReloadOrigin(
 ): EventSeekReloadOrigin {
   const prefix: SessionEvent[] = [];
   const seek = createEventLogRoundSeek([]);
+  const completionOffsets = new Map<number, number>();
+  let lastCompleted: {
+    readonly round: number;
+    readonly result: RoundReloadOriginResult;
+  } | null = null;
 
   function append(event: SessionEvent): void {
     const copy = copyEvent(event);
     prefix.push(copy);
     seek.append(copy);
+    if (copy.type === "round-end" && !completionOffsets.has(copy.round)) {
+      completionOffsets.set(copy.round, prefix.length);
+    }
   }
 
   for (const event of history) append(event);
 
   return Object.freeze({
     getRound(round: number): RoundReloadOriginResult {
+      if (lastCompleted !== null && lastCompleted.round === round) {
+        return lastCompleted.result;
+      }
+
       const result: RoundSeekResult = seek.getRound(round);
       if (result.status === "missing")
         return Object.freeze({ status: "missing" });
 
-      const boundary = prefix.findIndex(
-        (event) => event.type === "round-end" && event.round === round,
-      );
       const end =
-        result.status === "completed" && boundary >= 0
-          ? boundary + 1
+        result.status === "completed"
+          ? (completionOffsets.get(round) ?? prefix.length)
           : prefix.length;
       const sessionPrefix = prefix.slice(0, end);
       const active = new Map<string, RoundUseOrigin>();
@@ -122,12 +131,25 @@ export function createEventSeekReloadOrigin(
         }
       }
 
+      const reloadUseOrigin = summarizeReloadUseOrigin(sessionPrefix);
+      if (result.status === "completed") {
+        const computed = Object.freeze({
+          status: "completed" as const,
+          events: result.events,
+          loads: Object.freeze(loads),
+          uses: Object.freeze(uses),
+          reloadUseOrigin,
+        });
+        lastCompleted = { round, result: computed };
+        return computed;
+      }
+
       return Object.freeze({
-        status: result.status,
+        status: "unfinished",
         events: result.events,
         loads: Object.freeze(loads),
         uses: Object.freeze(uses),
-        reloadUseOrigin: summarizeReloadUseOrigin(sessionPrefix),
+        reloadUseOrigin,
       });
     },
     append,
