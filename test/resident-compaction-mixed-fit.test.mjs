@@ -124,6 +124,18 @@ test("compacted unchanged residents preserve mixed fit and keep changed measurem
   assert.equal(compactedFit.display, explicitFit.display);
   assert.equal(compactedFit.selectedGroupIds.length > 0, true);
   assert.equal(compacted.items.length, 2);
+
+  const boundaryGroup = [{ id: "too-large", items: [tool(7_300)] }];
+  for (const initial of [explicit, compacted]) {
+    const score = calculateLoadScore({
+      ...initial,
+      items: [...initial.items, ...boundaryGroup[0].items],
+    });
+    assert.equal(score.display, "25.2");
+    const fit = assertMatchesOracle(initial, boundaryGroup);
+    assert.equal(fit.maxItems, 0);
+    assert.deepEqual(fit.selectedGroupIds, []);
+  }
 });
 
 test("handles 6,000 resident tokens with 26,000 free tokens", () => {
@@ -165,12 +177,14 @@ test("uses the displayed threshold when a compacted baseline is near rounding", 
     items: [],
     totalContext: 1_000,
     residentCount: 1,
-    residentTokens: 97.78,
+    residentTokens: 95.78,
     multiplier: 5,
   };
-  const groups = [
-    { id: "rounds-to-boundary", items: [tool(0.02)] },
-    { id: "under-boundary", items: [tool(0.01)] },
-  ];
-  assertMatchesOracle(initial, groups);
+  const groups = [{ id: "rounds-to-boundary", items: [tool(0.06)] }];
+  const score = calculateLoadScore({ ...initial, items: groups[0].items });
+  assert.ok(Math.abs(score.rawScore - 24.96) < 1e-10);
+  assert.equal(score.display, "25");
+  const fit = assertMatchesOracle(initial, groups);
+  assert.equal(fit.maxItems, 0);
+  assert.deepEqual(fit.selectedGroupIds, []);
 });
