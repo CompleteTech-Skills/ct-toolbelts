@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculateLoadScore } from "../packages/core/src/load-score.ts";
 import {
   otherItemsSection,
   summarizeOtherItems,
 } from "../packages/picker/src/other-items.ts";
-import { filterOtherItems } from "../packages/picker/src/other-usage-summary.ts";
+import {
+  filterOtherItems,
+  loadedItemsWithOtherView,
+} from "../packages/picker/src/other-usage-summary.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
 
 const row = (id, kind, name, tokens) => ({ id, kind, name, tokens });
@@ -23,19 +25,16 @@ const snapshot = {
   },
 };
 
-const scoreInput = {
-  items: [{ kind: "skill", tokens: 300, loaded: true }],
-  totalContext: 10_000,
-};
-
 function view(report) {
   const filtered = filterOtherItems(report, snapshot);
   const summary = filtered.supported
     ? summarizeOtherItems(filtered.items)
     : null;
+  const loadedView = loadedItemsWithOtherView(snapshot, report);
   return {
     summary,
     html: renderNodes([otherItemsSection(filtered)]),
+    scoreHtml: renderNodes([loadedView.body[0]]),
   };
 }
 
@@ -64,13 +63,11 @@ test("size turnover stays visible when inventory totals mask which row changed",
   };
 
   const before = view(beforeReport);
-  const managedScoreBefore = calculateLoadScore(scoreInput);
   const unsupported = view({
     supported: false,
     reason: "inventory temporarily unavailable",
   });
   const after = view(afterReport);
-  const managedScoreAfter = calculateLoadScore(scoreInput);
 
   assert.deepEqual(before.summary, {
     count: 4,
@@ -78,6 +75,12 @@ test("size turnover stays visible when inventory totals mask which row changed",
     unknownSizes: 1,
   });
   assert.deepEqual(after.summary, before.summary);
+  assert.equal(
+    before.scoreHtml,
+    "<section><p><strong>✓ Good</strong> 12</p><p>Estimate.</p></section>",
+  );
+  assert.equal(unsupported.scoreHtml, before.scoreHtml);
+  assert.equal(after.scoreHtml, before.scoreHtml);
   assert.match(before.html, /tool same: about 0 tokens \(estimate\)/);
   assert.match(before.html, /skill same: Size not known/);
   assert.deepEqual(
@@ -110,5 +113,4 @@ test("size turnover stays visible when inventory totals mask which row changed",
   );
   assert.doesNotMatch(after.html, /<button\b|<form\b/i);
   assert.doesNotMatch(after.html, /managed-skill|managed-tool/);
-  assert.deepEqual(managedScoreAfter, managedScoreBefore);
 });
