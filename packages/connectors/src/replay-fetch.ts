@@ -198,6 +198,17 @@ export function createReplayFetch(
       );
     }
     const responseRecord = response as Record<string, unknown>;
+    const status = responseRecord.status;
+    if (
+      typeof status !== "number" ||
+      !Number.isInteger(status) ||
+      status < 100 ||
+      status > 599
+    ) {
+      throw new UnexpectedRequestError(
+        "Saved exchange has an invalid response.",
+      );
+    }
     const hasBody = Object.hasOwn(responseRecord, "body");
     const hasRawText = Object.hasOwn(responseRecord, "rawText");
     if (hasRawText && (hasBody || typeof responseRecord.rawText !== "string")) {
@@ -227,7 +238,7 @@ export function createReplayFetch(
         ? responseRecord.headers
         : {};
     return {
-      status: Number(responseRecord.status),
+      status,
       headers: {
         get: (name) => {
           const match = Object.entries(headers).find(
