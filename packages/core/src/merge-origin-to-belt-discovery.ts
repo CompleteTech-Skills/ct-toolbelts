@@ -24,8 +24,19 @@ const sourcePattern = /^[a-z0-9][a-z0-9.-]{0,63}$/;
 const namePattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const repoPattern =
   /^github\.com\/[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/(?!\.{1,2}$)[a-z0-9._-]+$/;
-const pathPattern =
-  /^(?:\.|[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)$/;
+const pathSegmentPattern = /^[A-Za-z0-9._-]+$/;
+
+function representablePath(path: string): boolean {
+  if (path === ".") return true;
+  const segments = path.split("/");
+  return segments.every(
+    (segment) =>
+      segment !== "" &&
+      segment !== "." &&
+      segment !== ".." &&
+      pathSegmentPattern.test(segment),
+  );
+}
 
 /** Convert one merged listing to a belt skill while retaining all representable discovery sources. */
 export function mergeOriginToBeltDiscovery<L extends MergeableListing>(
@@ -50,7 +61,7 @@ export function mergeOriginToBeltDiscovery<L extends MergeableListing>(
   if (!repoPattern.test(origin.repo) || origin.repo.length > 200) {
     return { status: "unrepresentable-skill", field: "repo" };
   }
-  if (!pathPattern.test(origin.path) || origin.path.length > 240) {
+  if (!representablePath(origin.path) || origin.path.length > 240) {
     return { status: "unrepresentable-skill", field: "path" };
   }
 
