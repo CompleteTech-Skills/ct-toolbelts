@@ -1,10 +1,15 @@
 /** Read-only continuity view for unanswered queue questions across versions. */
 
-import type { WaitingRequest } from "../../core/src/waiting-requests.ts";
+import type {
+  createWaitingRequests,
+  WaitingRequest,
+} from "../../core/src/waiting-requests.ts";
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 
 export type WaitingReasonContinuityEntry = {
   readonly request: WaitingRequest;
+  /** Present when the reason distinguishes this row from a missing question. */
+  readonly exactReason?: string;
   /** One-based position of the distinct request time within the group. */
   readonly requestOrder: number;
   readonly askedAtMs: number;
@@ -35,6 +40,11 @@ export type WaitingQuestionChange = {
   readonly message: string;
 };
 
+type UnconfirmedMatch = {
+  readonly previous: WaitingRequest;
+  readonly current: WaitingRequest;
+};
+
 export type WaitingReasonContinuity = {
   readonly groups: readonly WaitingReasonContinuityGroup[];
   readonly totalWaiting: number;
@@ -42,7 +52,30 @@ export type WaitingReasonContinuity = {
   readonly comparedWithPrevious: boolean;
   readonly noLongerWaiting: readonly WaitingQuestionChange[];
   readonly disappearedAfterReopen: readonly WaitingQuestionChange[];
+  /** These records look alike, but the earlier outcome is unknown. */
+  readonly unconfirmedMatches: readonly UnconfirmedMatch[];
 };
+
+type WaitingQueue = Pick<ReturnType<typeof createWaitingRequests>, "list">;
+const snapshotSources = new WeakMap<
+  readonly WaitingRequest[],
+  { queue: WaitingQueue; list: WaitingQueue["list"] }
+>();
+
+/**
+ * Pass the createWaitingRequests instance directly. Its list method closes over
+ * one queue whose IDs cannot repeat. A reader that forwards to different queues
+ * must use plain lists instead. Copies and saved lists lose this evidence.
+ */
+export function captureWaitingReasonSnapshot(
+  queue: WaitingQueue,
+): readonly WaitingRequest[] {
+  const list = queue.list;
+  // Give each capture its own identity, even if a reader caches a list.
+  const snapshot = Object.freeze([...list.call(queue)]);
+  snapshotSources.set(snapshot, { queue, list });
+  return snapshot;
+}
 
 const REQUEST_KEYS = new Set<string>([
   "kind",
@@ -191,8 +224,7 @@ function groupKey(
   return JSON.stringify([itemId, operation]);
 }
 
-function questionKey(request: WaitingRequest): string {
-  // Only waiting requests survive a reopen, so a later question can reuse an ID.
+function requestKey(request: WaitingRequest): string {
   return JSON.stringify([
     request.id,
     request.kind,
@@ -200,8 +232,6 @@ function questionKey(request: WaitingRequest): string {
     request.version,
     request.operation,
     request.askedAt,
-    // A score question's reason is the only saved record of the proposed load.
-    request.kind === "score" ? request.reason : null,
   ]);
 }
 
@@ -216,23 +246,31 @@ function entryLabel(isMostRecentlyRequested: boolean, tied: boolean): string {
     : "Earlier unanswered question (predates most recently requested)";
 }
 
-function changeMessage(
-  request: WaitingRequest,
-  outcome: WaitingQuestionChangeOutcome,
-): string {
+function questionLabel(request: WaitingRequest): string {
   const kind = kindLabel(request.kind);
   const op = operationLabel(request.operation).toLowerCase();
   const itemId = displayIdentifier(request.itemId);
   const version = displayIdentifier(request.version);
   const id = displayIdentifier(request.id);
   const askedAt = cleanText(request.askedAt);
-  const question = `${kind} for ${op} of ${itemId} version ${version} (request ${id}, asked at ${askedAt})`;
+  return `${kind} for ${op} of ${itemId} version ${version} (request ${id}, asked at ${askedAt})`;
+}
+
+function changeMessage(
+  request: WaitingRequest,
+  outcome: WaitingQuestionChangeOutcome,
+  showExactReason: boolean,
+): string {
+  const question = questionLabel(request);
   if (outcome === "disappeared") {
     const details =
-      request.kind === "score"
+      request.kind !== "approval"
         ? ` The earlier question said “${cleanText(request.reason)}”`
         : "";
-    return `${question} is no longer present after reopen; outcome unknown (not treated as approved or dismissed).${details}`;
+    const exact = showExactReason
+      ? ` Exact reason: ${displayIdentifier(request.reason)}`
+      : "";
+    return `${question} is no longer present after reopen; outcome unknown (not treated as approved or dismissed).${details}${exact}`;
   }
   return `${question} is now marked ${outcome}.`;
 }
@@ -242,18 +280,69 @@ function changeMessage(
  * order, preserving every unanswered entry and optionally noting earlier
  * waiting questions that disappeared or changed after reopen.
  *
- * This function is read-only and performs no loading, dismissal, approval, or
- * permission changes.
+ * Only two lists captured with captureWaitingReasonSnapshot from the same
+ * queue can establish an answer. The view never changes the queue.
  */
 export function buildWaitingReasonContinuity(
   current: readonly WaitingRequest[],
   options?: { readonly previous?: readonly WaitingRequest[] },
 ): WaitingReasonContinuity {
   const currentEntries = validateSnapshot(current, "Current");
-  const previousEntries =
-    options?.previous === undefined
-      ? undefined
-      : validateSnapshot(options.previous, "Previous");
+  const previous = options?.previous;
+
+  const noLongerWaiting: WaitingQuestionChange[] = [];
+  const disappearedAfterReopen: WaitingQuestionChange[] = [];
+  const unconfirmedMatches: UnconfirmedMatch[] = [];
+  const changedReasonIds = new Set<string>();
+  if (previous !== undefined) {
+    const previousEntries = validateSnapshot(previous, "Previous");
+    const source = snapshotSources.get(current);
+    const previousSource = snapshotSources.get(previous);
+    const sameQueue =
+      source !== undefined &&
+      previousSource !== undefined &&
+      source.queue === previousSource.queue &&
+      source.list === previousSource.list;
+    const currentByKey = new Map<string, WaitingRequest>();
+    for (const item of currentEntries) {
+      currentByKey.set(requestKey(item.request), item.request);
+    }
+    const previousWaiting = previousEntries
+      .filter((item) => item.request.status === "waiting")
+      .sort(
+        (left, right) =>
+          left.askedAtMs - right.askedAtMs ||
+          compareCodeUnits(left.request.id, right.request.id),
+      );
+    for (const prev of previousWaiting) {
+      const candidate = currentByKey.get(requestKey(prev.request));
+      // A finding or a proposed load can change without changing the request
+      // fields above. Only the saved reason describes those details.
+      const reasonChanged =
+        candidate !== undefined &&
+        prev.request.kind !== "approval" &&
+        prev.request.reason !== candidate.reason;
+      if (reasonChanged) changedReasonIds.add(prev.request.id);
+      const latest = reasonChanged ? undefined : candidate;
+      // Even identical reasons may describe different tools with the same name.
+      if (latest !== undefined && !sameQueue) {
+        unconfirmedMatches.push(
+          Object.freeze({ previous: prev.request, current: latest }),
+        );
+        continue;
+      }
+      if (latest?.status === "waiting") continue;
+      const outcome = latest?.status ?? "disappeared";
+      const request = latest ?? prev.request;
+      const change = Object.freeze({
+        request,
+        outcome,
+        message: changeMessage(request, outcome, reasonChanged),
+      });
+      noLongerWaiting.push(change);
+      if (outcome === "disappeared") disappearedAfterReopen.push(change);
+    }
+  }
 
   const grouped = new Map<
     string,
@@ -314,6 +403,9 @@ export function buildWaitingReasonContinuity(
         else earlierCount += 1;
         return Object.freeze({
           request: item.request,
+          ...(changedReasonIds.has(item.request.id)
+            ? { exactReason: displayIdentifier(item.request.reason) }
+            : {}),
           requestOrder,
           askedAtMs: item.askedAtMs,
           isMostRecentlyRequested,
@@ -351,48 +443,18 @@ export function buildWaitingReasonContinuity(
       compareCodeUnits(left.operation, right.operation),
   );
 
-  const noLongerWaiting: WaitingQuestionChange[] = [];
-  const disappearedAfterReopen: WaitingQuestionChange[] = [];
-
-  if (previousEntries !== undefined) {
-    const currentByQuestion = new Map<string, WaitingRequest>();
-    for (const item of currentEntries) {
-      currentByQuestion.set(questionKey(item.request), item.request);
-    }
-    const previousWaiting = previousEntries
-      .filter((item) => item.request.status === "waiting")
-      .sort(
-        (left, right) =>
-          left.askedAtMs - right.askedAtMs ||
-          compareCodeUnits(left.request.id, right.request.id),
-      );
-    for (const prev of previousWaiting) {
-      const latest = currentByQuestion.get(questionKey(prev.request));
-      if (latest?.status === "waiting") continue;
-      const outcome = latest?.status ?? "disappeared";
-      const request = latest ?? prev.request;
-      const change = Object.freeze({
-        request,
-        outcome,
-        message: changeMessage(request, outcome),
-      });
-      noLongerWaiting.push(change);
-      if (outcome === "disappeared") disappearedAfterReopen.push(change);
-    }
-  }
-
   return Object.freeze({
     groups: Object.freeze(groups),
     totalWaiting,
     totalEarlier,
-    comparedWithPrevious: previousEntries !== undefined,
+    comparedWithPrevious: previous !== undefined,
     noLongerWaiting: Object.freeze(noLongerWaiting),
     disappearedAfterReopen: Object.freeze(disappearedAfterReopen),
+    unconfirmedMatches: Object.freeze(unconfirmedMatches),
   });
 }
 
-// A reopened queue can reuse an ID. Keep rows display-only until navigation
-// can match the displayed questionKey against the fresh waiting request.
+// A reopened queue can reuse every visible field. Keep rows display-only.
 function renderEntryNode(entry: WaitingReasonContinuityEntry): ViewNode {
   const { request } = entry;
   return el(
@@ -414,6 +476,12 @@ function renderEntryNode(entry: WaitingReasonContinuityEntry): ViewNode {
       el("dd", {}, cleanText(request.askedAt)),
       el("dt", {}, "Reason"),
       el("dd", {}, cleanText(request.reason)),
+      ...(entry.exactReason === undefined
+        ? []
+        : [
+            el("dt", {}, "Exact reason"),
+            el("dd", {}, el("code", {}, entry.exactReason)),
+          ]),
     ),
   );
 }
@@ -488,10 +556,45 @@ export function waitingReasonContinuityView(
     );
   }
 
+  if (continuity.unconfirmedMatches.length > 0) {
+    body.push(
+      el("h3", {}, "Questions with uncertain history"),
+      el(
+        "p",
+        {},
+        "Request IDs can be reused after reopen. The current status applies only to the current record.",
+      ),
+      el(
+        "ul",
+        {},
+        ...continuity.unconfirmedMatches.map(({ previous, current }) =>
+          el(
+            "li",
+            {},
+            el(
+              "p",
+              {},
+              `${questionLabel(previous)} — earlier outcome unknown. The earlier question said “${cleanText(previous.reason)}”`,
+            ),
+            el(
+              "p",
+              {},
+              `Current record: ${current.status} — “${cleanText(current.reason)}”`,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   const comparison = continuity.comparedWithPrevious
     ? `, ${continuity.disappearedAfterReopen.length} disappeared after reopen`
     : "";
-  const announcement = `Waiting question continuity: ${continuity.totalWaiting} unanswered across ${continuity.groups.length} item and operation groups, ${continuity.totalEarlier} earlier${comparison}.`;
+  const uncertain =
+    continuity.unconfirmedMatches.length > 0
+      ? `, ${continuity.unconfirmedMatches.length} with uncertain history`
+      : "";
+  const announcement = `Waiting question continuity: ${continuity.totalWaiting} unanswered across ${continuity.groups.length} item and operation groups, ${continuity.totalEarlier} earlier${comparison}${uncertain}.`;
   return {
     title: "Waiting question continuity",
     body,

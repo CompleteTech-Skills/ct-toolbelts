@@ -4,6 +4,7 @@ import { planWaitingLoadRetry } from "../packages/core/src/waiting-load-retry.ts
 import { createWaitingRequests } from "../packages/core/src/waiting-requests.ts";
 import {
   buildWaitingReasonContinuity,
+  captureWaitingReasonSnapshot,
   waitingReasonContinuityView,
 } from "../packages/picker/src/waiting-reason-continuity.ts";
 import { renderPage } from "../packages/picker/src/picker-view.ts";
@@ -620,6 +621,108 @@ test("the UTF-8 page distinguishes every saved score question without offering n
   assert.deepEqual(reopened.list(), requests);
 });
 
+test("only two captures from the same queue can confirm an answer for any question kind", () => {
+  const queue = makeQueue();
+  const requests = ["approval", "score", "flagged"].map((kind) =>
+    queue.add({
+      kind,
+      operation: "load",
+      itemId: "writer",
+      itemName: "Writer",
+      version: "1.0.0",
+      reason: "Review the load",
+    }),
+  );
+  const previous = captureWaitingReasonSnapshot(queue);
+  const stillWaiting = buildWaitingReasonContinuity(
+    captureWaitingReasonSnapshot(queue),
+    { previous },
+  );
+  assert.equal(stillWaiting.totalWaiting, 3);
+  assert.deepEqual(stillWaiting.noLongerWaiting, []);
+  assert.deepEqual(stillWaiting.unconfirmedMatches, []);
+
+  for (const request of requests) {
+    queue.answer(
+      request.id,
+      request.kind === "approval" ? "no" : "yes",
+      "person",
+    );
+  }
+  const current = captureWaitingReasonSnapshot(queue);
+  const answered = buildWaitingReasonContinuity(current, { previous });
+  assert.deepEqual(
+    answered.noLongerWaiting.map((change) => change.outcome),
+    ["refused", "approved", "approved"],
+  );
+  assert.deepEqual(answered.unconfirmedMatches, []);
+  assert.deepEqual(answered.disappearedAfterReopen, []);
+  const html = renderPage(waitingReasonContinuityView(answered));
+  assert.match(
+    html,
+    /Approval question for load of writer[^<]*now marked refused/,
+  );
+  assert.match(
+    html,
+    /Score question for load of writer[^<]*now marked approved/,
+  );
+  assert.match(
+    html,
+    /Flagged item question for load of writer[^<]*now marked approved/,
+  );
+
+  for (const [before, after] of [
+    [previous, queue.list()],
+    [JSON.parse(JSON.stringify(previous)), current],
+    [[...previous], [...current]],
+  ]) {
+    const unconfirmed = buildWaitingReasonContinuity(after, {
+      previous: before,
+    });
+    assert.deepEqual(unconfirmed.noLongerWaiting, []);
+    assert.deepEqual(
+      unconfirmed.unconfirmedMatches,
+      previous.map((request, index) => ({
+        previous: request,
+        current: current[index],
+      })),
+    );
+    assert.ok(Object.isFrozen(unconfirmed.unconfirmedMatches));
+    assert.ok(Object.isFrozen(unconfirmed.unconfirmedMatches[0]));
+  }
+  assert.deepEqual(queue.list(), current);
+});
+
+test("replacing a queue's list method after reopen loses confirmation", () => {
+  const queue = makeQueue();
+  const first = requestLoadScore(
+    queue,
+    "publish",
+    3_000,
+    "alpha/publish",
+    10_000,
+  );
+  const reader = { list: queue.list };
+  const previous = captureWaitingReasonSnapshot(reader);
+  queue.answer(first.id, "no", "person");
+  const reopened = reopenQueue(queue);
+  const second = requestLoadScore(
+    reopened,
+    "publish",
+    3_000,
+    "beta/publish",
+    10_000,
+  );
+  reopened.answer(second.id, "yes", "person");
+  reader.list = reopened.list;
+  const current = captureWaitingReasonSnapshot(reader);
+  const continuity = buildWaitingReasonContinuity(current, { previous });
+  assert.deepEqual(continuity.noLongerWaiting, []);
+  assert.deepEqual(continuity.unconfirmedMatches, [
+    { previous: first, current: current[0] },
+  ]);
+});
+
 test("recognizes approval of the same question when only its display text changes", () => {
   const approved = makeRequest({
     itemName: "Renamed skill",
@@ -627,9 +730,17 @@ test("recognizes approval of the same question when only its display text change
     status: "approved",
     answeredAt: "2026-12-01T10:05:00.000Z",
   });
-  const continuity = buildWaitingReasonContinuity([approved], {
-    previous: [makeRequest()],
-  });
+  // A single synthetic queue updates the text it presents for the same ID.
+  let list = [makeRequest()];
+  const queue = { list: () => list };
+  const previous = captureWaitingReasonSnapshot(queue);
+  list = [approved];
+  const continuity = buildWaitingReasonContinuity(
+    captureWaitingReasonSnapshot(queue),
+    {
+      previous,
+    },
+  );
   assert.deepEqual(continuity.disappearedAfterReopen, []);
   assert.equal(continuity.noLongerWaiting.length, 1);
   assert.equal(continuity.noLongerWaiting[0].outcome, "approved");
@@ -641,13 +752,190 @@ test("recognizes approval of the same question when only its display text change
   );
 });
 
-function requestLoadScore(waitingRequests, name, tokens) {
+for (const status of ["waiting", "approved", "refused"]) {
+  test(`a replacement finding marked ${status} cannot hide or answer the original finding`, () => {
+    const queue = makeQueue();
+    const finding = {
+      kind: "flagged",
+      operation: "load",
+      itemId: "writer",
+      itemName: "Writer",
+      version: "1.0.0",
+      reason: "Rule A in a.txt",
+    };
+    const original = queue.add(finding);
+    const previous = queue.list();
+    queue.answer(original.id, status === "refused" ? "yes" : "no", "person");
+    const reopened = reopenQueue(queue);
+    const replacement = reopened.add({ ...finding, reason: "Rule B in b.txt" });
+    assert.deepEqual({ ...replacement, reason: original.reason }, original);
+    if (status !== "waiting") {
+      reopened.answer(
+        replacement.id,
+        status === "approved" ? "yes" : "no",
+        "person",
+      );
+    }
+    const current = reopened.list();
+    assert.equal(current[0].status, status);
+    const continuity = buildWaitingReasonContinuity(current, { previous });
+    assert.equal(continuity.disappearedAfterReopen.length, 1);
+    assert.deepEqual(
+      continuity.noLongerWaiting,
+      continuity.disappearedAfterReopen,
+    );
+    const [change] = continuity.disappearedAfterReopen;
+    assert.deepEqual(change.request, original);
+    assert.equal(change.outcome, "disappeared");
+    assert.match(change.message, /outcome unknown.*Rule A in a\.txt/);
+    const html = renderPage(waitingReasonContinuityView(continuity));
+    assert.match(
+      html,
+      /Flagged item question for load of writer[^<]*outcome unknown[^<]*Rule A in a\.txt/,
+    );
+    assert.doesNotMatch(html, /now marked (approved|refused)/);
+    if (status === "waiting") {
+      assert.deepEqual(continuity.groups[0].entries[0].request, replacement);
+      assert.ok(html.includes("<dd>Rule B in b.txt</dd>"));
+    }
+    assert.deepEqual(reopened.list(), current);
+  });
+}
+
+for (const kind of ["score", "flagged"]) {
+  test(`${kind} reasons stay distinct in the waiting row and history after browser whitespace collapse`, () => {
+    const prefix = kind === "score" ? "Load score: 75" : "Rule A";
+    const suffix = kind === "score" ? "2 tools" : "in a.txt";
+    const request = (separator) =>
+      makeRequest({
+        kind,
+        operation: "load",
+        reason: prefix + separator + suffix,
+      });
+    const escaped = (separator) =>
+      prefix.replaceAll(" ", "\\u{20}") +
+      separator +
+      suffix.replaceAll(" ", "\\u{20}");
+    for (const [first, second] of [
+      [
+        ["\n", "\\u{a}"],
+        [" ", "\\u{20}"],
+      ],
+      [
+        [" ", "\\u{20}"],
+        ["  ", "\\u{20}\\u{20}"],
+      ],
+      [
+        ["\u202e", "\\u{202e}"],
+        ["", ""],
+      ],
+      [
+        ["\t", "\\u{9}"],
+        ["\\u{9}", "\\\\u{9}"],
+      ],
+      [
+        ["\ud800", "\\u{d800}"],
+        ["\ufffd", "\ufffd"],
+      ],
+    ]) {
+      for (const [[now, nowLabel], [then, thenLabel]] of [
+        [first, second],
+        [second, first],
+      ]) {
+        const current = request(now);
+        const previous = request(then);
+        const continuity = buildWaitingReasonContinuity([current], {
+          previous: [previous],
+        });
+        assert.equal(continuity.disappearedAfterReopen.length, 1);
+        const html = Buffer.from(
+          renderPage(waitingReasonContinuityView(continuity)),
+          "utf8",
+        )
+          .toString("utf8")
+          .replace(/[ \t\r\n\f]+/g, " ");
+        const row = html.match(/<li value="1">.*?<\/li>/)[0];
+        const history = html.match(/<li>.*?<\/li>/)[0];
+        assert.ok(row.includes(escaped(nowLabel)), row);
+        assert.ok(history.includes(escaped(thenLabel)), history);
+        assert.match(history, /outcome unknown/);
+        assert.doesNotMatch(html, /\u202e/);
+        if (now === "\n" || then === "\n") {
+          const readable = prefix + " " + suffix;
+          assert.ok(row.includes("<dd>" + readable + "</dd>"));
+          assert.ok(history.includes("“" + readable + "”"));
+        }
+      }
+    }
+  });
+}
+
+function requestLoadScore(
+  waitingRequests,
+  name,
+  tokens,
+  id = name,
+  totalContext = 100_000,
+) {
   return planWaitingLoadRetry({
     waitingRequests,
     belt: { id: "daily", name: "Daily Belt", version: "1.0.0" },
-    context: { totalContext: 100_000, alreadyLoaded: [] },
-    requested: [{ id: name, name, kind: "tool", tokens }],
+    context: { totalContext, alreadyLoaded: [] },
+    requested: [{ id, name, kind: "tool", tokens }],
   }).waitingRequest;
+}
+
+for (const status of ["waiting", "approved", "refused"]) {
+  test(`the ${status} status of a same-name tool on another server cannot determine the earlier outcome`, () => {
+    const queue = makeQueue();
+    const original = requestLoadScore(
+      queue,
+      "publish",
+      3_000,
+      "alpha/publish",
+      10_000,
+    );
+    const previous = captureWaitingReasonSnapshot(queue);
+    queue.answer(original.id, status === "refused" ? "yes" : "no", "person");
+    const reopened = reopenQueue(queue);
+    const replacement = requestLoadScore(
+      reopened,
+      "publish",
+      3_000,
+      "beta/publish",
+      10_000,
+    );
+    assert.match(original.reason, /Load score is 75\.5/);
+    assert.deepEqual(replacement, original);
+    if (status !== "waiting") {
+      reopened.answer(
+        replacement.id,
+        status === "approved" ? "yes" : "no",
+        "person",
+      );
+    }
+    const current = captureWaitingReasonSnapshot(reopened);
+    assert.equal(current[0].status, status);
+    const continuity = buildWaitingReasonContinuity(current, { previous });
+    assert.deepEqual(
+      continuity,
+      buildWaitingReasonContinuity(reopened.list(), {
+        previous: [...previous],
+      }),
+    );
+    assert.deepEqual(continuity.noLongerWaiting, []);
+    assert.deepEqual(continuity.disappearedAfterReopen, []);
+    assert.deepEqual(continuity.unconfirmedMatches, [
+      { previous: original, current: current[0] },
+    ]);
+    assert.equal(continuity.totalWaiting, status === "waiting" ? 1 : 0);
+    const html = renderPage(waitingReasonContinuityView(continuity));
+    assert.match(html, /Score question for load of daily[^<]*outcome unknown/);
+    assert.ok(html.includes("Current record: " + status));
+    assert.doesNotMatch(html, /now marked (approved|refused)/);
+    assertNoNavigation(html);
+    assert.deepEqual(reopened.list(), current);
+  });
 }
 
 for (const [status, name, tokens] of [
@@ -658,9 +946,12 @@ for (const [status, name, tokens] of [
   test(`a different ${status} load with the same ID and time leaves the earlier score outcome unknown`, () => {
     const queue = makeQueue();
     const original = requestLoadScore(queue, "Alpha", 30_000);
-    const previous = queue.list();
+    const previous = captureWaitingReasonSnapshot(queue);
     assert.equal(queue.answer(original.id, "no", "person").status, "answered");
-    const answered = buildWaitingReasonContinuity(queue.list(), { previous });
+    const answered = buildWaitingReasonContinuity(
+      captureWaitingReasonSnapshot(queue),
+      { previous },
+    );
     assert.equal(answered.noLongerWaiting[0].outcome, "refused");
 
     const reopened = reopenQueue(queue);
@@ -714,7 +1005,10 @@ test("announces disappearances only when a previous snapshot was compared", () =
   for (const [options, expected] of [
     [undefined, "0 earlier."],
     [{ previous: [] }, "0 earlier, 0 disappeared after reopen."],
-    [{ previous }, "0 earlier, 1 disappeared after reopen."],
+    [
+      { previous },
+      "0 earlier, 1 disappeared after reopen, 1 with uncertain history.",
+    ],
   ]) {
     const continuity = buildWaitingReasonContinuity(current, options);
     const html = renderPage(waitingReasonContinuityView(continuity));
@@ -781,8 +1075,11 @@ test("reports an earlier question disappearing after reopen without treating it 
     continuity.disappearedAfterReopen[0].message,
     /outcome unknown.*not treated as approved or dismissed/i,
   );
-  assert.equal(continuity.noLongerWaiting.length, 2);
-  assert.equal(continuity.noLongerWaiting[1].outcome, "refused");
+  assert.equal(continuity.noLongerWaiting.length, 1);
+  assert.deepEqual(continuity.unconfirmedMatches, [
+    { previous: previous[1], current: current[0] },
+    { previous: previous[2], current: current[1] },
+  ]);
 
   const html = renderPage(waitingReasonContinuityView(continuity));
   assert.match(html, /no longer waiting after reopen/i);
@@ -790,8 +1087,10 @@ test("reports an earlier question disappearing after reopen without treating it 
   assert.match(html, /outcome unknown/i);
   assert.match(
     html,
-    /item-alpha[^<]*2026-12-01T07:05:00\.000Z[^<]*now marked refused/,
+    /item-alpha[^<]*2026-12-01T07:05:00\.000Z[^<]*outcome unknown/,
   );
+  assert.match(html, /Current record: refused/);
+  assert.doesNotMatch(html, /now marked refused/);
 });
 
 test("keeps exact itemId distinct, does not mutate inputs, and rejects malformed snapshots", () => {
