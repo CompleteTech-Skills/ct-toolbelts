@@ -1,4 +1,8 @@
-/** Read-only crosswalk section showing related waiting questions for the same item and version. */
+/**
+ * Read-only crosswalk for waiting questions about the same item and version.
+ * Use newPendingRequestId when issuing questions. A reader alone cannot tell
+ * two identical records apart if the producer reuses the same ID.
+ */
 
 import type { WaitingRequest } from "../../core/src/waiting-requests.ts";
 import {
@@ -20,6 +24,28 @@ import {
 
 export { OPEN_PENDING_REQUEST_ACTION };
 export type { WaitingRequestReader };
+
+// Only the Node built-ins needed here, without requiring ambient Node types.
+declare const process: {
+  getBuiltinModule(name: "node:crypto"): {
+    randomUUID(): string;
+    hash(algorithm: "sha256", text: string, encoding: "hex"): string;
+  };
+};
+const { randomUUID, hash } = process.getBuiltinModule("node:crypto");
+
+// The queue calls newId only when inserting a question and persists that ID
+// in its snapshot. Reserve this namespace for IDs issued by this callback.
+const issuedQuestionId =
+  /^question:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
+/**
+ * Pass as newId to createWaitingRequests, including when reopening snapshots.
+ * Answered IDs disappear from snapshots, so a per-queue counter can repeat.
+ */
+export function newPendingRequestId(): string {
+  return `question:${randomUUID()}`;
+}
 
 export type PendingRequestKindCrosswalkEntry = {
   readonly id: string;
@@ -78,7 +104,7 @@ const unsafeTextPattern =
 
 function cleanText(value: string): string {
   return value
-    .replace(/[\t-\r\u0085\u2028\u2029]+/gu, " ")
+    .replace(/[\t-\r\u001c-\u001f\u0085\u2028\u2029]+/gu, " ")
     .replace(unsafeTextPattern, "");
 }
 
@@ -91,10 +117,7 @@ function escapeCodeUnits(character: string): string {
   return escaped;
 }
 
-function identifierJson(
-  value: string | readonly string[],
-  asciiOnly = false,
-): string {
+function identifierJson(value: string, asciiOnly = false): string {
   // Also escape invisible characters and spaces that HTML would collapse.
   const json = JSON.stringify(value).replace(
     /[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}]/gu,
@@ -107,21 +130,24 @@ function identifierJson(
     : json.replace(/[^\x00-\x7f]/gu, escapeCodeUnits);
 }
 
-// A restored queue can reuse the ID even for the same question. Include
-// the original timestamp so a later request is distinct from a reason edit.
 function requestKey(
-  request: Pick<
-    WaitingRequest,
-    "itemId" | "version" | "operation" | "kind" | "askedAt"
-  >,
+  request: WaitingRequest | PendingRequestKindCrosswalkEntry,
 ): string {
-  return identifierJson([
+  const fields = [
+    request.id,
     request.itemId,
     request.version,
     request.operation,
     request.kind,
     request.askedAt,
-  ]);
+  ];
+  // A legacy ID and clock can both repeat. Without a creation ID we cannot
+  // distinguish an edit from a new question, so refresh on any text change.
+  if (!issuedQuestionId.test(request.id)) {
+    fields.push(request.itemName, request.reason);
+  }
+  // Compare the original strings without copying long reasons into the POST.
+  return hash("sha256", JSON.stringify(fields), "hex");
 }
 
 // Direction isolation still reorders digits within a label. Cover RTL script

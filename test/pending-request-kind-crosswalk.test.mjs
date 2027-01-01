@@ -9,6 +9,7 @@ import {
 } from "../packages/picker/src/pending-request-review.ts";
 import {
   buildPendingRequestKindCrosswalk,
+  newPendingRequestId,
   pendingRequestDetailWithCrosswalkView,
   readPendingRequestCrosswalkSelection,
   renderPendingRequestKindCrosswalkSection,
@@ -21,15 +22,17 @@ import {
 
 function makeQueue(
   initialInputs = [],
-  saved,
-  start = "2026-12-31T10:00:00.000Z",
+  {
+    saved,
+    start = "2026-12-31T10:00:00.000Z",
+    newId = newPendingRequestId,
+  } = {},
 ) {
   let tick = 0;
-  let seq = 0;
   const startMs = Date.parse(start);
   const queue = createWaitingRequests({
     now: () => new Date(startMs + tick++ * 60_000),
-    newId: () => `req-${++seq}`,
+    newId,
     saved,
   });
   const created = initialInputs.map((input) => queue.add(input));
@@ -482,7 +485,7 @@ test("unanswered entries remain waiting across snapshot reopen", () => {
   const saved = firstQueue.snapshot();
   const reopenedQueue = createWaitingRequests({
     now: () => new Date("2026-12-31T12:00:00.000Z"),
-    newId: () => "req-after-reopen",
+    newId: newPendingRequestId,
     saved,
   });
 
@@ -579,14 +582,15 @@ test("invalid selection refreshes cleanly and non-waiting entries are never list
   assert.match(sectionHtml, /No other questions are waiting/i);
 });
 
-test("line breaks and tabs separate review text without changing request data", () => {
+test("line breaks, tabs and information separators keep review values separate without changing request data", () => {
+  const versions = "1\t2\u001c3\u001d4\u001e5\u001f6";
   const input = {
     kind: "approval",
     itemId: "skill:audit",
     itemName: "Audit\r\nHelper",
     version: "1.4.0",
     operation: "download",
-    reason: "Review\r\nbefore downloading. Affected versions: 1\t2",
+    reason: "Review\r\nbefore downloading. Affected versions: " + versions,
   };
   const {
     queue,
@@ -596,7 +600,7 @@ test("line breaks and tabs separate review text without changing request data", 
     {
       ...input,
       operation: "load",
-      reason: "Review\nbefore loading. Affected versions: 3\t4",
+      reason: "Review\nbefore loading. Affected versions: " + versions,
     },
   ]);
   const result = readPendingRequestCrosswalkSelection(
@@ -605,22 +609,28 @@ test("line breaks and tabs separate review text without changing request data", 
   );
   assert.equal(result.status, "open");
   const html = renderNodes(result.view.body);
-  assert.match(html, /Review before downloading\. Affected versions: 1 2/);
+  assert.match(
+    html,
+    /Review before downloading\. Affected versions: 1 2 3 4 5 6/,
+  );
   assert.match(
     renderNodes([result.section]),
-    /Review before loading\. Affected versions: 3 4/,
+    /Review before loading\. Affected versions: 1 2 3 4 5 6/,
   );
   assert.match(result.view.announcement, /Audit Helper/);
-  assert.doesNotMatch(html, /[\r\n\t]/);
+  assert.doesNotMatch(html, /[\r\n\t\u001c-\u001f]/);
   assert.equal(result.crosswalk.current.reason, input.reason);
   assert.equal(
     result.crosswalk.siblings[0].reason,
-    "Review\nbefore loading. Affected versions: 3\t4",
+    "Review\nbefore loading. Affected versions: " + versions,
   );
   const refreshed = readPendingRequestCrosswalkSelection({}, queue);
   const list = renderNodes(refreshed.view.body);
-  assert.match(list, /Review before downloading\. Affected versions: 1 2/);
-  assert.match(list, /Review before loading\. Affected versions: 3 4/);
+  assert.match(
+    list,
+    /Review before downloading\. Affected versions: 1 2 3 4 5 6/,
+  );
+  assert.match(list, /Review before loading\. Affected versions: 1 2 3 4 5 6/);
 });
 
 test("crosswalk sanitizes control and bidi characters in rendered output", () => {
@@ -716,27 +726,41 @@ test("open buttons with a missing or repeated request key refresh instead of rel
   }
 });
 
+// Older queues can use local counters that restart on every reopen.
+function counterIds() {
+  let seq = 0;
+  return () => `req-${++seq}`;
+}
+
+const scoreInput = {
+  kind: "score",
+  itemId: "skill:audit",
+  itemName: "Audit Helper",
+  version: "1.4.0",
+  operation: "load",
+  reason: "Review score 80",
+};
+
+function makeScorePair(newId) {
+  return makeQueue(
+    [
+      scoreInput,
+      {
+        ...scoreInput,
+        kind: "approval",
+        operation: "download",
+        reason: "Review download",
+      },
+    ],
+    { newId },
+  );
+}
+
 function checkReusedScoreId(reissue, start) {
-  const scoreInput = {
-    kind: "score",
-    itemId: "skill:audit",
-    itemName: "Audit Helper",
-    version: "1.4.0",
-    operation: "load",
-    reason: "Review score 80",
-  };
   const {
     queue,
     created: [score, download],
-  } = makeQueue([
-    scoreInput,
-    {
-      ...scoreInput,
-      kind: "approval",
-      operation: "download",
-      reason: "Review download",
-    },
-  ]);
+  } = makeScorePair(counterIds());
   const detail = pendingRequestDetailWithCrosswalkView(download, queue);
   const list = readPendingRequestCrosswalkSelection({}, queue).view;
   const oldForms = [detail, list].flatMap((view) => [
@@ -750,10 +774,15 @@ function checkReusedScoreId(reissue, start) {
   }
 
   queue.answer(score.id, "no", "person");
-  const { queue: restored } = makeQueue([], queue.snapshot(), start);
+  const { queue: restored } = makeQueue([], {
+    saved: queue.snapshot(),
+    start,
+    newId: counterIds(),
+  });
   assert.deepEqual(restored.list(), [download]);
   const replacement = restored.add({ ...scoreInput, ...reissue });
   assert.equal(replacement.id, score.id);
+  assert.equal(replacement.askedAt, start ?? score.askedAt);
   const before = restored.snapshot();
 
   for (const form of oldForms) {
@@ -787,6 +816,97 @@ test("old Inspect and list buttons cannot open an approval that reuses a refused
 
 test("saved requests and both buttons reject a later load score with the same ID after restore", () => {
   checkReusedScoreId({ reason: "Review score 95" }, "2026-12-31T11:00:00.000Z");
+});
+
+test("saved requests and both buttons reject a reissued load score even when the ID and clock repeat", () => {
+  checkReusedScoreId({ reason: "Review score 95" });
+});
+
+test("legacy Inspect and list keys fit the picker form limit and distinguish the full original text", () => {
+  const {
+    created: [download, load],
+  } = makeApprovalPair();
+  const prefix = "Review ".repeat(10_000);
+  const legacy = { ...load, id: "old-load", reason: prefix + "1\u001f2" };
+  const { reader, set } = makeSnapshotReader([download, legacy]);
+  const [inspect] = submittedForms(
+    ...pendingRequestDetailWithCrosswalkView(download, reader).body,
+  );
+  const [, open] = listForms(reader);
+  for (const form of [inspect, open]) {
+    assert.ok(new URLSearchParams(form).toString().length <= 64 * 1024);
+    assert.equal(
+      readPendingRequestCrosswalkSelection(form, reader).status,
+      "open",
+    );
+  }
+  for (const change of [
+    { reason: prefix + "1 2" },
+    { itemName: "Another name" },
+  ]) {
+    set([download, { ...legacy, ...change }]);
+    assert.equal(buildPendingRequestKindCrosswalk(legacy, reader), null);
+    for (const form of [inspect, open]) {
+      assert.equal(
+        readPendingRequestCrosswalkSelection(form, reader).status,
+        "refreshed",
+      );
+    }
+  }
+});
+
+test("question IDs survive edits and JSON reopen but change on identical reissue with the clock frozen", () => {
+  const {
+    queue,
+    created: [score, download],
+  } = makeScorePair(newPendingRequestId);
+  const [inspect] = submittedForms(
+    ...pendingRequestDetailWithCrosswalkView(download, queue).body,
+  );
+  const [open] = listForms(queue);
+  const saved = JSON.parse(JSON.stringify(queue.snapshot()));
+  saved.requests[0].reason = "Updated reason";
+  const { queue: edited } = makeQueue([], { saved });
+  const [current] = edited.list();
+  assert.equal(current.id, score.id);
+  assert.equal(current.reason, "Updated reason");
+  assert.deepEqual(edited.add(scoreInput), current);
+  assert.deepEqual(
+    buildPendingRequestKindCrosswalk(score, edited).current,
+    current,
+  );
+  for (const form of [inspect, open]) {
+    const result = readPendingRequestCrosswalkSelection(form, edited);
+    assert.equal(result.status, "open");
+    assert.deepEqual(result.crosswalk.current, current);
+  }
+
+  assert.equal(edited.answer(score.id, "no", "person").status, "answered");
+  const { queue: restored } = makeQueue([], {
+    saved: JSON.parse(JSON.stringify(edited.snapshot())),
+  });
+  const replacement = restored.add(scoreInput);
+  assert.equal(replacement.askedAt, score.askedAt);
+  assert.deepEqual({ ...replacement, id: score.id }, score);
+  assert.notEqual(replacement.id, score.id);
+  assert.equal(buildPendingRequestKindCrosswalk(score, restored), null);
+  assert.equal(
+    pendingRequestDetailWithCrosswalkView(score, restored).title,
+    "Pending requests",
+  );
+  for (const form of [inspect, open]) {
+    // Even substituting the new ID must leave the old key stale.
+    for (const values of [form, { ...form, requestId: [replacement.id] }]) {
+      const stale = readPendingRequestCrosswalkSelection(values, restored);
+      assert.equal(stale.status, "refreshed");
+      assert.equal(stale.reason, "stale-or-missing");
+    }
+  }
+  const [fresh] = listForms(restored);
+  assert.deepEqual(
+    readPendingRequestCrosswalkSelection(fresh, restored).crosswalk.current,
+    replacement,
+  );
 });
 
 test("saved requests and rendered forms require the exact item ID, version, operation, kind and askedAt", () => {
@@ -836,7 +956,7 @@ function reopenWithSimilarIds(approvalId = "req\r\n2", scoreId = "req\n2") {
   const score = queue.add({ ...load, kind: "score", reason: "Review score" });
   return createWaitingRequests({
     now: () => new Date("2026-12-31T12:00:00.000Z"),
-    newId: () => "unused",
+    newId: newPendingRequestId,
     saved: {
       format: 1,
       requests: [
