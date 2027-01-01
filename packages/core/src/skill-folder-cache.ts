@@ -371,7 +371,6 @@ function validatePortablePaths(files: string[], directories: string[]): void {
 function validateSnapshot(
   snapshot: SkillFolderSnapshot,
   identity: SkillFolderIdentity,
-  directories: string[],
 ): SnapshotFile[] {
   if (!snapshot || !sameIdentity(snapshot, identity))
     throw new Error("Snapshot identity does not match request identity");
@@ -386,7 +385,7 @@ function validateSnapshot(
   }
   validatePortablePaths(
     snapshot.entries.map((entry) => entry.path),
-    directories,
+    [],
   );
   const seen = new Set<string>();
   const files: SnapshotFile[] = [];
@@ -394,11 +393,12 @@ function validateSnapshot(
     const path = entry.path;
     if (seen.has(path)) throw new Error(`Duplicate snapshot entry: ${path}`);
     seen.add(path);
-    if (!(entry.bytes instanceof Uint8Array))
+    const rawBytes = entry.bytes;
+    if (!(rawBytes instanceof Uint8Array))
       throw new Error(`Invalid file bytes for ${path}`);
     if (typeof entry.executable !== "boolean")
       throw new Error(`Invalid executable flag for ${path}`);
-    const bytes = new Uint8Array(entry.bytes);
+    const bytes = new Uint8Array(rawBytes);
     files.push({
       path,
       bytes,
@@ -695,9 +695,12 @@ export async function cacheSkillFolder(
       );
     throw error;
   }
-  const files = validateSnapshot(snapshot, identity, []);
+  const files = validateSnapshot(snapshot, identity);
   const evidence = verifyGitFolder(identity, snapshot.git, files.length);
-  validateSnapshot(snapshot, identity, evidence.directories);
+  validatePortablePaths(
+    files.map((file) => file.path),
+    evidence.directories,
+  );
   for (const file of files)
     evidence.verifyFile(file.path, file.executable, file.bytes);
   const firstCreated = await mkdir(root, { recursive: true });
