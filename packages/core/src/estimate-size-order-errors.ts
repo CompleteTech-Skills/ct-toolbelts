@@ -98,38 +98,92 @@ function addPairCounts(target: PairOrderCounts, delta: PairOrderCounts): void {
 
 function countPairs(items: readonly ItemEstimateComparison[]): PairOrderCounts {
   const counts = emptyPairCounts();
+  const measured = items.filter(
+    (item): item is MeasuredItemEstimateComparison =>
+      item.status === "measured",
+  );
+  const chooseTwo = (count: number): number => (count * (count - 1)) / 2;
+  counts.totalPairs = chooseTwo(items.length);
+  const knownPairs = chooseTwo(measured.length);
+  counts.missingEvidencePairs = counts.totalPairs - knownPairs;
 
-  for (let i = 0; i < items.length; i += 1) {
-    const left = items[i];
-    for (let j = i + 1; j < items.length; j += 1) {
-      const right = items[j];
-      counts.totalPairs += 1;
-
-      if (left.status === "unknown" || right.status === "unknown") {
-        counts.missingEvidencePairs += 1;
-        continue;
-      }
-
-      if (left.measuredTokens === right.measuredTokens) {
-        counts.measuredTiePairs += 1;
-        continue;
-      }
-
-      if (left.estimatedTokens === right.estimatedTokens) {
-        counts.estimatedTiePairs += 1;
-        continue;
-      }
-
-      const leftIsLargerMeasured = left.measuredTokens > right.measuredTokens;
-      const leftIsLargerEstimated =
-        left.estimatedTokens > right.estimatedTokens;
-      if (leftIsLargerMeasured === leftIsLargerEstimated) {
-        counts.concordantPairs += 1;
-      } else {
-        counts.strictReversalPairs += 1;
-      }
-    }
+  const measuredCounts = new Map<number, number>();
+  const estimatedCounts = new Map<number, number>();
+  const doubleTieCounts = new Map<string, number>();
+  for (const item of measured) {
+    measuredCounts.set(
+      item.measuredTokens,
+      (measuredCounts.get(item.measuredTokens) ?? 0) + 1,
+    );
+    estimatedCounts.set(
+      item.estimatedTokens,
+      (estimatedCounts.get(item.estimatedTokens) ?? 0) + 1,
+    );
+    const key = `${item.estimatedTokens}\0${item.measuredTokens}`;
+    doubleTieCounts.set(key, (doubleTieCounts.get(key) ?? 0) + 1);
   }
+
+  for (const count of measuredCounts.values()) {
+    counts.measuredTiePairs += chooseTwo(count);
+  }
+  for (const count of estimatedCounts.values()) {
+    counts.estimatedTiePairs += chooseTwo(count);
+  }
+  for (const count of doubleTieCounts.values()) {
+    counts.estimatedTiePairs -= chooseTwo(count);
+  }
+
+  // Sorting by estimate makes every prior estimate smaller. Delay each estimate
+  // group’s insertion so equal estimates are never counted as reversals.
+  const measuredRanks = [...measuredCounts.keys()].sort(
+    (left, right) => left - right,
+  );
+  const measuredRank = new Map(
+    measuredRanks.map((value, index) => [value, index]),
+  );
+  const tree = new Array<number>(measuredRanks.length + 1).fill(0);
+  const add = (index: number): void => {
+    for (
+      let cursor = index + 1;
+      cursor < tree.length;
+      cursor += cursor & -cursor
+    ) {
+      tree[cursor] += 1;
+    }
+  };
+  const prefixSum = (end: number): number => {
+    let sum = 0;
+    for (let cursor = end; cursor > 0; cursor -= cursor & -cursor) {
+      sum += tree[cursor];
+    }
+    return sum;
+  };
+  measured.sort((left, right) => left.estimatedTokens - right.estimatedTokens);
+  let inserted = 0;
+  for (let start = 0; start < measured.length;) {
+    let end = start + 1;
+    while (
+      end < measured.length &&
+      measured[end].estimatedTokens === measured[start].estimatedTokens
+    ) {
+      end += 1;
+    }
+    for (let index = start; index < end; index += 1) {
+      const rank = measuredRank.get(measured[index].measuredTokens)!;
+      counts.strictReversalPairs += inserted - prefixSum(rank + 1);
+    }
+    for (let index = start; index < end; index += 1) {
+      add(measuredRank.get(measured[index].measuredTokens)!);
+    }
+    inserted += end - start;
+    start = end;
+  }
+
+  counts.concordantPairs =
+    knownPairs -
+    counts.measuredTiePairs -
+    counts.estimatedTiePairs -
+    counts.strictReversalPairs;
 
   return counts;
 }
