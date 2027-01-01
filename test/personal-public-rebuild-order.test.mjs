@@ -119,6 +119,10 @@ function stableEntries(index) {
     .sort((left, right) => left.id.localeCompare(right.id));
 }
 
+function stableEntry(index, id) {
+  return stableEntries(index).find((entry) => entry.id === id);
+}
+
 async function rebuildInOrder(index, order) {
   for (const step of order) {
     if (step === "personal") {
@@ -219,6 +223,10 @@ test("partial public and unavailable server snapshots preserve entries while com
     const indexFile = nodeIndexFile(filename);
     const index = await openLocalIndex(indexFile);
     await rebuildInOrder(index, ["public", "personal"]);
+    const publicId = `belt:public:${BELT_NAME}`;
+    const serverId = toolEntryId(SERVER, "inspect");
+    const originalPublicEntry = stableEntry(index, publicId);
+    const originalServerEntry = stableEntry(index, serverId);
 
     const partial = await rebuildPublicBeltScope({
       index,
@@ -226,6 +234,7 @@ test("partial public and unavailable server snapshots preserve entries while com
     });
     assert.equal(partial.status, "preserved");
     assert.equal(partial.reason, "partial");
+    assert.deepEqual(stableEntry(index, publicId), originalPublicEntry);
     const personal = await repopulatePersonalScopes({
       index,
       ...personalInputs(librarySnapshot(false), {
@@ -237,11 +246,12 @@ test("partial public and unavailable server snapshots preserve entries while com
       personal.sources.map(({ status }) => status),
       ["refreshed", "preserved"],
     );
+    assert.deepEqual(stableEntry(index, serverId), originalServerEntry);
 
-    assert.ok(index.get(`belt:public:${BELT_NAME}`));
+    assert.ok(index.get(publicId));
     assert.equal(index.get(`belt:saved:${BELT_NAME}`), undefined);
     assert.equal(index.get(`belt:imported:${BELT_NAME}`), undefined);
-    assert.ok(index.get(toolEntryId(SERVER, "inspect")));
+    assert.ok(index.get(serverId));
 
     const afterPartial = await openLocalIndex(indexFile);
     await repopulatePersonalScopes({
