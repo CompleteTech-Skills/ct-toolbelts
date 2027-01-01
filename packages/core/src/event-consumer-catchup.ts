@@ -71,7 +71,13 @@ export async function catchUpSessionEvents(o: {
   const prior = Array.from(o.checkpoint ?? [], (event) =>
     event ? copyEvent(event) : undefined,
   );
-  const current = (await o.events.refresh()).map(snapshotEvent);
+  const refreshed = await o.events.refresh();
+  // Array.from visits missing positions so sparse holes cannot skip snapshotting.
+  const current = Array.from(refreshed, (event) => {
+    if (!event)
+      throw new TypeError("Refreshed session event history contains a gap");
+    return snapshotEvent(event);
+  });
   const prefixMatches =
     prior.length <= current.length &&
     prior.every(
