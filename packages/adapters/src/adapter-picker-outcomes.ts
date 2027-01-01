@@ -190,6 +190,26 @@ export async function openPickerWithOutcome(
   return { status: result, url };
 }
 
+function detachCalls(
+  rawCalls: readonly PickerCallRecord[],
+): PickerCallRecord[] {
+  return rawCalls.map((entry) =>
+    entry && typeof entry === "object" ? { ...entry } : entry,
+  );
+}
+
+function isValidOneBasedPosition(
+  value: unknown,
+  count: number,
+): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= count
+  );
+}
+
 export async function checkPickerOutcomes(
   adapter: AgentAdapter,
   options: CheckPickerOutcomesOptions = {},
@@ -209,26 +229,40 @@ export async function checkPickerOutcomes(
     return { problems, attempts, calls };
   }
 
+  const inspectCalls = options.inspectCalls;
+  const concurrent = options.concurrent === true;
+  const verifyReverseSettlement = options.verifyReverseSettlement === true;
+  const expected = Array.isArray(options.expected)
+    ? [...options.expected]
+    : options.expected;
+
   if (!support.supported) {
     if (support.reason.trim().length === 0) {
       problems.push("openPicker has an empty unsupported reason");
     }
     attempts.push({ status: "unsupported", reason: support.reason });
-    if (options.expected !== undefined && options.expected !== "unsupported") {
+    if (expected !== undefined && expected !== "unsupported") {
       problems.push("openPicker was unexpectedly unsupported");
     }
-    if (options.inspectCalls) {
-      calls = await options.inspectCalls();
-      if (calls.length !== 0) {
-        problems.push(
-          `unsupported openPicker recorded ${calls.length} unexpected call(s)`,
-        );
+    if (inspectCalls) {
+      const inspected = await inspectCalls();
+      if (!Array.isArray(inspected)) {
+        problems.push("openPicker call log must be an array");
+      } else {
+        calls = detachCalls(inspected);
+        if (calls.length !== 0) {
+          problems.push(
+            `unsupported openPicker recorded ${calls.length} unexpected call(s)`,
+          );
+        }
       }
     }
     return { problems, attempts, calls };
   }
 
-  const destinations = options.destinations ?? DEFAULT_PICKER_DESTINATIONS;
+  const destinations = [
+    ...(options.destinations ?? DEFAULT_PICKER_DESTINATIONS),
+  ];
   if (destinations.length === 0) {
     problems.push("at least one picker destination is required");
     return { problems, attempts, calls };
@@ -248,11 +282,11 @@ export async function checkPickerOutcomes(
     }
   }
 
-  if (options.expected === "unsupported") {
+  if (expected === "unsupported") {
     problems.push("openPicker was expected to be unsupported");
   } else if (
-    options.expected !== undefined &&
-    options.expected.length !== destinations.length
+    expected !== undefined &&
+    expected.length !== destinations.length
   ) {
     problems.push(
       "expected outcomes length does not match destinations length",
@@ -275,7 +309,7 @@ export async function checkPickerOutcomes(
   };
 
   let results: PickerAttemptRecord[];
-  if (options.concurrent) {
+  if (concurrent) {
     results = await Promise.all(
       destinations.map((url, index) => runOne(url, index)),
     );
@@ -286,9 +320,7 @@ export async function checkPickerOutcomes(
     }
   }
 
-  const expectedList = Array.isArray(options.expected)
-    ? options.expected
-    : undefined;
+  const expectedList = Array.isArray(expected) ? expected : undefined;
 
   for (let i = 0; i < results.length; i++) {
     const attempt = results[i];
@@ -309,45 +341,128 @@ export async function checkPickerOutcomes(
     }
   }
 
-  if (options.inspectCalls) {
-    calls = await options.inspectCalls();
-    if (calls.length !== destinations.length) {
+  const reversePrerequisiteMet = concurrent && destinations.length >= 2;
+  if (verifyReverseSettlement && !reversePrerequisiteMet) {
+    problems.push(
+      "reverse settlement check requires concurrent mode and at least two destinations",
+    );
+  }
+
+  if (!inspectCalls) {
+    if (verifyReverseSettlement) {
+      problems.push("reverse settlement check requires inspectCalls");
+    }
+    return { problems, attempts, calls };
+  }
+
+  const inspected = await inspectCalls();
+  if (!Array.isArray(inspected)) {
+    problems.push("openPicker call log must be an array");
+    if (verifyReverseSettlement && reversePrerequisiteMet) {
       problems.push(
-        `openPicker recorded ${calls.length} call(s), expected ${destinations.length}`,
+        "reverse settlement check cannot verify missing or invalid call log",
+      );
+    }
+    return { problems, attempts, calls };
+  }
+
+  calls = detachCalls(inspected);
+  if (calls.length !== destinations.length) {
+    problems.push(
+      `openPicker recorded ${calls.length} call(s), expected ${destinations.length}`,
+    );
+    if (verifyReverseSettlement && reversePrerequisiteMet) {
+      problems.push(
+        "reverse settlement check cannot verify incomplete call log",
+      );
+    }
+    return { problems, attempts, calls };
+  }
+
+  const byIndexMap = new Map<number, PickerCallRecord>();
+  let indexesValid = true;
+  for (const call of calls) {
+    if (
+      !call ||
+      typeof call !== "object" ||
+      typeof call.index !== "number" ||
+      !Number.isInteger(call.index) ||
+      call.index < 0 ||
+      call.index >= destinations.length
+    ) {
+      indexesValid = false;
+      problems.push(
+        `openPicker call log has invalid call index (${String(call?.index)})`,
+      );
+      continue;
+    }
+    if (byIndexMap.has(call.index)) {
+      indexesValid = false;
+      problems.push(`openPicker call log has duplicate index ${call.index}`);
+      continue;
+    }
+    byIndexMap.set(call.index, call);
+  }
+
+  for (let i = 0; i < destinations.length; i++) {
+    const call = byIndexMap.get(i);
+    if (!call) {
+      indexesValid = false;
+      problems.push(`openPicker call log is missing index ${i}`);
+      continue;
+    }
+    if (call.url !== destinations[i]) {
+      problems.push(
+        `openPicker call ${i} used wrong destination (${call.url})`,
+      );
+    }
+    const attempt = results[i];
+    if (attempt && "index" in attempt && call.outcome !== attempt.outcome) {
+      problems.push(
+        `openPicker call ${i} outcome (${attempt.outcome}) did not match log (${call.outcome})`,
+      );
+    }
+  }
+
+  if (verifyReverseSettlement && reversePrerequisiteMet) {
+    if (!indexesValid) {
+      problems.push(
+        "reverse settlement check requires valid unique call indexes",
       );
     } else {
-      const byIndex = [...calls].sort((a, b) => a.index - b.index);
+      const seenSettledOrders = new Set<number>();
+      const settledOrders: number[] = [];
+      let settlementPositionsValid = true;
       for (let i = 0; i < destinations.length; i++) {
-        const call = byIndex[i];
-        if (!call || call.index !== i) {
-          problems.push(`openPicker call log is missing index ${i}`);
+        const call = byIndexMap.get(i)!;
+        const order = call.settledOrder;
+        if (!isValidOneBasedPosition(order, destinations.length)) {
+          settlementPositionsValid = false;
+          problems.push(
+            `openPicker call ${i} has invalid settlement position (${String(order)})`,
+          );
           continue;
         }
-        if (call.url !== destinations[i]) {
+        if (seenSettledOrders.has(order)) {
+          settlementPositionsValid = false;
           problems.push(
-            `openPicker call ${i} used wrong destination (${call.url})`,
+            `openPicker call log has duplicate settlement position ${order}`,
           );
+          continue;
         }
-        const attempt = results[i];
-        if (attempt && "index" in attempt && call.outcome !== attempt.outcome) {
-          problems.push(
-            `openPicker call ${i} outcome (${attempt.outcome}) did not match log (${call.outcome})`,
-          );
-        }
+        seenSettledOrders.add(order);
+        settledOrders.push(order);
       }
 
-      if (options.verifyReverseSettlement) {
-        if (!options.concurrent || destinations.length < 2) {
-          problems.push(
-            "reverse settlement check requires concurrent mode and at least two destinations",
-          );
-        } else {
-          const settledOrders = byIndex.map((entry) => entry.settledOrder);
-          for (let i = 1; i < settledOrders.length; i++) {
-            if (settledOrders[i] >= settledOrders[i - 1]) {
-              problems.push("picker callbacks did not settle in reverse order");
-              break;
-            }
+      if (!settlementPositionsValid) {
+        problems.push(
+          "reverse settlement check requires valid unique one-based settlement positions",
+        );
+      } else {
+        for (let i = 1; i < settledOrders.length; i++) {
+          if (settledOrders[i] >= settledOrders[i - 1]) {
+            problems.push("picker callbacks did not settle in reverse order");
+            break;
           }
         }
       }
