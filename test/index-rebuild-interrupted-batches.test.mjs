@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { checkIndexEntry } from "../packages/core/src/index-entry.ts";
 import { openLocalIndex } from "../packages/core/src/local-index.ts";
 
 const marked = (value) => ({ value, origin: "stated" });
@@ -99,14 +100,80 @@ async function rebuild(index) {
   return index;
 }
 
-function assertCompleteCheckpoints(checkpoints) {
-  for (const checkpoint of checkpoints) {
+const checkpointStates = [
+  [
+    {
+      scope: "source-a",
+      entry: entry("skill:shared", {
+        name: "Shared old name",
+        version: "1",
+        description: "obsolete description",
+        sources: ["catalog-a"],
+      }),
+    },
+    {
+      scope: "source-a",
+      entry: entry("skill:removed", { name: "Old listing", version: "1" }),
+    },
+  ],
+  [
+    {
+      scope: "source-a",
+      entry: entry("skill:removed", { name: "Old listing", version: "1" }),
+    },
+    {
+      scope: "source-b",
+      entry: entry("skill:shared", {
+        name: "Shared revised name",
+        version: "2",
+        description: "current description",
+        sources: ["catalog-b"],
+      }),
+    },
+  ],
+  [
+    {
+      scope: "source-a",
+      entry: entry("skill:shared", {
+        name: "Shared revised name",
+        version: "2",
+        description: "current description",
+        sources: ["catalog-a"],
+      }),
+    },
+    {
+      scope: "source-a",
+      entry: entry("skill:kept", { name: "Current listing", version: "3" }),
+    },
+    {
+      scope: "source-b",
+      entry: entry("skill:shared", {
+        name: "Shared revised name",
+        version: "2",
+        description: "current description",
+        sources: ["catalog-b"],
+      }),
+    },
+  ],
+];
+const expectedCheckpoints = [
+  ...checkpointStates,
+  ...checkpointStates,
+  checkpointStates[2],
+];
+
+function assertCompleteCheckpoints(
+  checkpoints,
+  expected = expectedCheckpoints,
+) {
+  assert.equal(checkpoints.length, expected.length);
+  for (const [index, checkpoint] of checkpoints.entries()) {
     const stored = JSON.parse(checkpoint);
     assert.equal(stored.version, 1);
     assert.ok(Array.isArray(stored.records));
+    assert.deepEqual(stored.records, expected[index]);
     for (const record of stored.records) {
-      assert.equal(typeof record.scope, "string");
-      assert.equal(typeof record.entry.id, "string");
+      assert.deepEqual(checkIndexEntry(record.entry), record.entry);
       assert.equal(record.entry.mayBeSaved, true);
     }
     assert.ok(!checkpoint.includes("not written to disk"));
@@ -129,22 +196,28 @@ test("interrupted multi-source rebuild can reopen and replay from the beginning"
     /deterministic replacement interruption/,
   );
   assert.equal(interruptedFile.checkpoints.length, 3);
-  assertCompleteCheckpoints(interruptedFile.checkpoints);
+  assertCompleteCheckpoints(
+    interruptedFile.checkpoints,
+    expectedCheckpoints.slice(0, 3),
+  );
 
   // Discard the failed handle, then replay all source batches from the start.
   partial = await openLocalIndex(interruptedFile.file);
   const retried = await rebuild(partial);
+  const reopened = await openLocalIndex(interruptedFile.file);
+  const reopenedUninterrupted = await openLocalIndex(uninterruptedFile.file);
 
-  assert.deepEqual(retried.all(), uninterrupted.all());
-  assert.deepEqual(retried.shareable(), uninterrupted.shareable());
-  assert.equal(retried.get("skill:removed"), undefined);
-  assert.equal(retried.get("skill:shared").version, "2");
-  assert.equal(retried.get("skill:shared").description, "current description");
-  assert.deepEqual(retried.get("skill:shared").sources.value, [
+  assert.deepEqual(reopened.all(), reopenedUninterrupted.all());
+  assert.deepEqual(reopened.shareable(), reopenedUninterrupted.shareable());
+  assert.equal(reopened.get("skill:removed"), undefined);
+  assert.equal(reopened.get("skill:shared").version, "2");
+  assert.equal(reopened.get("skill:shared").description, "current description");
+  assert.deepEqual(reopened.get("skill:shared").sources.value, [
     "catalog-a",
     "catalog-b",
   ]);
   assert.equal(retried.get("skill:memory").mayBeSaved, false);
+  assert.equal(reopened.get("skill:memory"), undefined);
   assert.equal(
     JSON.parse(interruptedFile.checkpoints.at(-1)).records.some(
       ({ entry: saved }) => saved.id === "skill:memory",
