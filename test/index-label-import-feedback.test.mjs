@@ -79,6 +79,31 @@ test("counts combined labels across overlapping sites after trimming duplicates"
   );
 });
 
+test("identifies every distinct label position causing the count limit", () => {
+  const labels = Array.from({ length: 21 }, (_, index) => `tag-${index}`);
+  const input = merged([source("alpha", { tags: labels })]);
+  const [tags] = diagnoseMergedIndexLabels(input).fields;
+
+  assert.equal(tags.fits, false);
+  assert.equal(tags.distinctCount, 21);
+  assert.deepEqual(tags.reasons, ["too-many-labels"]);
+  assert.deepEqual(
+    tags.distinctLabels.map(({ label, positions }) => [
+      label,
+      positions.map(({ source, listingUrl, position, original }) => [
+        source,
+        listingUrl,
+        position,
+        original,
+      ]),
+    ]),
+    labels.map((label, position) => [
+      label,
+      [["alpha", "https://alpha.example/skill", position, label]],
+    ]),
+  );
+});
+
 test("reports both fields and recognizes repeated labels that fit after trimming", () => {
   const labels = Array.from({ length: 21 }, (_, index) => `tag-${index}`);
   const categories = Array.from(

@@ -20,6 +20,11 @@ export type LabelFieldFeedback = {
   readonly fits: boolean;
   readonly distinctCount: number;
   readonly reasons: readonly LabelLimitReason[];
+  /** Each trimmed distinct label with every source position that supplied it. */
+  readonly distinctLabels: readonly {
+    readonly label: string;
+    readonly positions: readonly LabelSourcePosition[];
+  }[];
   readonly overlong: readonly LabelSourcePosition[];
   /** Every source position contributing to a label repeated after trimming. */
   readonly repeated: readonly LabelSourcePosition[];
@@ -75,6 +80,11 @@ function inspectField(
     fits: reasons.length === 0,
     distinctCount: byLabel.size,
     reasons: Object.freeze(reasons),
+    distinctLabels: Object.freeze(
+      [...byLabel].map(([label, positions]) =>
+        Object.freeze({ label, positions: Object.freeze(positions) }),
+      ),
+    ),
     overlong: Object.freeze(overlong),
     repeated: Object.freeze(repeated),
   });
