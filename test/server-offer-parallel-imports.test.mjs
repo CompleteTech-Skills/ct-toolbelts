@@ -160,6 +160,38 @@ test("same-name comparisons with a missing origin remain unknown", () => {
   assert.equal(blocked.comparisons[0].relation, "unknown-origin");
 });
 
+test("blocked ambiguous and invalid origins do not compare as identical", () => {
+  const cases = [
+    [
+      { package: "npm:one@1.2.3", url: "https://other.test" },
+      { package: "npm:one@1.2.3" },
+    ],
+    [{ package: "npm:one" }, { package: "npm:one@1.2.3" }],
+    [{ url: "http://one.test" }, { url: "https://one.test" }],
+  ];
+
+  for (const [invalidOrigin, validOrigin] of cases) {
+    const result = reconcileParallelServerImports(
+      [
+        {
+          reviewId: "invalid",
+          items: [{ ...item("same", undefined, "first"), ...invalidOrigin }],
+        },
+        {
+          reviewId: "valid",
+          items: [{ ...item("same", undefined, "second"), ...validOrigin }],
+        },
+      ],
+      [],
+    );
+
+    assert.equal(result.reviews[0].entries[0].status, "blocked");
+    assert.equal(result.reviews[0].entries[0].reason, "bad-address");
+    assert.equal(result.reviews[1].entries[0].status, "offer");
+    assert.equal(result.comparisons[0].relation, "unknown-origin");
+  }
+});
+
 test("keeps mixed-file positions and outcomes for repeated server names", () => {
   const result = reconcileParallelServerImports(
     [

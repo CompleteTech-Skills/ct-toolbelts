@@ -57,6 +57,12 @@ export type ParallelServerImportResult = {
 };
 
 function requestIdentity(item: OfferServer): string | undefined {
+  if (
+    planServerOffers([item], []).blocked.some(
+      ({ reason }) => reason === "bad-address",
+    )
+  )
+    return undefined;
   if (item.package !== undefined) return `package:${item.package}`;
   if (item.url !== undefined) {
     try {
