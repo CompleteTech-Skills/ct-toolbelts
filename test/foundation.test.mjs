@@ -122,13 +122,105 @@ function parseCommandArgs(command) {
   return args;
 }
 
-function extractTargetGlobs(command, markerFlag) {
+const testValueOptions = new Set([
+  "--test-concurrency",
+  "--test-coverage-branches",
+  "--test-coverage-exclude",
+  "--test-coverage-functions",
+  "--test-coverage-include",
+  "--test-coverage-lines",
+  "--test-global-setup",
+  "--test-isolation",
+  "--test-name-pattern",
+  "--test-random-seed",
+  "--test-reporter",
+  "--test-reporter-destination",
+  "--test-rerun-failures",
+  "--test-shard",
+  "--test-skip-pattern",
+  "--test-timeout",
+  "--conditions",
+  "-C",
+  "--env-file",
+  "--env-file-if-exists",
+  "--experimental-loader",
+  "--import",
+  "--input-type",
+  "--loader",
+  "--require",
+  "-r",
+  "--watch-path",
+]);
+
+function parseTestCommand(command) {
   const args = parseCommandArgs(command);
-  const markerIndex = args.indexOf(markerFlag);
+  const markerIndex = args.indexOf("--test");
   if (markerIndex === -1) {
-    throw new Error(`Expected flag ${markerFlag} in command: ${command}`);
+    throw new Error(`Expected flag --test in command: ${command}`);
   }
-  return args.slice(markerIndex + 1).filter((arg) => !arg.startsWith("-"));
+
+  const targets = [];
+  const narrowingOptions = [];
+  let afterDoubleDash = false;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (afterDoubleDash) {
+      targets.push(arg);
+      continue;
+    }
+    if (arg === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (arg === "--test") continue;
+
+    const eqIndex = arg.indexOf("=");
+    const flag = eqIndex === -1 ? arg : arg.slice(0, eqIndex);
+    const inlineValue = eqIndex === -1 ? undefined : arg.slice(eqIndex + 1);
+
+    if (
+      flag === "--test-name-pattern" ||
+      flag === "--test-skip-pattern" ||
+      flag === "--test-rerun-failures"
+    ) {
+      const value = inlineValue ?? args[++i];
+      if (!value) {
+        throw new Error(`Missing value for ${flag} in command: ${command}`);
+      }
+      narrowingOptions.push(`${flag}=${value}`);
+    } else if (flag === "--test-only") {
+      narrowingOptions.push("--test-only");
+    } else if (flag === "--test-shard") {
+      const value = inlineValue ?? args[++i];
+      if (!value) {
+        throw new Error(
+          `Missing value for --test-shard in command: ${command}`,
+        );
+      }
+      const shardMatch = /^(\d+)\/(\d+)$/.exec(value);
+      if (
+        !shardMatch ||
+        Number(shardMatch[1]) !== 1 ||
+        Number(shardMatch[2]) !== 1
+      ) {
+        narrowingOptions.push(`--test-shard=${value}`);
+      }
+    } else if (testValueOptions.has(flag)) {
+      if (inlineValue === undefined) {
+        const value = args[++i];
+        if (value === undefined) {
+          throw new Error(`Missing value for ${flag} in command: ${command}`);
+        }
+      }
+    } else if (arg.startsWith("-")) {
+      continue;
+    } else if (i > markerIndex) {
+      targets.push(arg);
+    }
+  }
+
+  return { targets, narrowingOptions };
 }
 
 async function checkTypeScriptProject(projectRoot) {
@@ -360,7 +452,8 @@ async function checkManifestCoverage(projectRoot, files) {
     requiredFormatFiles,
   );
 
-  const testTargets = extractTargetGlobs(scripts.test ?? "", "--test");
+  const testCommand = parseTestCommand(scripts.test ?? "");
+  const testTargets = testCommand.targets;
   const testMatchers = compilePatterns(testTargets);
   const requiredTestFiles = normalizedFiles.filter(
     (filePath) =>
@@ -373,6 +466,7 @@ async function checkManifestCoverage(projectRoot, files) {
   return {
     formatTargets,
     testTargets,
+    testNarrowingOptions: testCommand.narrowingOptions,
     requiredFormatCount: requiredFormatFiles.length,
     requiredTestCount: requiredTestFiles.length,
     missingFormat,
@@ -807,6 +901,11 @@ test("manifest format:check, test, and check targets cover tracked locations", a
     [],
     `Tracked tests missing from test targets: ${result.missingTests.join(", ")}`,
   );
+  assert.deepEqual(
+    result.testNarrowingOptions,
+    [],
+    `Test command narrows the suite: ${result.testNarrowingOptions.join(", ")}`,
+  );
 });
 
 test("synthetic configurations catch coverage gaps without running the suite", async (t) => {
@@ -824,6 +923,7 @@ test("synthetic configurations catch coverage gaps without running the suite", a
       assert.deepEqual(manifestResult.ignoredFormat, []);
       assert.deepEqual(manifestResult.unsupportedFormat, []);
       assert.deepEqual(manifestResult.missingTests, []);
+      assert.deepEqual(manifestResult.testNarrowingOptions, []);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -1089,4 +1189,122 @@ test("Prettier coverage catches ignored and unsupported targets beyond glob matc
       await rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+test("test command analysis catches narrowing options and distinguishes option values", async (t) => {
+  async function analyzeTestScript(testScript) {
+    const dir = await createSyntheticRepo({
+      manifest: {
+        name: "synthetic-toolbelts",
+        type: "module",
+        engines: { node: ">=22.19.0" },
+        devDependencies: { typescript: "5.9.3", prettier: "3.10.3" },
+        scripts: {
+          "format:check":
+            'prettier --check package.json tsconfig.json ".github/workflows/*.yml" "{packages,experiments}/**/*.ts" "{test,bin}/**/*.mjs"',
+          typecheck: "tsc --project tsconfig.json --noEmit",
+          test: testScript,
+          check: "npm run format:check && npm run typecheck && npm test",
+        },
+      },
+    });
+    try {
+      const files = await walkFiles(dir);
+      return await checkManifestCoverage(dir, files);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  await t.test(
+    "accepts quoted globs covering root and nested tests with benign concurrency",
+    async () => {
+      for (const testScript of [
+        'node --experimental-strip-types --test --test-concurrency 1 "test/**/*.test.mjs"',
+        "node --experimental-strip-types --test --test-concurrency=2 'test/*.test.mjs' 'test/release/*.test.mjs'",
+      ]) {
+        const result = await analyzeTestScript(testScript);
+        assert.deepEqual(result.missingTests, []);
+        assert.deepEqual(result.testNarrowingOptions, []);
+      }
+    },
+  );
+
+  await t.test(
+    "diagnoses name and skip filters even when the glob covers every file",
+    async () => {
+      const nameInline = await analyzeTestScript(
+        'node --experimental-strip-types --test --test-name-pattern=smoke "test/**/*.test.mjs"',
+      );
+      assert.deepEqual(nameInline.missingTests, []);
+      assert.deepEqual(nameInline.testNarrowingOptions, [
+        "--test-name-pattern=smoke",
+      ]);
+
+      const nameBeforeFlag = await analyzeTestScript(
+        'node --test-name-pattern "release check" --experimental-strip-types --test "test/**/*.test.mjs"',
+      );
+      assert.deepEqual(nameBeforeFlag.missingTests, []);
+      assert.deepEqual(nameBeforeFlag.testNarrowingOptions, [
+        "--test-name-pattern=release check",
+      ]);
+
+      const skipFilter = await analyzeTestScript(
+        'node --experimental-strip-types --test --test-skip-pattern "slow" "test/**/*.test.mjs"',
+      );
+      assert.deepEqual(skipFilter.missingTests, []);
+      assert.deepEqual(skipFilter.testNarrowingOptions, [
+        "--test-skip-pattern=slow",
+      ]);
+    },
+  );
+
+  await t.test(
+    "diagnoses an incomplete shard and --test-only even when the glob covers every file",
+    async () => {
+      const sharded = await analyzeTestScript(
+        'node --experimental-strip-types --test --test-shard=1/2 "test/**/*.test.mjs"',
+      );
+      assert.deepEqual(sharded.missingTests, []);
+      assert.deepEqual(sharded.testNarrowingOptions, ["--test-shard=1/2"]);
+
+      const shardedSeparate = await analyzeTestScript(
+        'node --experimental-strip-types --test --test-shard 2/3 "test/**/*.test.mjs"',
+      );
+      assert.deepEqual(shardedSeparate.missingTests, []);
+      assert.deepEqual(shardedSeparate.testNarrowingOptions, [
+        "--test-shard=2/3",
+      ]);
+
+      const only = await analyzeTestScript(
+        'node --experimental-strip-types --test --test-only "test/**/*.test.mjs"',
+      );
+      assert.deepEqual(only.missingTests, []);
+      assert.deepEqual(only.testNarrowingOptions, ["--test-only"]);
+    },
+  );
+
+  await t.test(
+    "does not treat an option value resembling a target as a test glob",
+    async () => {
+      const reporterValue = await analyzeTestScript(
+        'node --experimental-strip-types --test --test-reporter "test/top-level.test.mjs" "test/release/*.test.mjs"',
+      );
+      assert.deepEqual(reporterValue.testTargets, ["test/release/*.test.mjs"]);
+      assert.deepEqual(reporterValue.missingTests, ["test/top-level.test.mjs"]);
+      assert.deepEqual(reporterValue.testNarrowingOptions, []);
+
+      const nameAsTarget = await analyzeTestScript(
+        'node --experimental-strip-types --test --test-name-pattern "test/**/*.test.mjs"',
+      );
+      assert.deepEqual(nameAsTarget.testTargets, []);
+      assert.deepEqual(nameAsTarget.missingTests, [
+        "test/release/check-01.test.mjs",
+        "test/top-level.test.mjs",
+      ]);
+      assert.deepEqual(nameAsTarget.testNarrowingOptions, [
+        "--test-name-pattern=test/**/*.test.mjs",
+      ]);
+    },
+  );
 });
