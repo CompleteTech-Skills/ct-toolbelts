@@ -419,13 +419,34 @@ for (const [filter, value, hiddenFields] of [
     { tasks: marked([{ verb: "convert", object: "files" }]) },
   ],
 ]) {
-  test(`a single ${filter} filter previews hidden items when matches already show`, () => {
+  test(`a single ${filter} filter previews hidden items when matches already show`, async () => {
     const index = indexOf([entry("a"), entry("b", hiddenFields)]);
+    const limit = 1;
     const current = startFilteredNavigation(index, {
       text: "",
       filters: { [filter]: value },
-      limit: 1,
+      limit,
     });
+    const loop = createFilterPickerActionLoop({
+      index,
+      limit,
+      skillsById: new Map(),
+      beltsById: new Map(),
+      resolveItems: assert.fail,
+      previewScore: assert.fail,
+    });
+    const submit = loop.actions["filter-index"];
+    await submit({
+      action: ["filter-index"],
+      text: [""],
+      task: [filter === "task" ? value : ""],
+      category: [filter === "category" ? value : ""],
+      kind: [filter === "kind" ? value : ""],
+    });
+    assert.deepEqual(
+      loop.currentSnapshot().rows.map(({ id }) => id),
+      ["a"],
+    );
     const preview = buildFilterRecoveryPagePreview(index, current);
     assert.equal(preview.currentCount, 1);
     assert.equal(preview.suggestions.length, 1);
@@ -438,9 +459,21 @@ for (const [filter, value, hiddenFields] of [
     const view = filterRecoveryPagePreviewView(preview);
     assert.deepEqual(accessibilityProblems(view), []);
     assert.match(renderPage(view), /1 newly visible/);
-    assert.deepEqual(valuesForButton(view, `filter-preview-${filter}`), {
+    const removal = valuesForButton(view, `filter-preview-${filter}`);
+    assert.deepEqual(removal, {
       action: ["filter-index"],
     });
+    const updated = await submit(removal);
+    assert.match(updated.announcement, /1 of 2 results, page 1/);
+    assert.deepEqual(
+      loop.currentSnapshot().rows.map(({ id }) => id),
+      ["a"],
+    );
+    await submit(valuesForButton(loop.currentView(), "page-next"));
+    assert.deepEqual(
+      loop.currentSnapshot().rows.map(({ id }) => id),
+      ["b"],
+    );
   });
 }
 
