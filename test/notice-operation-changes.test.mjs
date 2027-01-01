@@ -286,7 +286,7 @@ test("download and load reviews render matching-operation notices for one skill 
     const sectionHtml = renderNodes([
       updateNoticesSection([skillResult.notice, toolResult.notice]),
     ]);
-    assert.equal((sectionHtml.match(/<li>/g) ?? []).length, 2);
+    assert.equal((sectionHtml.match(/<h3>/g) ?? []).length, 2);
     assert.ok(sectionHtml.includes(`skill: ${SKILL_NAME}`));
     assert.ok(
       sectionHtml.includes(`tool: ${TOOL_NAME} on server ${TOOL_SERVER}`),
@@ -296,10 +296,12 @@ test("download and load reviews render matching-operation notices for one skill 
     assert.ok(sectionHtml.includes(prevFp));
     assert.ok(sectionHtml.includes(currFp));
     if (expectNoComparison) {
-      assert.doesNotMatch(sectionHtml, /Changed fields:/);
+      assert.match(sectionHtml, /Changed fields: Field evidence unavailable\./);
     } else {
       assert.ok(
-        sectionHtml.includes(`Changed fields: ${changedFields.join(", ")}.`),
+        changedFields.every((field) =>
+          sectionHtml.includes(`<li><code>${field}</code></li>`),
+        ),
       );
     }
     assert.deepEqual(extractHrefs(sectionHtml), [expectedUrl]);
@@ -723,7 +725,7 @@ test("mixed unchanged, newly introduced, and changed rows isolate notices per op
         ].filter(Boolean),
       ),
     ]);
-    assert.equal((noticesHtml.match(/<li>/g) ?? []).length, 2);
+    assert.equal((noticesHtml.match(/<h3>/g) ?? []).length, 2);
     assert.deepEqual(extractHrefs(noticesHtml), [expectedUrl]);
     assert.ok(!noticesHtml.includes(unchangedCommit));
     assert.ok(!noticesHtml.includes(unchangedFp));

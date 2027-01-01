@@ -205,7 +205,8 @@ test("replacing an updated skill drops its comparison link when the replacement 
   assert.deepEqual(extractHrefs(before.viewHtml), [original.compareUrl]);
   assert.ok(before.sectionHtml.includes(fingerprint("1")));
   assert.ok(before.sectionHtml.includes(fingerprint("2")));
-  assert.match(before.sectionHtml, /Changed fields: description, inputSchema/);
+  assert.match(before.sectionHtml, /<li><code>description<\/code><\/li>/);
+  assert.match(before.sectionHtml, /<li><code>inputSchema<\/code><\/li>/);
   assert.match(
     before.viewHtml,
     /status_check on server ops-tools changed from sha256:1{12} to sha256:2{12}/,
@@ -237,7 +238,8 @@ test("replacing an updated skill drops its comparison link when the replacement 
   assert.ok(!after.sectionHtml.includes("alpha-skills"));
   assert.ok(after.sectionHtml.includes(fingerprint("1")));
   assert.ok(after.sectionHtml.includes(fingerprint("2")));
-  assert.match(after.sectionHtml, /Changed fields: description, inputSchema/);
+  assert.match(after.sectionHtml, /<li><code>description<\/code><\/li>/);
+  assert.match(after.sectionHtml, /<li><code>inputSchema<\/code><\/li>/);
   assert.match(
     after.viewHtml,
     /status_check on server ops-tools changed from sha256:1{12} to sha256:2{12}/,

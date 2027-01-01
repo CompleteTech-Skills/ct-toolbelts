@@ -43,11 +43,20 @@ function unescapeHtml(value) {
 
 function parseRows(html) {
   const rows = [];
-  for (const match of html.matchAll(/<li>([\s\S]*?)<\/li>/g)) {
-    const content = match[1];
+  const headings = [...html.matchAll(/<h3>[\s\S]*?<\/h3>/g)];
+  for (let index = 0; index < headings.length; index += 1) {
+    const nextRow = headings[index + 1]
+      ? html.lastIndexOf("<li>", headings[index + 1].index)
+      : html.indexOf("</ul></section>", headings[index].index);
+    const content = html.slice(
+      headings[index].index,
+      nextRow < 0 ? undefined : nextRow,
+    );
     const headingMatch = content.match(/<h3>([\s\S]*?)<\/h3>/);
-    const codes = [...content.matchAll(/<code>([\s\S]*?)<\/code>/g)].map((m) =>
-      unescapeHtml(m[1]),
+    const versionText =
+      content.match(/<p>Previous version:[\s\S]*?<\/p>/)?.[0] ?? "";
+    const codes = [...versionText.matchAll(/<code>([\s\S]*?)<\/code>/g)].map(
+      (m) => unescapeHtml(m[1]),
     );
     const links = [...content.matchAll(/<a ([^>]*)>([\s\S]*?)<\/a>/g)].map(
       (m) => {
@@ -156,7 +165,8 @@ test("mixed list gives each comparison link unique accessible text and preserves
     toolWithFields.currentVersion,
   ]);
   assert.equal(rows[1].links.length, 0);
-  assert.match(rows[1].content, /Changed fields: description, inputSchema\./);
+  assert.match(rows[1].content, /<li><code>description<\/code><\/li>/);
+  assert.match(rows[1].content, /<li><code>inputSchema<\/code><\/li>/);
 
   // Row 2: a different repository and full versions remain visible in the label
   assert.equal(rows[2].heading, "skill: site-check-plus");
@@ -179,7 +189,7 @@ test("mixed list gives each comparison link unique accessible text and preserves
     toolWithoutFields.currentVersion,
   ]);
   assert.equal(rows[3].links.length, 0);
-  assert.doesNotMatch(rows[3].content, /Changed fields:/);
+  assert.match(rows[3].content, /Changed fields: Field evidence unavailable\./);
 
   // Navigating by links alone yields distinct, descriptive labels and distinct destinations
   const allLinks = rows.flatMap((row) => row.links);
@@ -285,5 +295,5 @@ test("handles tool notice with a comparison URL when provided directly", () => {
     rows[0].links[0].accessibleName,
     `Compare versions for tool search on server docs in unknown repository from ${previous} to ${current}`,
   );
-  assert.match(rows[0].content, /Changed fields: description\./);
+  assert.match(rows[0].content, /<li><code>description<\/code><\/li>/);
 });
