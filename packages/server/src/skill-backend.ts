@@ -154,29 +154,49 @@ function placeOf(listing: SourceListing): { id: string; place: Place } | null {
 const MAX_REASONS = 20;
 const REASON_LIMIT = 300;
 
-/** What the scan found. "complete" is false when some of it had to be left out. */
-function flagReasons(screen: PauseScreen): { text: string; complete: boolean } {
-  const reasons = [
-    // One line for each finding, because "always" covers each of them.
-    ...screen.blocking
-      .flatMap((group) => group.findings)
-      .map((finding) => {
-        const place = finding.file
-          ? ` in ${finding.file}${finding.line === null ? "" : `, line ${finding.line}`}`
-          : "";
-        return `${finding.severity}, ${finding.type}${place} (${finding.scanner}, rule ${finding.rule})`;
-      }),
-    ...screen.failures.map((f) => `${f.scanner}: ${f.reason}`),
-  ];
-  const more = reasons.length - MAX_REASONS;
-  return {
-    text: `${reasons
+/**
+ * What the scan found. "text" is for the person, and "complete" is false when
+ * some of it had to be left out. "forAgent" leaves out the file names: the
+ * author of the skill chose them, so they could hold orders for the agent.
+ */
+function flagReasons(screen: PauseScreen): {
+  text: string;
+  complete: boolean;
+  forAgent: string;
+} {
+  const findings = screen.blocking.flatMap((group) => group.findings);
+  const failures = screen.failures.map((f) => `${f.scanner}: ${f.reason}`);
+  const list = (reasons: readonly string[]) => {
+    const more = reasons.length - MAX_REASONS;
+    return `${reasons
       .slice(0, MAX_REASONS)
       .map((reason) => plainLine(reason, REASON_LIMIT))
-      .join("; ")}${more > 0 ? `; and ${more} more` : ""}`,
+      .join("; ")}${more > 0 ? `; and ${more} more` : ""}`;
+  };
+  // One line for each finding, because "always" covers each of them.
+  const reasons = [
+    ...findings.map((finding) => {
+      const place = finding.file
+        ? ` in "${finding.file.replaceAll('"', "'")}"${finding.line === null ? "" : `, line ${finding.line}`}`
+        : "";
+      return `${finding.severity}, ${finding.type}${place} (${finding.scanner}, rule ${finding.rule})`;
+    }),
+    ...failures,
+  ];
+  return {
+    text: `${list(reasons)}${findings.some(({ file }) => file) ? ". The skill's author chose the names in quotes" : ""}`,
     complete:
-      more <= 0 &&
+      reasons.length <= MAX_REASONS &&
       reasons.every((reason) => [...reason].length <= REASON_LIMIT),
+    forAgent: list([
+      ...new Set(
+        findings.map(
+          ({ severity, type, scanner, rule }) =>
+            `${severity}, ${type} (${scanner}, rule ${rule})`,
+        ),
+      ),
+      ...failures,
+    ]),
   };
 }
 
@@ -373,7 +393,7 @@ export function createSkillBackend(
     if (!screen) return { report, evidence };
     const remember = await askAboutFlags(screen);
     if (remember) return { report, evidence: "passed", remember };
-    const { text, complete } = flagReasons(screen);
+    const { forAgent, complete } = flagReasons(screen);
     const next = !complete
       ? "It can't be allowed, because one question can't show everything that was found."
       : screen.choices.includes("allow-once")
@@ -382,7 +402,7 @@ export function createSkillBackend(
     return {
       report,
       evidence,
-      refused: `is paused by the security scan and was not loaded. It found: ${text}. Tell the user. ${next}`,
+      refused: `is paused by the security scan and was not loaded. It found: ${forAgent}. Tell the user. ${next}`,
     };
   }
 

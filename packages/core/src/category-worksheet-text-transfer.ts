@@ -49,6 +49,39 @@ function copyItem(item: CategoryReviewItem): CategoryReviewItem {
   };
 }
 
+type RowChoiceIssueCode = "invalid-category" | "other-reason-required";
+
+function hasExactCategories(value: unknown): value is Category[] {
+  if (!Array.isArray(value) || value.length !== CATEGORIES.length) {
+    return false;
+  }
+  for (let index = 0; index < CATEGORIES.length; index++) {
+    if (!Object.hasOwn(value, index) || value[index] !== CATEGORIES[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function validateRowChoice(
+  category: unknown,
+  reason: unknown,
+): RowChoiceIssueCode | undefined {
+  if (
+    category !== "" &&
+    (typeof category !== "string" || !categorySet.has(category))
+  ) {
+    return "invalid-category";
+  }
+  if (
+    category === "other" &&
+    (typeof reason !== "string" || reason.trim().length === 0)
+  ) {
+    return "other-reason-required";
+  }
+  return undefined;
+}
+
 function validateWorksheet(
   value: unknown,
   field: string,
@@ -59,11 +92,7 @@ function validateWorksheet(
   if (value.reviewer !== "reviewer-1" && value.reviewer !== "reviewer-2") {
     throw new TypeError(`${field}.reviewer is invalid`);
   }
-  if (
-    !Array.isArray(value.categories) ||
-    value.categories.length !== CATEGORIES.length ||
-    value.categories.some((category, index) => category !== CATEGORIES[index])
-  ) {
+  if (!hasExactCategories(value.categories)) {
     throw new TypeError(
       `${field}.categories must match the fixed category list`,
     );
@@ -86,6 +115,15 @@ function validateWorksheet(
       typeof item.reason !== "string"
     ) {
       throw new TypeError(`${field}.items[${index}] is invalid`);
+    }
+    const choiceIssue = validateRowChoice(item.category, item.reason);
+    if (choiceIssue === "invalid-category") {
+      throw new TypeError(`${field}.items[${index}].category is invalid`);
+    }
+    if (choiceIssue === "other-reason-required") {
+      throw new TypeError(
+        `${field}.items[${index}].reason is required for category other`,
+      );
     }
     if (seen.has(item.id))
       throw new TypeError(`${field} has duplicate ID ${item.id}`);
@@ -156,11 +194,7 @@ export function importCategoryReviewWorksheetText(
       message: `Expected ${original.reviewer}.`,
     });
   }
-  if (
-    !Array.isArray(parsed.categories) ||
-    parsed.categories.length !== CATEGORIES.length ||
-    parsed.categories.some((category, index) => category !== CATEGORIES[index])
-  ) {
+  if (!hasExactCategories(parsed.categories)) {
     issues.push({
       code: "invalid-categories",
       message: "Category choices do not match the fixed list.",
@@ -230,19 +264,14 @@ export function importCategoryReviewWorksheetText(
           message: `Description changed for listing ${id}.`,
         });
       }
-      if (
-        row.category !== "" &&
-        (typeof row.category !== "string" || !categorySet.has(row.category))
-      ) {
+      const choiceIssue = validateRowChoice(row.category, row.reason);
+      if (choiceIssue === "invalid-category") {
         issues.push({
           code: "invalid-category",
           id,
           message: `Invalid category for listing ${id}.`,
         });
-      } else if (
-        row.category === "other" &&
-        (typeof row.reason !== "string" || row.reason.trim().length === 0)
-      ) {
+      } else if (choiceIssue === "other-reason-required") {
         issues.push({
           code: "other-reason-required",
           id,
