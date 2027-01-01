@@ -1,6 +1,6 @@
 /** Read-only comparison of updating an offered belt or saving it as a new belt. */
 
-import type { Belt } from "../../core/src/belt-reader.ts";
+import { readBelt, type Belt } from "../../core/src/belt-reader.ts";
 import {
   beltUpdateDestination,
   type BeltUpdateOffer,
@@ -65,6 +65,22 @@ export function compareUpdateLimitChoices(options: {
     textEncoder.encode(updateCandidate.text).byteLength > MAX_BELT_BYTES;
   const forkTooLarge =
     textEncoder.encode(forkCandidate.text).byteLength > MAX_BELT_BYTES;
+  const updateRead = readBelt(
+    updateCandidate.text,
+    updateCandidate.origin === "imported" ? "portable" : "local",
+  );
+  const forkRead = readBelt(
+    forkCandidate.text,
+    forkCandidate.origin === "imported" ? "portable" : "local",
+  );
+  const validationProblem = (result: typeof updateRead) =>
+    result.ok
+      ? null
+      : result.problems
+          .map(({ message, fix }) => [message, fix].filter(Boolean).join(" "))
+          .join(" ");
+  const updateValidationProblem = validationProblem(updateRead);
+  const forkValidationProblem = validationProblem(forkRead);
   const exceededLimits = [...limits.exceeded];
   if (updateTooLarge && forkTooLarge) exceededLimits.push("belt-bytes");
   const sharedBlocked = limits.exceeded.length > 0;
@@ -74,7 +90,7 @@ export function compareUpdateLimitChoices(options: {
       ? `shared-format-limit:${limits.exceeded.join(",")}`
       : updateTooLarge
         ? "shared-format-limit:belt-bytes"
-        : null);
+        : updateValidationProblem);
   const nameProblem = !VALID_NAME.test(proposedName)
     ? "invalid-name"
     : proposedName === offer.entry.name ||
@@ -85,10 +101,13 @@ export function compareUpdateLimitChoices(options: {
     ? `shared-format-limit:${limits.exceeded.join(",")}`
     : forkTooLarge
       ? "shared-format-limit:belt-bytes"
-      : null;
+      : forkValidationProblem;
   const updateDestination = updateProblem === null ? updateCandidate : null;
   const forkDestination =
-    nameProblem === null && !sharedBlocked && !forkTooLarge
+    nameProblem === null &&
+    !sharedBlocked &&
+    !forkTooLarge &&
+    forkValidationProblem === null
       ? forkCandidate
       : null;
 

@@ -21,11 +21,11 @@ const belt = (items, version = "1.2.0") => ({
   version,
   items,
 });
-const entryFor = (original) => ({
+const entryFor = (original, origin = "saved") => ({
   id: original.name,
   name: original.name,
   version: original.version,
-  origin: "saved",
+  origin,
   storedAt: "2026-12-30T00:00:00.000Z",
   text: JSON.stringify(original, null, 2),
 });
@@ -59,6 +59,37 @@ test("name conflict is confined to the proposed new name", () => {
   assert.equal(result.saveAsNew.nameProblem, "name-conflict");
   assert.equal(result.shared.exceededLimits.length, 0);
   assert.equal(result.originalRecord.text, before.text);
+});
+
+test("imported update validates portable tool origins while a local fork remains available", () => {
+  const original = belt([skill(0)]);
+  const importedEntry = entryFor(original, "imported");
+  const added = [
+    {
+      kind: "tool",
+      server: "local-tools",
+      tools: [{ name: "run", fingerprint: FP("a") }],
+    },
+  ];
+  const offer = offerBeltUpdate(importedEntry, original, added);
+  assert.ok(offer);
+  const result = compareUpdateLimitChoices({
+    belt: original,
+    offer,
+    candidates: [],
+    proposedName: "forked-belt",
+  });
+
+  assert.equal(result.update.available, false);
+  assert.equal(result.update.previewText, null);
+  assert.match(
+    result.update.problem,
+    /Portable tool servers require an origin/,
+  );
+  assert.equal(result.saveAsNew.available, true);
+  assert.ok(result.saveAsNew.previewText);
+  assert.equal(result.saveAsNew.problem, null);
+  assert.equal(readBelt(result.saveAsNew.previewText, "local").ok, true);
 });
 
 test("shared item limit blocks both destinations and remains separate", () => {
