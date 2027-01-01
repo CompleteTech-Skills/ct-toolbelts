@@ -491,7 +491,21 @@ document.addEventListener("submit", async (event) => {
   event.preventDefault();
   const requestId = ++latestRequest;
   cancelAnnouncementTimer();
-  const focusedId = document.activeElement instanceof HTMLElement ? document.activeElement.id : "";
+  const activeAtSubmit = document.activeElement;
+  const focusedId = activeAtSubmit instanceof HTMLElement ? activeAtSubmit.id : "";
+  let searchSelection = null;
+  if (focusedId === "search-text") {
+    try {
+      if (typeof activeAtSubmit.selectionStart === "number" && typeof activeAtSubmit.selectionEnd === "number") {
+        searchSelection = {
+          value: activeAtSubmit.value,
+          start: activeAtSubmit.selectionStart,
+          end: activeAtSubmit.selectionEnd,
+          direction: activeAtSubmit.selectionDirection,
+        };
+      }
+    } catch {}
+  }
   const announcement = document.getElementById("announcement");
   try {
     const data = new FormData(form, event.submitter);
@@ -499,6 +513,7 @@ document.addEventListener("submit", async (event) => {
     if (requestId !== latestRequest) return;
     const main = document.getElementById("main");
     if (!main || typeof update.title !== "string" || typeof update.main !== "string") throw new Error("Invalid picker response");
+    const searchStayedActive = searchSelection !== null && document.activeElement === activeAtSubmit;
     document.title = update.title;
     const heading = document.querySelector("h1");
     if (heading) {
@@ -508,10 +523,17 @@ document.addEventListener("submit", async (event) => {
     main.innerHTML = update.main;
     scheduleAnnouncement(announcement, update.announcement, requestId);
     const candidate = focusedId ? document.getElementById(focusedId) : null;
-    if (!isFocusableControl(candidate, HTMLElement) || !focusElement(candidate, document)) {
+    const restoredFocus = isFocusableControl(candidate, HTMLElement) && focusElement(candidate, document);
+    if (!restoredFocus) {
       if (heading && typeof heading.focus === "function") {
         try { heading.focus(); } catch {}
       }
+    } else if (searchStayedActive && candidate.id === "search-text") {
+      try {
+        if (candidate.value === searchSelection.value && typeof candidate.setSelectionRange === "function") {
+          candidate.setSelectionRange(searchSelection.start, searchSelection.end, searchSelection.direction);
+        }
+      } catch {}
     }
   } catch {
     if (requestId === latestRequest) {
