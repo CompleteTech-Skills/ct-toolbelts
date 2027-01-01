@@ -114,6 +114,9 @@ export function createSearchPickerActionLoop(
       const text = singleValue(values, "text");
       if (text === undefined || text.length > 200) {
         searchRevision += 1;
+        snapshot = null;
+        returnState = null;
+        searchNotice = null;
         state = {
           state: "error",
           text: text ?? "",
@@ -124,11 +127,11 @@ export function createSearchPickerActionLoop(
       }
 
       const revision = ++searchRevision;
+      snapshot = null;
       previewView = null;
       searchNotice = null;
       returnState = null;
       state = { state: "loading", text };
-      const pendingView = currentView();
       try {
         const result = await options.search(text);
         if (revision !== searchRevision) return renderUpdate(currentView());
@@ -140,17 +143,16 @@ export function createSearchPickerActionLoop(
         searchNotice = null;
         returnState = startSearchPreviewReturn(result);
       } catch (error) {
-        if (revision === searchRevision) {
-          state = {
-            state: "error",
-            text,
-            message: error instanceof Error ? error.message : "Search failed.",
-          };
-        }
+        if (revision !== searchRevision) return renderUpdate(currentView());
+        snapshot = null;
+        returnState = null;
+        state = {
+          state: "error",
+          text,
+          message: error instanceof Error ? error.message : "Search failed.",
+        };
       }
-      return renderUpdate(
-        revision === searchRevision ? currentView() : pendingView,
-      );
+      return renderUpdate(currentView());
     },
 
     "pick-items": async (values) => select(values),
