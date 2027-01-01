@@ -89,6 +89,15 @@ test("allow-once covers blockers and scanner failures for this session only", ()
   assert.equal(pauseScreen(item, scan, uncovered, session), null);
 });
 
+test("nothing is allowed for good while another scanner could not run", () => {
+  const scan = report({
+    failures: [{ scanner: "scanner-b", reason: "Scanner crashed." }],
+  });
+  const session = createSessionAllowances();
+  const screen = pauseScreen(item, scan, uncovered, session);
+  assert.deepEqual(screen.choices, ["remove", "allow-once"]);
+});
+
 test("override covers findings permanently for matching content", () => {
   const session = createSessionAllowances();
   const scan = report();

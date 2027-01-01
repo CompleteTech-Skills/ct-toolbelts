@@ -83,13 +83,18 @@ export function readServers(value: unknown): Map<string, ServerEntry> {
   return servers;
 }
 
-/** One connection that starts its server when needed, and again after a stop. */
-function lastingConnection(
+/**
+ * One connection that starts its server when needed, and again after a stop.
+ * A call only goes to a server that was already running: one that is still
+ * starting may offer other tools than those that were checked.
+ */
+export function lastingConnection(
   start: () => Promise<{ connection: McpConnection; closed: Promise<void> }>,
 ): McpConnection {
   const listeners = new Set<() => void>();
   let current: Promise<McpConnection> | undefined;
   let startedBefore = false;
+  let running: Promise<McpConnection> | undefined;
   let finished = false;
   const live = () => {
     if (finished) return Promise.reject(new Error("The session has ended."));
@@ -102,6 +107,7 @@ function lastingConnection(
       // A server that came back may offer other tools, so they are checked again.
       if (startedBefore) listeners.forEach((tell) => tell());
       startedBefore = true;
+      running = starting;
       return connection;
     });
     current = starting;
@@ -113,7 +119,10 @@ function lastingConnection(
   return {
     listTools: async () => (await live()).listTools(),
     callTool: async (name, args) => {
-      const restarting = startedBefore && current === undefined;
+      // Another call may have started it again already, so "current" alone is
+      // not enough.
+      const restarting =
+        startedBefore && (current === undefined || current !== running);
       const connection = await live();
       if (restarting) throw new ToolServerRestartedError();
       return connection.callTool(name, args);

@@ -126,7 +126,9 @@ function flagReasons(screen: PauseScreen): {
   forAgent: string;
 } {
   const findings = screen.blocking.flatMap((group) => group.findings);
-  const failures = screen.failures.map((f) => `${f.scanner}: ${f.reason}`);
+  const failures = screen.failures.map(
+    (f) => `${f.scanner}: ${f.reason.replace(/\.$/, "")}`,
+  );
   const list = (reasons: readonly string[]) => {
     const more = reasons.length - MAX_REASONS;
     return `${reasons
