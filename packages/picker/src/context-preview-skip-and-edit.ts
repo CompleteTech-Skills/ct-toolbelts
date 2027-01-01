@@ -44,6 +44,7 @@ type Preview = {
   promptOpen: boolean;
   busy: boolean;
   callbackPending: boolean;
+  pendingAnswer?: { action: string; tokens: readonly string[] | undefined };
   editGeneration: number;
 };
 
@@ -175,6 +176,8 @@ export function createContextPreviewSkipAndEdit(
             ? values[name][0]
             : undefined;
         const action = single("action");
+        const tokens = Array.isArray(values.tokens) ? values.tokens : undefined;
+        const pending = current.pendingAnswer;
         const problem =
           action !== "save-context-size" &&
           action !== "skip-context-size" &&
@@ -183,7 +186,14 @@ export function createContextPreviewSkipAndEdit(
             : single("agent") !== current.key.agent ||
                 single("model") !== current.key.model
               ? "The submitted agent and model do not match the context preview."
-              : null;
+              : !pending ||
+                  action !== pending.action ||
+                  (tokens === undefined) !== (pending.tokens === undefined) ||
+                  (tokens !== undefined &&
+                    (tokens.length !== pending.tokens?.length ||
+                      tokens.some((token, i) => token !== pending.tokens?.[i])))
+                ? "The answer changed. Open the context size editor to submit it."
+                : null;
         if (problem) {
           return { state: { ...current.state, problem }, resumed: false };
         }
@@ -210,6 +220,10 @@ export function createContextPreviewSkipAndEdit(
         current.state = invalid;
         return { state: invalid, resumed: false };
       }
+      const answer = {
+        action: values.action[0],
+        tokens: Array.isArray(values.tokens) ? [...values.tokens] : undefined,
+      };
       current.editGeneration += 1;
       current.busy = true;
       try {
@@ -239,6 +253,7 @@ export function createContextPreviewSkipAndEdit(
         }
         current.promptOpen = false;
         current.callbackPending = true;
+        current.pendingAnswer = answer;
         await current.callback({
           selectedItemIds: [...current.selectedItemIds],
           state: current.state,

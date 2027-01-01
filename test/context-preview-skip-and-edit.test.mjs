@@ -445,6 +445,59 @@ test("failed resume callbacks can be retried without another settings write", as
   assert.equal(file.writes, writes);
 });
 
+test("a changed answer after a failed callback is rejected until edited", async () => {
+  const file = memoryFile();
+  const store = openContextSizes(file);
+  const controller = createContextPreviewSkipAndEdit(store);
+  let calls = 0;
+  await controller.suspend(request(), ids, () => {
+    if (++calls === 1) throw new Error("synthetic callback failure");
+  });
+  await assert.rejects(controller.handle(skip()), /synthetic callback failure/);
+  for (const form of [
+    save(64_000),
+    save("abc"),
+    {
+      ...skip(),
+      action: ["cancel-context-size"],
+    },
+  ]) {
+    const result = await controller.handle(form);
+    assert.equal(result.resumed, false);
+    assert.match(result.state.problem, /answer changed/i);
+    assert.deepEqual(await store.get(key), { state: "skipped" });
+    assert.equal(calls, 1);
+  }
+  const edit = await controller.edit();
+  const result = await controller.handle({
+    ...save(64_000),
+    editId: [edit.view.editId],
+  });
+  assert.equal(result.resumed, true);
+  assert.deepEqual(await store.get(key), { state: "set", tokens: 64_000 });
+});
+
+test("a failed save callback retries only the same token answer", async () => {
+  const file = memoryFile();
+  const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
+  let calls = 0;
+  await controller.suspend(request(), ids, () => {
+    if (++calls === 1) throw new Error("synthetic callback failure");
+  });
+  await assert.rejects(
+    controller.handle(save(64_000)),
+    /synthetic callback failure/,
+  );
+  const changed = await controller.handle(save(128_000));
+  assert.equal(changed.resumed, false);
+  assert.match(changed.state.problem, /answer changed/i);
+  assert.equal(calls, 1);
+  assert.equal(file.writes, 1);
+  assert.equal((await controller.handle(save(64_000))).resumed, true);
+  assert.equal(calls, 2);
+  assert.equal(file.writes, 1);
+});
+
 test("callback retries reject invalid actions and mismatched keys", async () => {
   const file = memoryFile();
   const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
