@@ -301,7 +301,7 @@ export function createFilterPickerActionLoop(
     // A last-filter suggestion sends only the action. A cleared form
     // includes the empty fields, and should still reset to category browse.
     const removeLast =
-      page.result?.total === 0 &&
+      page.result !== null &&
       page.text === "" &&
       Object.keys(page.filters).length === 1 &&
       Object.keys(values).length === 1;
