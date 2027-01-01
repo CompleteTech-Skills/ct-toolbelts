@@ -55,8 +55,27 @@ function hasUnsupportedNumericComparison(
   const currentProperties = record(currentSchema?.properties);
   if (priorProperties === null || currentProperties === null) return false;
 
-  return Object.keys(priorProperties).some((name) => {
-    if (!Object.hasOwn(currentProperties, name)) return false;
+  return [
+    ...new Set([
+      ...Object.keys(priorProperties),
+      ...Object.keys(currentProperties),
+    ]),
+  ].some((name) => {
+    if (
+      !Object.hasOwn(priorProperties, name) ||
+      !Object.hasOwn(currentProperties, name)
+    ) {
+      const property = record(
+        Object.hasOwn(priorProperties, name)
+          ? priorProperties[name]
+          : currentProperties[name],
+      );
+      return (
+        property !== null &&
+        (property.type === "number" || property.type === "integer") &&
+        hasNumericBound(property)
+      );
+    }
     const prior = record(priorProperties[name]);
     const current = record(currentProperties[name]);
     if (prior === null || current === null || prior.type === current.type) {

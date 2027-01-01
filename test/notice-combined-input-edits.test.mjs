@@ -81,6 +81,47 @@ test("retains enum detail when a different numeric comparison is unsupported", a
   assert.doesNotMatch(text(section), /value: minimum/);
 });
 
+test("warns when bounded numeric properties are added or removed alongside supported edits", async () => {
+  for (const type of ["number", "integer"]) {
+    for (const bound of [
+      "minimum",
+      "maximum",
+      "exclusiveMinimum",
+      "exclusiveMaximum",
+    ]) {
+      for (const direction of ["added", "removed"]) {
+        const extra = { type, [bound]: 10 };
+        const before = definition({
+          count: { type: "integer", minimum: 1 },
+          mode: { type: "string", enum: ["old"] },
+          ...(direction === "removed" ? { extra } : {}),
+        });
+        const after = definition({
+          count: { type: "integer", minimum: 2 },
+          mode: { type: "string", enum: ["new"] },
+          ...(direction === "added" ? { extra } : {}),
+        });
+        const itemNotice = await notice(before, after);
+        const section = await noticeCombinedInputEditsSection(
+          { ...itemNotice, text: "Changed fields: inputSchema." },
+          before,
+          after,
+        );
+        assert.match(
+          text(section),
+          /count: minimum 1 \(inclusive\) -> 2 \(inclusive\)/,
+        );
+        assert.match(text(section), /Added choices: "new"/);
+        assert.match(
+          text(section),
+          /Changed fields: inputSchema\./,
+          `${direction} ${type} ${bound}`,
+        );
+      }
+    }
+  }
+});
+
 test("keeps createUpdateNotice identity and versions to one display", async () => {
   const before = definition({ mode: { type: "string", enum: ["old"] } });
   const after = definition({ mode: { type: "string", enum: ["new"] } });
