@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Expiry and retry offsets ignored the reset offset, making four advertised orderings coincide at the reset.",
+      "done": "Computed expiry and retry relative to the fixed reset and added assertions that each named permutation is strictly ordered (or that all three simultaneous boundaries coincide). The seven cases in test/cache-quota-retry-three-clocks.test.mjs pass."
+    }
+  ],
+  "tests": "In repo/, Node v24.24.0: node --experimental-strip-types --test --test-concurrency=1 test/cache-quota-retry-three-clocks.test.mjs passed (7 tests). node_modules/.bin/prettier --write test/cache-quota-retry-three-clocks.test.mjs report.json completed without changes, and node_modules/.bin/tsc --project tsconfig.json --noEmit passed. The focused test passed again before formatting; ./check is the remaining final gate. Node was unavailable on the initial shell PATH and was run successfully after prepending the provided tools directory.",
+  "left": []
+}

@@ -47,8 +47,19 @@ for (const order of ORDERINGS) {
   test(`cache expiry, source retry, and daily reset: ${label}`, async (t) => {
     const cachePath = join(await sandbox(t), "cache.json");
     const offsets = eventOffsets(order);
-    const expiryAt = MIDNIGHT + offsets.expiry;
-    const retryAt = MIDNIGHT + offsets.retry;
+    const expiryAt = MIDNIGHT + offsets.expiry - offsets.reset;
+    const retryAt = MIDNIGHT + offsets.retry - offsets.reset;
+    if (order[0] === "simultaneous") {
+      assert.equal(expiryAt, retryAt);
+      assert.equal(retryAt, MIDNIGHT);
+    } else {
+      const boundaries = { expiry: expiryAt, retry: retryAt, reset: MIDNIGHT };
+      assert.ok(
+        boundaries[order[0]] < boundaries[order[1]] &&
+          boundaries[order[1]] < boundaries[order[2]],
+        `expected strict boundary order: ${order.join(" < ")}`,
+      );
+    }
     const fetchedAt = MIDNIGHT - 20;
     const startAt = MIDNIGHT - 10;
     const keepMs = expiryAt - fetchedAt;
