@@ -32,10 +32,29 @@ export type MatchedSourceExclusion = {
   reason: "missing-measurement" | "changed-text" | "ambiguous-repeat";
 };
 
+export type MatchedSourceDetailedExclusion = {
+  id: string;
+  stage: string;
+  textKind: string;
+  reason: MatchedSourceExclusion["reason"];
+  absentSources: string[];
+  unmeasuredSources: string[];
+  repeatedSources: string[];
+  textDiffers: boolean;
+};
+
 export type MatchedSourceCohortSummary = {
   sources: MatchedSourceComparison[];
   excluded: MatchedSourceExclusion[];
 };
+
+export type MatchedSourceCohortDetailedSummary = MatchedSourceCohortSummary & {
+  excludedDetails: MatchedSourceDetailedExclusion[];
+};
+
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
 
 function mean(values: readonly number[]): number | null {
   return values.length === 0
@@ -44,13 +63,14 @@ function mean(values: readonly number[]): number | null {
 }
 
 /**
- * Compare reporting sources on identical, uniquely observed item text, and
- * report each source's full measured sample separately. Context text is omitted.
+ * Compare reporting sources on identical, uniquely observed item text, report
+ * each source's full measured sample separately, and include per-group exclusion
+ * details keyed by id, stage, and textKind. Context text is omitted.
  */
-export function compareMatchedSourceCohort(
+export function compareMatchedSourceCohortDetailed(
   observations: readonly MatchedSourceObservation[],
   sources: readonly string[],
-): MatchedSourceCohortSummary {
+): MatchedSourceCohortDetailedSummary {
   if (!Array.isArray(sources) || sources.length < 2) {
     throw new TypeError("At least two reporting sources are required");
   }
@@ -71,8 +91,9 @@ export function compareMatchedSourceCohort(
     }
   }
 
+  const sortedSources = [...sources].sort(compareText);
   const fullSamples = new Map(
-    sources.map((source) => [
+    sortedSources.map((source) => [
       source,
       compareItemEstimates(
         observations.filter((observation) => observation.source === source),
@@ -88,30 +109,54 @@ export function compareMatchedSourceCohort(
     })),
   );
   const commonBySource = new Map(
-    sources.map((source) => [
+    sortedSources.map((source) => [
       source,
       [] as { absolute: number; signed: number }[],
     ]),
   );
-  const excluded: MatchedSourceExclusion[] = [];
+  const excludedDetails: MatchedSourceDetailedExclusion[] = [];
 
   for (const item of paired) {
     const agents = new Map(item.agents.map((agent) => [agent.agent, agent]));
-    const hasEverySource = sources.every((source) => agents.has(source));
+    const absentSources: string[] = [];
+    const unmeasuredSources: string[] = [];
+    const repeatedSources: string[] = [];
+
+    for (const source of sortedSources) {
+      const agent = agents.get(source);
+      if (!agent) {
+        absentSources.push(source);
+      } else if (agent.status === "missing-measurement") {
+        unmeasuredSources.push(source);
+      } else if (agent.status === "ambiguous-duplicate") {
+        repeatedSources.push(source);
+      }
+    }
+
+    const textDiffers = item.status === "unmatched-text";
     const reason: MatchedSourceExclusion["reason"] | null =
       item.status === "ambiguous-duplicate"
         ? "ambiguous-repeat"
-        : item.status === "unmatched-text"
+        : textDiffers
           ? "changed-text"
-          : item.status === "missing-measurement" || !hasEverySource
+          : item.status === "missing-measurement" || absentSources.length > 0
             ? "missing-measurement"
             : null;
     if (reason !== null) {
-      excluded.push({ id: item.id, reason });
+      excludedDetails.push({
+        id: item.id,
+        stage: item.stage,
+        textKind: item.textKind,
+        reason,
+        absentSources,
+        unmeasuredSources,
+        repeatedSources,
+        textDiffers,
+      });
       continue;
     }
 
-    for (const source of sources) {
+    for (const source of sortedSources) {
       const agent = agents.get(source)!;
       // A comparable spread guarantees both values are present here.
       commonBySource.get(source)!.push({
@@ -121,37 +166,55 @@ export function compareMatchedSourceCohort(
     }
   }
 
-  const sourceResults = [...sources]
-    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
-    .map((source) => {
-      const full = fullSamples.get(source)!;
-      const fullAbsolute: number[] = [];
-      const fullSigned: number[] = [];
-      for (const item of full.items) {
-        if (item.status === "measured") {
-          fullAbsolute.push(item.absoluteError);
-          fullSigned.push(item.signedError);
-        }
+  const sourceResults = sortedSources.map((source) => {
+    const full = fullSamples.get(source)!;
+    const fullAbsolute: number[] = [];
+    const fullSigned: number[] = [];
+    for (const item of full.items) {
+      if (item.status === "measured") {
+        fullAbsolute.push(item.absoluteError);
+        fullSigned.push(item.signedError);
       }
-      const common = commonBySource.get(source)!;
-      return {
-        source,
-        commonCohort: {
-          itemCount: common.length,
-          meanAbsoluteError: mean(common.map((item) => item.absolute)),
-          meanSignedError: mean(common.map((item) => item.signed)),
-        },
-        allObservations: {
-          sampleCount: full.sampleCount,
-          unknownCount: full.unknownCount,
-          meanAbsoluteError: mean(fullAbsolute),
-          meanSignedError: mean(fullSigned),
-        },
-      };
-    });
+    }
+    const common = commonBySource.get(source)!;
+    return {
+      source,
+      commonCohort: {
+        itemCount: common.length,
+        meanAbsoluteError: mean(common.map((item) => item.absolute)),
+        meanSignedError: mean(common.map((item) => item.signed)),
+      },
+      allObservations: {
+        sampleCount: full.sampleCount,
+        unknownCount: full.unknownCount,
+        meanAbsoluteError: mean(fullAbsolute),
+        meanSignedError: mean(fullSigned),
+      },
+    };
+  });
 
-  excluded.sort((left, right) =>
-    left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+  excludedDetails.sort(
+    (left, right) =>
+      compareText(left.id, right.id) ||
+      compareText(left.stage, right.stage) ||
+      compareText(left.textKind, right.textKind) ||
+      compareText(left.reason, right.reason),
   );
+  const excluded: MatchedSourceExclusion[] = excludedDetails.map(
+    ({ id, reason }) => ({ id, reason }),
+  );
+  return { sources: sourceResults, excluded, excludedDetails };
+}
+
+/**
+ * Compare reporting sources on identical, uniquely observed item text, and
+ * report each source's full measured sample separately. Context text is omitted.
+ */
+export function compareMatchedSourceCohort(
+  observations: readonly MatchedSourceObservation[],
+  sources: readonly string[],
+): MatchedSourceCohortSummary {
+  const { sources: sourceResults, excluded } =
+    compareMatchedSourceCohortDetailed(observations, sources);
   return { sources: sourceResults, excluded };
 }
