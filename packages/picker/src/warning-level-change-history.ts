@@ -1,5 +1,10 @@
 import type { LoadScore, LoadScoreLevel } from "../../core/src/load-score.ts";
 import {
+  checkScoreSettings,
+  scoreLevelForDisplayedScore,
+  type ScoreSettings,
+} from "../../core/src/score-settings.ts";
+import {
   describeScore,
   scoreWarningText,
   type DescribeScoreOptions,
@@ -9,6 +14,7 @@ import {
 export type WarningLevelChangePreview = {
   readonly score: LoadScore;
   readonly options: DescribeScoreOptions;
+  readonly settings?: ScoreSettings;
 };
 
 export type WarningLevelChangeOptions = {
@@ -71,6 +77,22 @@ function confirmationNote(warning: ScoreWarning): string {
   return "No confirmation click is required.";
 }
 
+function thresholdNote(
+  level: LoadScoreLevel | null,
+  settings: ScoreSettings | undefined,
+): string | null {
+  if (level === null || settings === undefined) return null;
+  switch (level) {
+    case "good":
+    case "warning":
+      return `Warning starts at ${settings.warning}.`;
+    case "slow-down":
+      return `Slow down starts at ${settings.slowDown}.`;
+    case "strong-warning":
+      return `Strong warning starts at ${settings.strongWarning}.`;
+  }
+}
+
 function skippedNote(skippedLevels: readonly LoadScoreLevel[]): string | null {
   if (skippedLevels.length === 0) {
     return null;
@@ -88,6 +110,7 @@ function buildCompactText(
   limitsChanged: boolean,
   skippedLevels: readonly LoadScoreLevel[],
   confirmationText: string,
+  threshold: string | null,
 ): string {
   const parts: string[] = [
     `Previous: ${previousText}.`,
@@ -106,6 +129,7 @@ function buildCompactText(
   }
 
   parts.push(confirmationText);
+  if (threshold !== null) parts.push(threshold);
   return parts.join(" ");
 }
 
@@ -118,11 +142,33 @@ export function explainWarningLevelChange(
   currentPreview: WarningLevelChangePreview,
   options: WarningLevelChangeOptions = {},
 ): WarningLevelChangeSummary {
+  const previousSettings = checkScoreSettings(previousPreview.settings);
+  const currentSettings = checkScoreSettings(currentPreview.settings);
+  const previousLevel =
+    previousSettings.ok && previousPreview.score.level !== null
+      ? scoreLevelForDisplayedScore(
+          previousPreview.score.display,
+          previousSettings.settings,
+        )
+      : previousPreview.score.level;
+  const currentLevel =
+    currentSettings.ok && currentPreview.score.level !== null
+      ? scoreLevelForDisplayedScore(
+          currentPreview.score.display,
+          currentSettings.settings,
+        )
+      : currentPreview.score.level;
   const previous = Object.freeze({
-    ...describeScore(previousPreview.score, previousPreview.options),
+    ...describeScore(
+      { ...previousPreview.score, level: previousLevel },
+      previousPreview.options,
+    ),
   });
   const current = Object.freeze({
-    ...describeScore(currentPreview.score, currentPreview.options),
+    ...describeScore(
+      { ...currentPreview.score, level: currentLevel },
+      currentPreview.options,
+    ),
   });
 
   const previousText = scoreWarningText(previous);
@@ -142,6 +188,10 @@ export function explainWarningLevelChange(
     limitsChanged,
     skippedLevels,
     confirmationText,
+    thresholdNote(
+      current.level,
+      currentSettings.ok ? currentSettings.settings : undefined,
+    ),
   );
 
   return Object.freeze({
