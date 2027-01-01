@@ -47,10 +47,11 @@ const unresolvedReferenceWords = new Set([
   "these",
   "those",
   "its",
+  "their",
 ]);
 
 function startsWithUnresolvedReference(object: string): boolean {
-  const firstWord = object.trimStart().split(/\s+/, 1)[0];
+  const firstWord = object.trimStart().match(/^\p{L}+/u)?.[0];
   return firstWord !== undefined && unresolvedReferenceWords.has(firstWord);
 }
 

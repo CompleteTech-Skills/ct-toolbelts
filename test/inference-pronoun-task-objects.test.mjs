@@ -142,6 +142,30 @@ test("recognizes demonstrative and possessive references by first word only", ()
   assert.equal(initialism.synthetic.results[0].outcome, "wrong-object-guess");
 });
 
+test("recognizes references followed by punctuation or plural possessive text", () => {
+  const references = [
+    "it: one page",
+    "it:",
+    "it—briefly",
+    "it–briefly",
+    "them: totals only",
+    "their totals",
+  ];
+  const report = measureInferencePronounTaskObjects({
+    synthetic: references.map((object, index) => ({
+      id: `punctuated-reference-${index}`,
+      entry: entry(`punctuated-reference-${index}`, `Summarizes ${object}.`),
+      expected: task("summarize", "report.docx"),
+    })),
+    genuine: [],
+  });
+
+  assert.deepEqual(
+    report.synthetic.results.map(({ outcome }) => outcome),
+    Array(references.length).fill("unresolved-pronoun"),
+  );
+});
+
 test("keeps source-stated task lists in a separate control group", () => {
   const stated = task("write", "stated task list");
   const control = {
