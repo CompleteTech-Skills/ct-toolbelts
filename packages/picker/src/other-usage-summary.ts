@@ -14,8 +14,7 @@ import type { ActionValues, PickerView } from "./picker-view.ts";
 export type { OtherItem, OtherItemsReport } from "./other-items.ts";
 
 type WrappedUnloadDeps = {
-  latest?: LoadedSnapshot;
-  latestOtherReport?: OtherItemsReport;
+  latest?: LoadedSnapshot | LoadedSnapshotWithOther;
   wrapped: UnloadDeps;
 };
 
@@ -67,7 +66,18 @@ export function loadedItemsWithOtherView(
   otherReport?: OtherItemsReport,
   notice?: string,
 ): PickerView {
-  const base = loadedItemsView(snapshot, notice);
+  return appendOtherItems(
+    loadedItemsView(snapshot, notice),
+    snapshot,
+    otherReport,
+  );
+}
+
+function appendOtherItems(
+  base: PickerView,
+  snapshot: LoadedSnapshot,
+  otherReport?: OtherItemsReport,
+): PickerView {
   if (otherReport === undefined) {
     return base;
   }
@@ -113,23 +123,13 @@ export async function handleUnloadWithOtherView(
       : undefined;
 
   const makeRequestState = (): WrappedUnloadDeps => {
-    let state: WrappedUnloadDeps;
-    state = {
-      latest: undefined,
-      latestOtherReport: undefined,
+    const state: WrappedUnloadDeps = {
       wrapped: {
         async read() {
           state.latest = undefined;
-          state.latestOtherReport = undefined;
           const result = await deps.read();
-          if (isPairedSnapshot(result)) {
-            state.latest = result.snapshot;
-            state.latestOtherReport = result.otherReport;
-            return result.snapshot;
-          }
           state.latest = result;
-          state.latestOtherReport = otherReport;
-          return result;
+          return isPairedSnapshot(result) ? result.snapshot : result;
         },
         unload(id) {
           return deps.unload(id);
@@ -156,21 +156,13 @@ export async function handleUnloadWithOtherView(
 
   try {
     const view = await handleUnload(values, requestState.wrapped);
-    if (
-      requestState.latest === undefined ||
-      requestState.latestOtherReport === undefined
-    ) {
-      return view;
-    }
+    const latest = requestState.latest;
+    if (latest === undefined) return view;
 
-    const section = otherItemsSection(
-      filterOtherItems(requestState.latestOtherReport, requestState.latest),
-    );
-    return {
-      title: view.title,
-      body: [...view.body, section],
-      announcement: view.announcement,
-    };
+    // A paired read owns the report, including its absence.
+    return isPairedSnapshot(latest)
+      ? appendOtherItems(view, latest.snapshot, latest.otherReport)
+      : appendOtherItems(view, latest, otherReport);
   } finally {
     if (itemId !== undefined && requests?.get(itemId) === requestState) {
       requests.delete(itemId);

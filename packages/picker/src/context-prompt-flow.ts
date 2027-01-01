@@ -358,7 +358,7 @@ export function createContextPromptFlow(
     const reading = { request: copyContextPromptRequest(source) };
     pending = reading;
     try {
-      const saved = await store.get(reading.request.key);
+      const saved = copyAnswer(await store.get(reading.request.key));
       const { request } = reading;
       const show =
         editId !== undefined ||
@@ -439,7 +439,7 @@ export function createContextPromptFlow(
             ? await store.setIfUnasked(prompt.request.key, answer.tokens)
             : (await store.set(prompt.request.key, answer.tokens), true);
       if (!applied) {
-        const latest = await store.get(prompt.request.key);
+        const latest = copyAnswer(await store.get(prompt.request.key));
         prompt.saved = latest;
         const alreadyApplied =
           answer.state === latest.state &&

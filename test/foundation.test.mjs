@@ -11,9 +11,10 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { getFileInfo } from "prettier";
 import ts from "typescript";
 import YAML from "yaml";
 import { supportsNode } from "../packages/core/src/runtime.ts";
@@ -25,8 +26,12 @@ const mjsFilePattern = /\.mjs$/;
 const testFilePattern = /\.test\.mjs$/;
 const workflowYmlPattern = /^\.github\/workflows\/[^/]+\.yml$/;
 
+function toPosixPath(filePath) {
+  return filePath.split(sep).join("/").replaceAll("\\", "/");
+}
+
 function toPosixRelative(baseDir, filePath) {
-  return relative(baseDir, filePath).split(sep).join("/");
+  return toPosixPath(relative(baseDir, filePath));
 }
 
 async function walkFiles(dir, baseDir = dir) {
@@ -182,17 +187,160 @@ async function checkTypeScriptProject(projectRoot) {
   };
 }
 
+const prettierValueOptions = new Set([
+  "--config",
+  "--config-precedence",
+  "--ignore-path",
+  "--parser",
+  "--plugin",
+  "--cache-location",
+  "--cache-strategy",
+  "--log-level",
+  "--stdin-filepath",
+  "--range-start",
+  "--range-end",
+  "--print-width",
+  "--tab-width",
+  "--trailing-comma",
+  "--end-of-line",
+  "--prose-wrap",
+  "--quote-props",
+  "--html-whitespace-sensitivity",
+  "--embedded-language-formatting",
+  "--arrow-parens",
+  "--object-wrap",
+]);
+
+function parseFormatCommand(command) {
+  const args = parseCommandArgs(command);
+  const markerIndex = args.indexOf("--check");
+  if (markerIndex === -1) {
+    throw new Error(`Expected flag --check in command: ${command}`);
+  }
+  const ignorePaths = [];
+  const plugins = [];
+  let withNodeModules = false;
+  let resolveConfig = true;
+  let parser;
+  const targets = [];
+  let afterDoubleDash = false;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (afterDoubleDash) {
+      targets.push(arg);
+      continue;
+    }
+    if (arg === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (arg === "--check") continue;
+
+    const eqIndex = arg.indexOf("=");
+    const flag = eqIndex === -1 ? arg : arg.slice(0, eqIndex);
+    const inlineValue = eqIndex === -1 ? undefined : arg.slice(eqIndex + 1);
+
+    if (flag === "--ignore-path") {
+      const value = inlineValue ?? args[++i];
+      if (!value) {
+        throw new Error(
+          `Missing value for --ignore-path in command: ${command}`,
+        );
+      }
+      ignorePaths.push(value);
+    } else if (flag === "--plugin") {
+      const value = inlineValue ?? args[++i];
+      if (!value) {
+        throw new Error(`Missing value for --plugin in command: ${command}`);
+      }
+      plugins.push(value);
+    } else if (flag === "--parser") {
+      const value = inlineValue ?? args[++i];
+      if (!value) {
+        throw new Error(`Missing value for --parser in command: ${command}`);
+      }
+      parser = value;
+    } else if (flag === "--with-node-modules") {
+      withNodeModules = true;
+    } else if (flag === "--no-with-node-modules") {
+      withNodeModules = false;
+    } else if (flag === "--no-config") {
+      resolveConfig = false;
+    } else if (prettierValueOptions.has(flag)) {
+      if (inlineValue === undefined) i += 1;
+    } else if (arg.startsWith("-")) {
+      continue;
+    } else if (i > markerIndex) {
+      targets.push(arg);
+    }
+  }
+
+  return {
+    targets,
+    ignorePaths:
+      ignorePaths.length > 0 ? ignorePaths : [".gitignore", ".prettierignore"],
+    withNodeModules,
+    resolveConfig,
+    plugins,
+    parser,
+  };
+}
+
+async function checkPrettierCoverage(
+  projectRoot,
+  formatCommand,
+  requiredFormatFiles,
+) {
+  const ignorePath = formatCommand.ignorePaths.map((ignoreFile) =>
+    resolve(projectRoot, ignoreFile),
+  );
+  const plugins = formatCommand.plugins.map((plugin) =>
+    plugin.startsWith(".") ? resolve(projectRoot, plugin) : plugin,
+  );
+  const fileInfoOptions = {
+    ignorePath,
+    withNodeModules: formatCommand.withNodeModules,
+    resolveConfig: formatCommand.resolveConfig,
+    ...(plugins.length > 0 ? { plugins } : {}),
+  };
+  const ignoredFormat = [];
+  const unsupportedFormat = [];
+  const batchSize = 16;
+
+  for (let i = 0; i < requiredFormatFiles.length; i += batchSize) {
+    const batch = requiredFormatFiles.slice(i, i + batchSize);
+    const infos = await Promise.all(
+      batch.map(async (relPath) => ({
+        relPath: toPosixPath(relPath),
+        info: await getFileInfo(join(projectRoot, relPath), fileInfoOptions),
+      })),
+    );
+    for (const { relPath, info } of infos) {
+      if (info.ignored) {
+        ignoredFormat.push(relPath);
+      } else if (!info.inferredParser && !formatCommand.parser) {
+        unsupportedFormat.push(relPath);
+      }
+    }
+  }
+
+  return {
+    ignoredFormat: ignoredFormat.sort(),
+    unsupportedFormat: unsupportedFormat.sort(),
+  };
+}
+
 async function checkManifestCoverage(projectRoot, files) {
   const manifestPath = join(projectRoot, "package.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   const scripts = manifest.scripts ?? {};
 
-  const formatTargets = extractTargetGlobs(
-    scripts["format:check"] ?? "",
-    "--check",
-  );
+  const formatCommand = parseFormatCommand(scripts["format:check"] ?? "");
+  const formatTargets = formatCommand.targets;
   const formatMatchers = compilePatterns(formatTargets);
-  const requiredFormatFiles = files.filter(
+  const normalizedFiles = files.map(toPosixPath);
+  const requiredFormatFiles = normalizedFiles.filter(
     (filePath) =>
       filePath === "package.json" ||
       filePath === "tsconfig.json" ||
@@ -203,19 +351,24 @@ async function checkManifestCoverage(projectRoot, files) {
       ((filePath.startsWith("test/") || filePath.startsWith("bin/")) &&
         mjsFilePattern.test(filePath)),
   );
-  const missingFormat = requiredFormatFiles.filter(
-    (filePath) => !matchesAny(filePath, formatMatchers),
+  const missingFormat = requiredFormatFiles
+    .filter((filePath) => !matchesAny(filePath, formatMatchers))
+    .sort();
+  const { ignoredFormat, unsupportedFormat } = await checkPrettierCoverage(
+    projectRoot,
+    formatCommand,
+    requiredFormatFiles,
   );
 
   const testTargets = extractTargetGlobs(scripts.test ?? "", "--test");
   const testMatchers = compilePatterns(testTargets);
-  const requiredTestFiles = files.filter(
+  const requiredTestFiles = normalizedFiles.filter(
     (filePath) =>
       filePath.startsWith("test/") && testFilePattern.test(filePath),
   );
-  const missingTests = requiredTestFiles.filter(
-    (filePath) => !matchesAny(filePath, testMatchers),
-  );
+  const missingTests = requiredTestFiles
+    .filter((filePath) => !matchesAny(filePath, testMatchers))
+    .sort();
 
   return {
     formatTargets,
@@ -223,6 +376,8 @@ async function checkManifestCoverage(projectRoot, files) {
     requiredFormatCount: requiredFormatFiles.length,
     requiredTestCount: requiredTestFiles.length,
     missingFormat,
+    ignoredFormat,
+    unsupportedFormat,
     missingTests,
   };
 }
@@ -638,6 +793,16 @@ test("manifest format:check, test, and check targets cover tracked locations", a
     `Tracked files missing from format:check targets: ${result.missingFormat.join(", ")}`,
   );
   assert.deepEqual(
+    result.ignoredFormat,
+    [],
+    `Tracked files ignored by Prettier format:check: ${result.ignoredFormat.join(", ")}`,
+  );
+  assert.deepEqual(
+    result.unsupportedFormat,
+    [],
+    `Tracked files without a Prettier parser: ${result.unsupportedFormat.join(", ")}`,
+  );
+  assert.deepEqual(
     result.missingTests,
     [],
     `Tracked tests missing from test targets: ${result.missingTests.join(", ")}`,
@@ -656,6 +821,8 @@ test("synthetic configurations catch coverage gaps without running the suite", a
       const files = await walkFiles(dir);
       const manifestResult = await checkManifestCoverage(dir, files);
       assert.deepEqual(manifestResult.missingFormat, []);
+      assert.deepEqual(manifestResult.ignoredFormat, []);
+      assert.deepEqual(manifestResult.unsupportedFormat, []);
       assert.deepEqual(manifestResult.missingTests, []);
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -806,6 +973,118 @@ test("synthetic configurations catch coverage gaps without running the suite", a
     try {
       const tsResult = await checkTypeScriptProject(dir);
       assert.deepEqual(tsResult.failedOptions, ["strict"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+test("Prettier coverage catches ignored and unsupported targets beyond glob matching", async (t) => {
+  await t.test("clean layout with unrelated ignored file passes", async () => {
+    const dir = await createSyntheticRepo();
+    try {
+      await mkdir(join(dir, "scratch"), { recursive: true });
+      await writeFile(join(dir, "scratch/ignored.txt"), "scratch\n", "utf8");
+      await writeFile(join(dir, ".prettierignore"), "scratch/\n", "utf8");
+
+      const files = await walkFiles(dir);
+      const result = await checkManifestCoverage(dir, files);
+      assert.deepEqual(result.missingFormat, []);
+      assert.deepEqual(result.ignoredFormat, []);
+      assert.deepEqual(result.unsupportedFormat, []);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test(
+    "reports ignored nested test and subtree, respects re-inclusion, ignores unrelated files, and flags missing parser",
+    async () => {
+      const dir = await createSyntheticRepo();
+      try {
+        await writeFile(
+          join(dir, "packages/adapters/pi/src/keep.ts"),
+          "export const keep = true;\n",
+          "utf8",
+        );
+        await writeFile(
+          join(dir, "packages/core/src/notes.unknown"),
+          "plain text\n",
+          "utf8",
+        );
+        await mkdir(join(dir, "scratch"), { recursive: true });
+        await writeFile(join(dir, "scratch/ignored.txt"), "scratch\n", "utf8");
+        await writeFile(
+          join(dir, ".prettierignore"),
+          [
+            "test/release/check-01.test.mjs",
+            "packages/adapters/pi/**",
+            "!packages/adapters/pi/src/",
+            "!packages/adapters/pi/src/keep.ts",
+            "scratch/",
+            "",
+          ].join("\n"),
+          "utf8",
+        );
+
+        const files = await walkFiles(dir);
+        const result = await checkManifestCoverage(dir, files);
+        assert.deepEqual(result.missingFormat, []);
+        assert.deepEqual(result.ignoredFormat, [
+          "packages/adapters/pi/src/index.ts",
+          "test/release/check-01.test.mjs",
+        ]);
+        assert.deepEqual(result.unsupportedFormat, []);
+
+        const formatCommand = parseFormatCommand(
+          JSON.parse(await readFile(join(dir, "package.json"), "utf8")).scripts[
+            "format:check"
+          ],
+        );
+        const parserResult = await checkPrettierCoverage(dir, formatCommand, [
+          "packages/adapters/pi/src/keep.ts",
+          "packages/core/src/notes.unknown",
+          "packages/core/src/runtime.ts",
+        ]);
+        assert.deepEqual(parserResult.ignoredFormat, []);
+        assert.deepEqual(parserResult.unsupportedFormat, [
+          "packages/core/src/notes.unknown",
+        ]);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  await t.test("honors --ignore-path option from format:check", async () => {
+    const dir = await createSyntheticRepo({
+      manifest: {
+        name: "synthetic-toolbelts",
+        type: "module",
+        engines: { node: ">=22.19.0" },
+        devDependencies: { typescript: "5.9.3", prettier: "3.10.3" },
+        scripts: {
+          "format:check":
+            'prettier --ignore-path .customignore --check package.json tsconfig.json ".github/workflows/*.yml" "{packages,experiments}/**/*.ts" "{test,bin}/**/*.mjs"',
+          typecheck: "tsc --project tsconfig.json --noEmit",
+          test: 'node --experimental-strip-types --test "test/**/*.test.mjs"',
+          check: "npm run format:check && npm run typecheck && npm test",
+        },
+      },
+    });
+    try {
+      await writeFile(join(dir, ".gitignore"), "bin/\n", "utf8");
+      await writeFile(
+        join(dir, ".customignore"),
+        "experiments/nested/\n",
+        "utf8",
+      );
+
+      const files = await walkFiles(dir);
+      const result = await checkManifestCoverage(dir, files);
+      assert.deepEqual(result.missingFormat, []);
+      assert.deepEqual(result.ignoredFormat, ["experiments/nested/probe.ts"]);
+      assert.deepEqual(result.unsupportedFormat, []);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

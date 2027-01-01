@@ -198,6 +198,17 @@ export function createReplayFetch(
       );
     }
     const responseRecord = response as Record<string, unknown>;
+    const status = responseRecord.status;
+    if (
+      typeof status !== "number" ||
+      !Number.isInteger(status) ||
+      status < 100 ||
+      status > 599
+    ) {
+      throw new UnexpectedRequestError(
+        "Saved exchange has an invalid response.",
+      );
+    }
     const hasBody = Object.hasOwn(responseRecord, "body");
     const hasRawText = Object.hasOwn(responseRecord, "rawText");
     if (hasRawText && (hasBody || typeof responseRecord.rawText !== "string")) {
@@ -205,6 +216,8 @@ export function createReplayFetch(
         "Saved exchange has an invalid response text representation.",
       );
     }
+    const { signal } = init;
+    signal?.throwIfAborted();
     if (sequential) {
       consumed.add(matchIndex);
       remaining -= 1;
@@ -225,7 +238,7 @@ export function createReplayFetch(
         ? responseRecord.headers
         : {};
     return {
-      status: Number(responseRecord.status),
+      status,
       headers: {
         get: (name) => {
           const match = Object.entries(headers).find(
@@ -234,12 +247,14 @@ export function createReplayFetch(
           return match && typeof match[1] === "string" ? match[1] : null;
         },
       },
-      text: async () =>
-        hasRawText
+      text: async () => {
+        signal?.throwIfAborted();
+        return hasRawText
           ? (responseRecord.rawText as string)
           : hasBody
             ? JSON.stringify(responseRecord.body)
-            : "",
+            : "";
+      },
     };
   };
   if (sequential && options?.trackCompletion === true) {

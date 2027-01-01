@@ -92,7 +92,8 @@ async function readBody(response: Response): Promise<string> {
         await reader.cancel();
         throw new TypeError("public belt index body exceeds 5 MiB");
       }
-      chunks.push(value);
+      // Copy before the next read can overwrite these bytes. Buffer.slice() shares them.
+      chunks.push(new Uint8Array(value));
     }
   } finally {
     reader.releaseLock();

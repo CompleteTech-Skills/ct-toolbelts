@@ -93,6 +93,14 @@ type DeclineSelection = {
   version: string;
 };
 
+function isPlainObject(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 function waitingOnly(snapshot: WaitingSnapshot): WaitingSnapshot {
   return {
     format: 1,
@@ -146,6 +154,11 @@ export function createWaitingQueueReopen(options: {
 
   return {
     async add(input) {
+      // Copying fields would otherwise turn an invalid form into a plain object.
+      if (!isPlainObject(input)) {
+        throw new TypeError("Waiting request input must be an object");
+      }
+      const { kind, itemId, itemName, version, operation, reason } = input;
       let added: WaitingRequest | undefined;
       await settings.update((current) => {
         const queue = createWaitingRequests({
@@ -153,7 +166,14 @@ export function createWaitingQueueReopen(options: {
           newId: options.newId,
           saved: waitingOnly(current),
         });
-        added = queue.add(input);
+        added = queue.add({
+          kind,
+          itemId,
+          itemName,
+          version,
+          operation,
+          reason,
+        });
         return withRefusals(queue, current);
       });
       if (added === undefined) {
@@ -184,6 +204,7 @@ export function createWaitingQueueReopen(options: {
 
     async decline(id, selection) {
       if (typeof id !== "string" || !id || !selection) return "not-found";
+      const { itemId, operation, version } = selection;
       let result: "declined" | "already-answered" | "not-found" | "stale" =
         "not-found";
       await settings.update((current) => {
@@ -193,9 +214,9 @@ export function createWaitingQueueReopen(options: {
           return current;
         }
         if (
-          existing.itemId !== selection.itemId ||
-          existing.operation !== selection.operation ||
-          existing.version !== selection.version
+          existing.itemId !== itemId ||
+          existing.operation !== operation ||
+          existing.version !== version
         ) {
           result = "stale";
           return current;
