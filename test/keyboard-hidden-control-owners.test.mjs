@@ -43,6 +43,25 @@ test("an explicit form owner reassigns a nested hidden input", () => {
   assert.equal(findKeyboardActionAmbiguities(tree).length, 1);
 });
 
+test("a bare form attribute leaves a nested hidden input without an owner", () => {
+  const tree = view(
+    el(
+      "form",
+      { id: "first" },
+      hidden("result", "same", { form: true }),
+      submit("Select result"),
+    ),
+    el("form", { id: "second" }, submit("Select result")),
+    hidden("result", "same", { form: "second" }),
+  );
+
+  assert.match(
+    renderUpdate(tree).main,
+    /<input type="hidden" name="result" value="same" form>/,
+  );
+  assert.equal(findKeyboardActionAmbiguities(tree).length, 1);
+});
+
 test("disabled fieldsets exclude hidden controls except inside their first legend", () => {
   const form = (id, ignored) =>
     el(
