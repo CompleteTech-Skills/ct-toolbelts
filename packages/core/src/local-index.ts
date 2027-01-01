@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
+  checkedHomeDisplay,
   checkIndexEntry,
   indexLegacyHomePrefixes,
   isHomeListing,
@@ -9,6 +10,8 @@ import {
   legacyHomeDisplay,
   legacyHomeMatcher,
   LEGACY_HOME_ID,
+  possibleHomeId,
+  sameHomeDisplay,
   trimmedHomeDisplays,
   upgradeLegacyListing,
   type IndexEntry,
@@ -45,21 +48,18 @@ export interface LocalIndex {
 
 const SUPPORTED_FORMAT_VERSION = 1;
 
-type PrefixPrivacy = {
-  /** Exact private IDs replaced by this otherwise public display prefix. */
-  privateHomeIds?: string[];
-  /** Original private display, or false if only the exact ID was private. */
-  privateHomeDisplay?: string | false;
-};
-export type ScopedEntry = PrefixPrivacy & {
+export type ScopedEntry = {
   scope: string;
   entry: IndexEntry;
   fullHomeName?: boolean;
+  privateHomeDisplay?: IndexEntry["privateHomeDisplay"];
+  privateHomeIds?: string[];
 };
-type Observation = PrefixPrivacy & {
+type Observation = {
   entry: IndexEntry;
-  // "named" has named-key priority, but lacks proof of a full display.
-  format: "url" | "untrimmed" | "named" | "current";
+  format: "url" | "untrimmed" | "named";
+  /** Exact private IDs replaced by this otherwise public display prefix. */
+  privateHomeIds?: string[];
 };
 type ScopedObservation = Observation & { scope: string };
 type HomeMetadata = Omit<Observation, "entry">;
@@ -87,18 +87,15 @@ function formatVersion(version: unknown): string {
 }
 
 function observation(input: IndexEntry, stored?: RawRecord): Observation {
-  const confirmed = !stored || stored.fullHomeName === true;
-  const entry = upgradeLegacyListing(input, confirmed);
-  const result: Observation = { entry, format: "current" };
+  const entry = upgradeLegacyListing(input, stored?.fullHomeName === true);
+  const result: Observation = { entry, format: "named" };
   if (!isHomeListing(entry)) return result;
   if (isLegacyHomePrefix(entry)) {
     result.format = "url";
     if (Array.isArray(stored?.privateHomeIds)) {
-      const matches = legacyHomeMatcher(
-        new Set([entry.name, entry.name.trimEnd()]),
-      );
       result.privateHomeIds = stored.privateHomeIds.filter(
-        (id): id is string => typeof id === "string" && matches(id),
+        (id): id is string =>
+          typeof id === "string" && possibleHomeId(id, entry.name),
       );
     }
   } else if (input.id !== entry.id) {
@@ -108,19 +105,10 @@ function observation(input: IndexEntry, stored?: RawRecord): Observation {
     stored?.legacyFormat === "untrimmed"
   ) {
     result.format = stored.legacyFormat;
-  } else if (!confirmed) {
-    result.format = "named";
   }
 
-  const display = stored?.privateHomeDisplay;
-  if (
-    entry.private &&
-    (display === false ||
-      (typeof display === "string" &&
-        display.length <= 200 &&
-        display.trimEnd() === legacyHomeDisplay(entry)?.trimEnd()))
-  )
-    result.privateHomeDisplay = display;
+  const display = checkedHomeDisplay(stored?.privateHomeDisplay, entry);
+  if (display !== undefined) entry.privateHomeDisplay = display;
   return result;
 }
 
@@ -128,19 +116,19 @@ function resolveDisplays(records: readonly Observation[]): void {
   const displays = trimmedHomeDisplays(records.map(({ entry }) => entry));
   if (!displays.size) return;
   for (const record of records) {
-    if (record.format === "current") continue;
+    if (record.entry.identityName !== undefined) continue;
     const entry = upgradeLegacyListing(record.entry, false, displays);
     if (isLegacyHomePrefix(entry)) {
       if (
         entry.id !== record.entry.id &&
-        record.privateHomeDisplay === false &&
+        record.entry.privateHomeDisplay === false &&
         record.entry.private
       ) {
         // An initially public legacy row inherited privacy from an exact
         // name. Keep that restriction on the original ID after the split.
         record.privateHomeIds = [record.entry.id];
         entry.private = false;
-        delete record.privateHomeDisplay;
+        delete entry.privateHomeDisplay;
       }
       record.entry = entry;
       record.format = "url";
@@ -223,58 +211,66 @@ function readScopes(
   }
   resolveDisplays([...home, ...incoming]);
   if (observed)
-    for (const { format, ...record } of home)
-      observed.push({
-        ...record,
-        fullHomeName: format === "current",
-      });
+    for (const record of home)
+      observed.push(scopedEntry(record.scope, record.entry, record));
   const formats = reconcileHomeListings(scopes, home, "snapshot");
   protectLegacyPrefixes({ scopes, formats });
   return { status: "supported", scopes, formats };
 }
 
-const formatPriority = { url: 0, untrimmed: 1, named: 2, current: 2 };
+const formatPriority = { url: 0, untrimmed: 1, named: 2 };
 
-function privateDisplayOf(
+export function privateHomeDisplays(
   entry: IndexEntry,
-  metadata?: HomeMetadata,
-): string | undefined {
-  if (!entry.private || !metadata || metadata.privateHomeDisplay === false)
-    return undefined;
-  return (
-    metadata.privateHomeDisplay ??
-    (metadata.format === "current" ? undefined : legacyHomeDisplay(entry))
+  display = entry.privateHomeDisplay,
+): readonly string[] {
+  if (!entry.private || display === false) return [];
+  if (Array.isArray(display)) return display;
+  if (display !== undefined) return [display];
+  const implied =
+    entry.identityName === undefined ? legacyHomeDisplay(entry) : undefined;
+  return implied === undefined ? [] : [implied];
+}
+
+// A merged entry can have a confirmed key and older private displays. Carry
+// the original padding even when a caller receives only the flat entry.
+function withPrivacy(
+  entry: IndexEntry,
+  isPrivate: boolean,
+  displays: ReadonlySet<string>,
+): IndexEntry {
+  const merged = { ...entry, private: isPrivate };
+  delete merged.privateHomeDisplay;
+  const implied = privateHomeDisplays(merged);
+  if (
+    displays.size !== implied.length ||
+    !implied.every((name) => displays.has(name))
+  ) {
+    const names = [...displays];
+    merged.privateHomeDisplay = names.length > 1 ? names : (names[0] ?? false);
+  }
+  return merged;
+}
+
+function retainPrivacy(entry: IndexEntry, prior: IndexEntry): IndexEntry {
+  return withPrivacy(
+    entry,
+    entry.private || prior.private,
+    new Set([...privateHomeDisplays(entry), ...privateHomeDisplays(prior)]),
   );
 }
 
-// Two different bounded spellings of one display share its batch form.
-function combineDisplays(first?: string, second?: string): string | undefined {
-  if (first === undefined) return second;
-  if (second === undefined || first === second) return first;
-  return first.trimEnd();
-}
-
-// Confirmation belongs to the winning name. Store an override only when
-// the original display's privacy cannot be inferred from that record.
 function rememberHomeMetadata(
   formats: HomeFormats,
   scope: string,
   entry: IndexEntry,
   format: Observation["format"],
-  privateDisplay: string | undefined,
   privateHomeIds?: string[],
 ): void {
-  if (format === "current" && !privateDisplay) return;
+  if (format === "named" && !privateHomeIds) return;
   let byId = formats.get(scope);
   if (!byId) formats.set(scope, (byId = new Map()));
-  byId.set(entry.id, {
-    format,
-    privateHomeDisplay:
-      privateDisplay === privateDisplayOf(entry, { format })
-        ? undefined
-        : (privateDisplay ?? false),
-    privateHomeIds,
-  });
+  byId.set(entry.id, { format, privateHomeIds });
 }
 
 function updateSaved(
@@ -311,30 +307,15 @@ function reconcileHomeListings(
     let temporaryVersion: string | undefined;
     let preferred: Observation | undefined;
     let isPrivate = false;
-    let privateDisplay: string | undefined;
+    const privateDisplays = new Set<string>();
     const privateIds = new Set<string>();
     for (const record of group) {
       const { scope, entry, format } = record;
       isPrivate ||= entry.private;
-      privateDisplay = combineDisplays(
-        privateDisplay,
-        privateDisplayOf(entry, record),
-      );
+      for (const name of privateHomeDisplays(entry)) privateDisplays.add(name);
       for (const restricted of record.privateHomeIds ?? [])
         privateIds.add(restricted);
-      // A search scope has its own lifetime. Never merge its text into storage.
-      if (!entry.mayBeSaved) {
-        // Retire earlier temporary versions in observation order, independent
-        // of the order in which the scopes were first created.
-        if (entry.version !== temporaryVersion) temporary.clear();
-        temporaryVersion = entry.version;
-        const prior = temporary.get(scope);
-        temporary.set(scope, {
-          entry: prior ? mergeEntries([prior.entry, entry]) : entry,
-          format,
-        });
-        continue;
-      }
+      if (!entry.mayBeSaved) continue;
 
       // Only a live update can retire a different scope's metadata. File order
       // across scopes says nothing about when their versions were observed.
@@ -352,21 +333,29 @@ function reconcileHomeListings(
       if (wins) preferred = record;
       saved.set(scope, updateSaved(saved.get(scope), record));
     }
+    for (const [scope, { entry }] of saved) {
+      if (entry.version !== preferred?.entry.version) saved.delete(scope);
+    }
+    // A temporary observation shadowed by its own saved copy contributes
+    // privacy above, but cannot retire another scope's temporary version.
+    for (const { scope, entry, format } of group) {
+      if (entry.mayBeSaved || saved.has(scope)) continue;
+      if (entry.version !== temporaryVersion) temporary.clear();
+      temporaryVersion = entry.version;
+      const prior = temporary.get(scope);
+      temporary.set(scope, {
+        entry: prior ? mergeEntries([prior.entry, entry]) : entry,
+        format,
+      });
+    }
     for (const [scope, { entry, format }] of [...temporary, ...saved]) {
-      if (
-        entry.mayBeSaved
-          ? entry.version !== preferred?.entry.version
-          : saved.has(scope)
-      )
-        continue;
-      const merged = { ...entry, private: isPrivate };
+      const merged = withPrivacy(entry, isPrivate, privateDisplays);
       scopes.get(scope)!.set(id, merged);
       rememberHomeMetadata(
         formats,
         scope,
         merged,
         format,
-        privateDisplay,
         privateIds.size ? [...privateIds] : undefined,
       );
     }
@@ -452,39 +441,24 @@ function protectLegacyPrefixes(
     for (const [scope, entries] of scopes) {
       for (const entry of entries.values()) {
         const metadata = formats.get(scope)?.get(entry.id);
-        const display = privateDisplayOf(entry, metadata);
-        if (display !== undefined) prefixes.add(display);
+        for (const display of privateHomeDisplays(entry)) prefixes.add(display);
         for (const id of metadata?.privateHomeIds ?? []) privateIds.add(id);
       }
     }
   }
   if (prefixes.size === 0 && privateIds.size === 0) return;
   const matches = indexLegacyHomePrefixes(prefixes);
-  for (const [scope, entries] of current.scopes) {
+  for (const entries of current.scopes.values()) {
     for (const [id, entry] of entries) {
       const matched = matches(id);
       if (!privateIds.has(id) && !matched.length) continue;
-      const restricted = { ...entry, private: true };
-      entries.set(id, restricted);
       // A confirmed short replacement can be the last surviving copy
       // of a private display. A longer matching ID is only private itself.
-      const metadata = current.formats.get(scope)?.get(id);
-      const display = legacyHomeDisplay(entry);
-      let privateDisplay = privateDisplayOf(entry, metadata);
-      if (display !== undefined) {
-        for (const name of matched) {
-          if (name.trimEnd() === display.trimEnd())
-            privateDisplay = combineDisplays(privateDisplay, name);
-        }
+      const privateDisplays = new Set(privateHomeDisplays(entry));
+      for (const name of matched) {
+        if (sameHomeDisplay(name, entry)) privateDisplays.add(name);
       }
-      rememberHomeMetadata(
-        current.formats,
-        scope,
-        restricted,
-        metadata?.format ?? "current",
-        privateDisplay,
-        metadata?.privateHomeIds,
-      );
+      entries.set(id, withPrivacy(entry, true, privateDisplays));
     }
   }
 }
@@ -506,23 +480,19 @@ function reconcileMemory(
     let target = result.get(scope);
     if (!target) result.set(scope, (target = new Map()));
     const saved = target.get(entry.id);
-    const merged = saved
-      ? { ...saved, private: entry.private || saved.private }
-      : entry;
+    let merged = entry;
     if (isHomeListing(entry)) {
       const stored = latest.formats.get(scope)?.get(entry.id);
+      if (saved) merged = retainPrivacy(saved, entry);
       rememberHomeMetadata(
         latest.formats,
         scope,
         merged,
-        saved ? (stored?.format ?? "current") : metadata.format,
-        combineDisplays(
-          privateDisplayOf(entry, metadata),
-          saved && privateDisplayOf(saved, stored),
-        ),
+        saved ? (stored?.format ?? "named") : metadata.format,
         stored?.privateHomeIds ?? metadata.privateHomeIds,
       );
-    }
+    } else if (saved)
+      merged = { ...saved, private: entry.private || saved.private };
     target.set(entry.id, merged);
   }
   return result;
@@ -535,8 +505,11 @@ function scopedEntry(
 ): ScopedEntry {
   const record: ScopedEntry = { scope, entry };
   if (!isHomeListing(entry)) return record;
-  if (!metadata || metadata.format === "current") record.fullHomeName = true;
-  record.privateHomeDisplay = metadata?.privateHomeDisplay;
+  if (entry.identityName !== undefined) record.fullHomeName = true;
+  const display = entry.privateHomeDisplay;
+  record.privateHomeDisplay = Array.isArray(display)
+    ? display.slice()
+    : display;
   record.privateHomeIds = metadata?.privateHomeIds?.slice();
   return record;
 }
@@ -673,7 +646,7 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
               memory.push({
                 scope,
                 entry,
-                ...(formats.get(scope)?.get(entry.id) ?? { format: "current" }),
+                ...(formats.get(scope)?.get(entry.id) ?? { format: "named" }),
               });
           }
         }
@@ -731,7 +704,7 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
                 scope,
                 entry,
                 ...(latest.formats.get(scope)?.get(id) ?? {
-                  format: "current",
+                  format: "named",
                 }),
               });
               values.delete(id);
@@ -750,16 +723,7 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
               home.push({
                 scope,
                 ...record,
-                privateHomeDisplay:
-                  combineDisplays(
-                    privateDisplayOf(entry, record),
-                    prior &&
-                      privateDisplayOf(
-                        prior,
-                        latest.formats.get(scope)?.get(entry.id),
-                      ),
-                  ) ?? false,
-                entry: { ...entry, private: entry.private || priorPrivate },
+                entry: prior ? retainPrivacy(entry, prior) : entry,
               });
               continue;
             }
@@ -822,8 +786,13 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
               .map((entry) => {
                 const metadata = nextFormats.get(name)?.get(entry.id);
                 const format = metadata?.format;
+                // Keep version 1 entries readable by older validators. The
+                // record flag and key carry the complete name on disk.
+                const { identityName, privateHomeDisplay, ...storedEntry } =
+                  entry;
                 return {
                   ...scopedEntry(name, entry, metadata),
+                  entry: storedEntry,
                   legacyFormat:
                     format === "url" || format === "untrimmed"
                       ? format

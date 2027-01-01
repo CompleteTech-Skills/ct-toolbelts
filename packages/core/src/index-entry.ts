@@ -26,6 +26,10 @@ export type Task = { verb: string; object: string };
 export type IndexEntry = {
   id: string;
   name: string;
+  /** Complete skills.sh home name verified before shortening the display. */
+  identityName?: string;
+  /** Original private displays, or false if only the exact ID was private. */
+  privateHomeDisplay?: string | string[] | false;
   description?: string;
   version?: string;
   kind: Marked<"skill" | "tool" | "belt">;
@@ -68,6 +72,8 @@ const categorySet: ReadonlySet<string> = new Set(CATEGORIES);
 const fields = new Set([
   "id",
   "name",
+  "identityName",
+  "privateHomeDisplay",
   "description",
   "version",
   "kind",
@@ -215,6 +221,20 @@ export function checkIndexEntry(value: unknown): IndexEntry {
     mayBeSaved: booleanValue(input.mayBeSaved, "mayBeSaved"),
   };
 
+  if (Object.hasOwn(input, "identityName")) {
+    const name = stringValue(input.identityName, "identityName", MAX_ID_LENGTH);
+    // Copying an entry under a different key must not certify the new ID.
+    if (
+      result.kind.value === "skill" &&
+      name === fullListingName(name) &&
+      result.id === homeId(name)
+    )
+      result.identityName = name;
+  }
+  if (Object.hasOwn(input, "privateHomeDisplay")) {
+    const display = checkedHomeDisplay(input.privateHomeDisplay, result);
+    if (display !== undefined) result.privateHomeDisplay = display;
+  }
   if (Object.hasOwn(input, "description"))
     result.description = stringValue(input.description, "description", 2000);
   if (Object.hasOwn(input, "version"))
@@ -326,7 +346,7 @@ export function trimmedHomeDisplays(
   for (const entry of entries) {
     if (entry.kind.value !== "skill") continue;
     if (isLegacyHomePrefix(entry)) {
-      displays.add(entry.name.trimEnd());
+      displays.add(fullListingName(entry.name));
       continue;
     }
     const name = storedHomeName(entry.id);
@@ -347,23 +367,28 @@ export function upgradeLegacyListing(
     // Earlier named IDs used the uncleaned name. Read it from the ID,
     // since the display field may have lost the end of the name.
     const name = storedHomeName(entry.id);
-    if (
-      !confirmed &&
-      name !== undefined &&
-      name.length <= MAX_NAME_LENGTH &&
-      (name.length >= MAX_NAME_LENGTH - 1 || displays?.has(name))
-    ) {
+    if (name === undefined) return entry;
+    const clean = fullListingName(name);
+    // An older key longer than the display is proof even when cleaning it
+    // yields a name short enough to look like a legacy batch result.
+    if (!clean) return entry;
+    if (entry.identityName === clean && name === clean) return entry;
+    if (confirmed || name.length > MAX_NAME_LENGTH) {
+      return { ...entry, id: homeId(clean), identityName: clean };
+    }
+    if (name.length >= MAX_NAME_LENGTH - 1 || displays?.has(clean)) {
       return { ...entry, id: HOME_PREFIX_ID + entry.name };
     }
-    return name !== undefined && name !== fullListingName(name)
-      ? { ...entry, id: homeId(name) }
-      : entry;
+    return name !== clean ? { ...entry, id: homeId(clean) } : entry;
   }
   if (!hasSkillsShSource(entry.sources.value)) return entry;
 
   // shorten can stop one code unit early to avoid splitting a surrogate pair.
   // Keep unresolved display text apart from both full IDs and other sites.
-  if (entry.name.length >= MAX_NAME_LENGTH - 1 || displays?.has(entry.name)) {
+  if (
+    entry.name.length >= MAX_NAME_LENGTH - 1 ||
+    displays?.has(fullListingName(entry.name))
+  ) {
     return { ...entry, id: HOME_PREFIX_ID + entry.name };
   }
   const id = homeId(entry.name);
@@ -383,13 +408,47 @@ export function isLegacyHomePrefix(entry: IndexEntry): boolean {
   );
 }
 
-/** An older key longer than the display limit already proves the full name. */
+/** Return the bounded text that could have served as a legacy display. */
 export function legacyHomeDisplay(entry: IndexEntry): string | undefined {
+  if (entry.kind.value !== "skill") return undefined;
   if (isLegacyHomePrefix(entry)) return entry.name;
   const name = storedHomeName(entry.id);
   return name !== undefined && name.length <= MAX_NAME_LENGTH
     ? name
     : undefined;
+}
+
+export function sameHomeDisplay(display: string, entry: IndexEntry): boolean {
+  const name = legacyHomeDisplay(entry);
+  return (
+    name !== undefined && fullListingName(display) === fullListingName(name)
+  );
+}
+
+export function checkedHomeDisplay(
+  value: unknown,
+  entry: IndexEntry,
+): IndexEntry["privateHomeDisplay"] {
+  if (value === undefined || !entry.private || !isHomeListing(entry))
+    return undefined;
+  if (value === false) return false;
+  const candidates = Array.isArray(value) ? value : [value];
+  const valid = candidates.filter(
+    (name): name is string =>
+      typeof name === "string" &&
+      name.length <= MAX_NAME_LENGTH &&
+      sameHomeDisplay(name, entry),
+  );
+  return valid.length > 1 ? [...new Set(valid)] : valid[0];
+}
+
+// An exact restriction can outlive the original padding. Any leading space
+// count could have reduced the old display limit to the cleaned prefix.
+export function possibleHomeId(id: string, display: string): boolean {
+  return (
+    id.length <= MAX_ID_LENGTH &&
+    storedHomeName(id)?.startsWith(fullListingName(display)) === true
+  );
 }
 
 // Compare against the same display limit that shortened the old name.
@@ -409,7 +468,7 @@ export function indexLegacyHomePrefixes(
     add(exact, homeId(prefix), prefix);
     // A refresh can have only old displays on both sides. The batch
     // converter trimmed the same bounded text that direct saves retained.
-    add(exact, HOME_PREFIX_ID + prefix.trimEnd(), prefix);
+    add(exact, HOME_PREFIX_ID + fullListingName(prefix), prefix);
     const start = stripUnsafe(prefix).trimStart();
     const limit = MAX_NAME_LENGTH - (prefix.length - start.length);
     const names = byLimit.get(limit) ?? new Map<string, string[]>();
@@ -417,9 +476,10 @@ export function indexLegacyHomePrefixes(
     byLimit.set(limit, names);
   }
   return (id) => {
-    const matches = new Set(
-      exact.get(id.startsWith(HOME_PREFIX_ID) ? id.trimEnd() : id),
-    );
+    const key = id.startsWith(HOME_PREFIX_ID)
+      ? HOME_PREFIX_ID + fullListingName(id.slice(HOME_PREFIX_ID.length))
+      : id;
+    const matches = new Set(exact.get(key));
     const name = storedHomeName(id);
     if (name !== undefined) {
       for (const [limit, names] of byLimit) {
@@ -469,6 +529,8 @@ export function entryFromListing(
     private: options.private ?? false,
     mayBeSaved: options.mayBeSaved,
   };
+  if (usesHomeName(listing))
+    entry.identityName = fullListingName(listing.name, listing.identityName);
   const description = shorten(listing.description, 2000);
   const version = shorten(listing.version, 120);
   const provider = shorten(listing.provider, 120);

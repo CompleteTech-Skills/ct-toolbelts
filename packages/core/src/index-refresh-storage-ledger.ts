@@ -8,6 +8,7 @@ import {
   type IndexEntry,
 } from "./index-entry.ts";
 import {
+  privateHomeDisplays,
   readIndexSnapshot,
   type IndexFile,
   type LocalIndex,
@@ -227,7 +228,9 @@ export async function buildIndexRefreshStorageLedger(
 
   const supplied = validateScopeInputs(options.scopes);
   const captured = options.running.all().map(checkIndexEntry);
-  const runningRecords = options.running.scopedEntries?.();
+  const runningRecords = options.running
+    .scopedEntries?.()
+    .map((record) => ({ ...record }));
 
   let capturedText: string | undefined;
   let storageReadable = true;
@@ -256,20 +259,39 @@ export async function buildIndexRefreshStorageLedger(
     ...supplied.map(({ entry }) => entry),
   ]);
   const privateIds = new Set<string>();
+  const prefixes = new Set<string>();
+  // Resolve privacy from the observation that supplied it. Another snapshot
+  // may prove the exact ID exists without proving this display was complete.
+  const protect = (entry: IndexEntry, record?: ScopedEntry) => {
+    for (const id of record?.privateHomeIds ?? []) privateIds.add(id);
+    if (!entry.private) return;
+    const display = record?.privateHomeDisplay ?? entry.privateHomeDisplay;
+    if (display === false) privateIds.add(entry.id);
+    const own = upgradeLegacyListing(entry, record?.fullHomeName, displays);
+    for (const name of privateHomeDisplays(own, display)) prefixes.add(name);
+  };
+  const scoped: ScopedEntry[] = [
+    ...supplied,
+    ...storedRecords,
+    ...(runningRecords ?? []),
+  ];
+  for (const record of scoped) protect(record.entry, record);
+  if (!runningRecords) for (const entry of captured) protect(entry);
+
+  // For recovery counts an exact file ID can match a plain snapshot. This
+  // doesn't change the evidence on either entry.
   const normalize = (entries: IndexEntry[], records?: ScopedEntry[]) => {
-    const confirmed = new Set<string>();
-    // An all()-only snapshot has no provenance of its own. A matching
-    // confirmed file ID is still evidence for that exact name.
+    const exact = new Set<string>();
     for (const record of records ?? storedRecords) {
-      if (record.fullHomeName) confirmed.add(record.entry.id);
+      if (record.fullHomeName) exact.add(record.entry.id);
       else if (records) {
-        if (record.privateHomeDisplay === false && record.entry.private)
-          privateIds.add(record.entry.id);
         record.entry = upgradeLegacyListing(record.entry, false, displays);
       }
     }
     return entries.map((entry) =>
-      upgradeLegacyListing(entry, confirmed.has(entry.id), displays),
+      exact.has(entry.id)
+        ? entry
+        : upgradeLegacyListing(entry, false, displays),
     );
   };
   const runningEntries = normalize(captured, runningRecords);
@@ -278,11 +300,8 @@ export async function buildIndexRefreshStorageLedger(
   const recoveredById = new Map(recovered.map((entry) => [entry.id, entry]));
   for (const record of supplied) {
     const { entry } = record;
-    record.entry = upgradeLegacyListing(
-      entry,
-      runningById.has(entry.id) || recoveredById.has(entry.id),
-      displays,
-    );
+    if (!runningById.has(entry.id) && !recoveredById.has(entry.id))
+      record.entry = upgradeLegacyListing(entry, false, displays);
   }
 
   const storedById = new Map<string, ScopedEntry[]>();
@@ -300,29 +319,11 @@ export async function buildIndexRefreshStorageLedger(
     suppliedById.set(record.entry.id, list);
   }
 
-  // Hide every alias and scope of a private identity, even if the write
-  // failed. Only explicitly private prefixes restrict possible full names.
-  const prefixes = new Set<string>();
-  const scoped: ScopedEntry[] = [
-    ...supplied,
-    ...storedRecords,
-    ...(runningRecords ?? []),
-  ];
-  for (const { entry, privateHomeIds, privateHomeDisplay } of scoped) {
-    for (const id of privateHomeIds ?? []) privateIds.add(id);
-    const display =
-      privateHomeDisplay ??
-      (entry.private && isLegacyHomePrefix(entry) && entry.name);
-    if (display) prefixes.add(display);
+  // Withhold unresolved rows even when the original display was public.
+  for (const { entry } of scoped) {
     if (entry.private || isLegacyHomePrefix(entry)) privateIds.add(entry.id);
   }
-  for (const entry of runningEntries) {
-    // Plain snapshots only have the privacy flag on the entry itself.
-    if (!runningRecords && entry.private && isLegacyHomePrefix(entry))
-      prefixes.add(entry.name);
-    if (entry.private || isLegacyHomePrefix(entry)) privateIds.add(entry.id);
-  }
-  for (const entry of recovered) {
+  for (const entry of [...runningEntries, ...recovered]) {
     if (entry.private || isLegacyHomePrefix(entry)) privateIds.add(entry.id);
   }
   const matches = legacyHomeMatcher(prefixes);

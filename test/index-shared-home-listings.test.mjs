@@ -176,6 +176,15 @@ test("direct conversion and batch ingestion share privacy across reopen", async 
 
 const oldId = `skill:${JSON.stringify(["url", home])}`;
 
+// Older entries and version 1 entry payloads have no inline name evidence.
+function versionOneEntry({ identityName, privateHomeDisplay, ...entry }) {
+  return entry;
+}
+
+function protectedByDisplay(entry, privateHomeDisplay = entry.name) {
+  return { ...entry, private: true, privateHomeDisplay };
+}
+
 test("URL-only records retain the stricter privacy for the matching name only", async () => {
   const page = await domainPage(atlas);
   const [current] = entriesFromSearchResults(page, saved);
@@ -206,6 +215,7 @@ test("URL-only records retain the stricter privacy for the matching name only", 
     assert.deepEqual(reopened.get(current.id), {
       ...current,
       private: true,
+      ...(wasPrivate && { privateHomeDisplay: current.name }),
       description: "Saved",
     });
     assert.equal(reopened.all().length, 2);
@@ -232,7 +242,11 @@ test("files containing both ID formats protect either private copy in either ord
       const file = memoryFile();
       await file.replace(JSON.stringify({ version: 1, records }));
       const index = await openLocalIndex(file);
-      assert.deepEqual(index.all(), [{ ...current, private: true }]);
+      assert.deepEqual(index.all(), [
+        oldPrivate
+          ? protectedByDisplay(current)
+          : { ...current, private: true },
+      ]);
       assert.deepEqual(index.shareable(), []);
     }
   }
@@ -252,7 +266,7 @@ test("a private legacy version protects the named version without replacing its 
   const records = [named, old].map((entry) => ({ scope: "search", entry }));
   await file.replace(JSON.stringify({ version: 1, records }));
   const index = await openLocalIndex(file);
-  assert.deepEqual(index.all(), [{ ...named, private: true }]);
+  assert.deepEqual(index.all(), [protectedByDisplay(named)]);
 });
 
 test("a temporary URL-only observation protects the saved skill without saving its text", async () => {
@@ -276,7 +290,7 @@ test("a temporary URL-only observation protects the saved skill without saving i
   ]);
   const reopened = await openLocalIndex(file);
   assert.deepEqual(reopened.shareable(), [mirror]);
-  assert.deepEqual(reopened.get(current.id), { ...current, private: true });
+  assert.deepEqual(reopened.get(current.id), protectedByDisplay(current));
 });
 
 test("removing a private scope cannot expose an older or newer copy", async () => {
@@ -295,7 +309,15 @@ test("removing a private scope cannot expose an older or newer copy", async () =
     await index.refresh("search", []);
     const reopened = await openLocalIndex(file);
     assert.deepEqual(reopened.shareable(), []);
-    assert.deepEqual(reopened.all(), [{ ...current, private: true }]);
+    assert.deepEqual(reopened.all(), [
+      first === oldId
+        ? {
+            ...versionOneEntry(current),
+            private: true,
+            privateHomeDisplay: false,
+          }
+        : protectedByDisplay(current),
+    ]);
   }
 });
 
@@ -409,7 +431,7 @@ test("old URL and untrimmed home IDs reconcile with the trimmed name", async () 
     await index.add("search", [named]);
     const reopened = await openLocalIndex(file);
     assert.deepEqual(reopened.shareable(), []);
-    assert.deepEqual(reopened.all(), [{ ...named, private: true }]);
+    assert.deepEqual(reopened.all(), [protectedByDisplay(named)]);
   }
 });
 
@@ -491,7 +513,7 @@ test("a named version wins across scopes in either file order, including after a
     const file = memoryFile();
     await file.replace(JSON.stringify({ version: 1, records: order }));
     const index = await openLocalIndex(file);
-    const expected = { ...named, private: true };
+    const expected = protectedByDisplay(named);
     assert.deepEqual(index.get(named.id), expected);
     await index.add("unrelated", []);
     const reopened = await openLocalIndex(file);
@@ -500,7 +522,12 @@ test("a named version wins across scopes in either file order, including after a
     assert.deepEqual(reopened.shareable(), []);
     assert.equal(reopened.getOutsideScope("search", named.id), undefined);
     assert.deepEqual(JSON.parse(await file.read()).records, [
-      { scope: "search", entry: expected },
+      {
+        scope: "search",
+        entry: versionOneEntry(expected),
+        fullHomeName: true,
+        privateHomeDisplay: named.name,
+      },
     ]);
   }
 });
@@ -519,12 +546,12 @@ test("adding an old ID cannot evict a named version or erase its privacy", async
   await index.add("search", [named]);
   await index.add("saved", [old]);
   assert.deepEqual((await openLocalIndex(file)).all(), [
-    { ...named, private: true },
+    protectedByDisplay(named),
   ]);
 });
 
 test("an earlier untrimmed named ID still takes precedence over a URL-only version", async () => {
-  const current = { ...homeEntry("Atlas "), version: "2" };
+  const current = { ...versionOneEntry(homeEntry("Atlas ")), version: "2" };
   const named = {
     ...current,
     id: `skill:${JSON.stringify(["home", home, current.name])}`,
@@ -562,8 +589,11 @@ test("a refresh can rebuild an ambiguous prefix without exposing a private listi
   const reopened = await openLocalIndex(file);
   assert.deepEqual(reopened.shareable(), [other]);
   assert.equal(reopened.all().length, 3);
-  for (const entry of [full, trimmed])
-    assert.deepEqual(reopened.get(entry.id), { ...entry, private: true });
+  assert.deepEqual(reopened.get(full.id), { ...full, private: true });
+  assert.deepEqual(
+    reopened.get(trimmed.id),
+    protectedByDisplay(trimmed, full.name),
+  );
 });
 
 async function fileWithEntries(...entries) {
@@ -638,9 +668,13 @@ test("temporary matches retain the saved private prefix through refresh and rest
     await reopened.add("search", [named, sibling]);
     const final = await openLocalIndex(file);
     assert.deepEqual(final.shareable(), [other]);
-    for (const entry of [named, sibling]) {
-      assert.deepEqual(final.get(entry.id), { ...entry, private: true });
-    }
+    assert.deepEqual(
+      final.get(named.id),
+      name.length === 200
+        ? protectedByDisplay(named)
+        : { ...named, private: true },
+    );
+    assert.deepEqual(final.get(sibling.id), { ...sibling, private: true });
   }
 });
 
@@ -670,8 +704,15 @@ test("refresh falls back to the prior version only for temporary results", async
       const index = await openLocalIndex(file);
       await index.refresh("search", entries);
       const expected = entries.includes(fresh)
-        ? { ...named, version: "2" }
-        : { ...named, version: "1", description: "Old" };
+        ? {
+            ...(savedId === oldId ? versionOneEntry(named) : named),
+            version: "2",
+          }
+        : { ...versionOneEntry(named), version: "1", description: "Old" };
+      if (temporaryId === oldId && expected.identityName)
+        expected.privateHomeDisplay = named.name;
+      if (temporaryId !== oldId && !expected.identityName)
+        expected.privateHomeDisplay = false;
       assert.deepEqual((await openLocalIndex(file)).all(), [
         { ...expected, private: true },
       ]);
@@ -697,13 +738,13 @@ test("a temporary alias cannot bring back omitted metadata in a same-version ref
     const index = await openLocalIndex(file);
     await index.refresh("search", entries);
     assert.deepEqual((await openLocalIndex(file)).all(), [
-      { ...named, private: true },
+      protectedByDisplay(named),
     ]);
   }
 });
 
 test("a later add in the same legacy format replaces an incompatible saved version", async () => {
-  const named = homeEntry("Atlas");
+  const named = versionOneEntry(homeEntry("Atlas"));
   for (const id of [
     oldId,
     `skill:${JSON.stringify(["home", home, "Atlas "])}`,
@@ -1050,10 +1091,12 @@ test("successive legacy writes keep their format until a named observation wins"
       await index.add("search", [next]);
       const reopened = await openLocalIndex(file);
       const expected = { ...named, version: "2", private: true };
-      assert.deepEqual(reopened.all(), [expected]);
+      assert.deepEqual(reopened.all(), [versionOneEntry(expected)]);
       await reopened.add("search", [{ ...named, version: "2" }]);
       await reopened.add("search", [{ ...first, version: "3" }]);
-      assert.deepEqual((await openLocalIndex(file)).all(), [expected]);
+      assert.deepEqual((await openLocalIndex(file)).all(), [
+        protectedByDisplay(expected),
+      ]);
     }
   }
 });
@@ -1074,11 +1117,21 @@ test("a separate temporary version survives removal of the private legacy scope 
     const file = await fileWithEntries({ ...durable, id: savedId });
     const index = await openLocalIndex(file);
     await index.add("session", [{ ...temporary, id: temporaryId }]);
-    assert.deepEqual((await openLocalIndex(file)).all(), [durable]);
+    assert.deepEqual((await openLocalIndex(file)).all(), [
+      savedId === oldId ? versionOneEntry(durable) : durable,
+    ]);
     assert.equal(index.get(named.id).version, "1");
     assert.ok(!(await file.read()).includes("Temporary"));
     await index.refresh("search", []);
-    assert.deepEqual(index.all(), [{ ...temporary, private: true }]);
+    assert.deepEqual(index.all(), [
+      temporaryId === oldId
+        ? {
+            ...versionOneEntry(temporary),
+            private: true,
+            privateHomeDisplay: false,
+          }
+        : protectedByDisplay(temporary),
+    ]);
     assert.deepEqual(index.shareable(), []);
     assert.deepEqual((await openLocalIndex(file)).all(), []);
   }
@@ -1086,7 +1139,8 @@ test("a separate temporary version survives removal of the private legacy scope 
 
 for (const format of ["URL-only", "named", "mixed"]) {
   test(`a ${format} version round trip clears retired metadata but keeps privacy`, async () => {
-    const named = homeEntry("Atlas");
+    const current = homeEntry("Atlas");
+    const named = format === "URL-only" ? versionOneEntry(current) : current;
     const prior = { ...named, id: oldId, version: "1", description: "Stale" };
     const file = await fileWithEntries(prior);
     const index = await openLocalIndex(file);
@@ -1106,7 +1160,13 @@ for (const format of ["URL-only", "named", "mixed"]) {
       },
     ]);
     const expected = [
-      { ...named, version: "1", private: true, sourceTags: ["New"] },
+      {
+        ...named,
+        version: "1",
+        private: true,
+        sourceTags: ["New"],
+        ...(format === "mixed" && { privateHomeDisplay: named.name }),
+      },
     ];
     assert.deepEqual(index.all(), expected);
     assert.deepEqual((await openLocalIndex(file)).all(), expected);
@@ -1128,7 +1188,7 @@ test("reading another scope's incompatible URL record cannot retire matching sav
     await index.add("unrelated", []);
     const reopened = await openLocalIndex(file);
     assert.deepEqual(reopened.getOutsideScope("named", named.id), {
-      ...named,
+      ...versionOneEntry(named),
       description: "Still current",
       private: true,
     });
@@ -1144,7 +1204,7 @@ test("recovery respects successive versions within a single stored scope", async
     named,
   );
   const index = await openLocalIndex(file);
-  assert.deepEqual(index.all(), [{ ...named, private: true }]);
+  assert.deepEqual(index.all(), [protectedByDisplay(named)]);
 });
 
 // Records produced by ingestSearchBatch on main (URL) and the earlier named
@@ -1679,7 +1739,7 @@ test("a private old batch protects later long names without changing a confirmed
         saved,
       );
       const running = await openLocalIndex(file);
-      assert.deepEqual(running.get(short.id), { ...short, private: true });
+      assert.deepEqual(running.get(short.id), protectedByDisplay(short));
       assert.deepEqual(running.get(full.id), { ...full, private: true });
       assert.deepEqual(running.shareable(), []);
       const ledger = await buildIndexRefreshStorageLedger({ running, file });
@@ -1904,4 +1964,263 @@ test("a trimmed short name cannot certify a display cut at a space", async () =>
     ),
     [],
   );
+});
+
+test("a refreshed private display keeps its leading padding for later connector results", async () => {
+  for (const padding of ["  ", "\u2002\u2002", " \u200e"]) {
+    const short = "a".repeat(198);
+    const original = padding + short + " more";
+    const old = oldBatchEntry(padding + short, false, true);
+    const file = await fileWithEntries(old);
+    const page = await domainPage({ ...atlas, name: short });
+    const [confirmed] = entriesFromSearchResults(page, saved);
+    await (await openLocalIndex(file)).refresh("search", [confirmed]);
+    const reopened = await openLocalIndex(file);
+    assert.equal(reopened.get(confirmed.id).private, true);
+    await ingestSearchBatch(
+      reopened,
+      "new",
+      await domainPage({ ...atlas, name: original }, quill),
+      saved,
+    );
+    const final = await openLocalIndex(file);
+    assert.equal(final.get(homeEntry(original).id).private, true);
+    assert.deepEqual(final.shareable(), [homeEntry("Quill")]);
+  }
+});
+
+for (const method of ["add", "refresh", "replaceScope", "replaceScopes"]) {
+  test(`${method} handles earlier named batch entries like version 1 recovery`, async () => {
+    for (const [display, suffix] of [
+      ["z".repeat(200), "B"],
+      ["y".repeat(199), "🌍"],
+      ["x".repeat(198), "  End"],
+      ["Atlas", " ".repeat(195) + "End"],
+    ]) {
+      const old = oldBatchEntry(display, true, true);
+      const file = memoryFile();
+      const index = await openLocalIndex(file);
+      if (method === "replaceScopes")
+        await index.replaceScopes([{ scope: "search", entries: [old] }]);
+      else await index[method]("search", [old]);
+      const fromFile = await openLocalIndex(await fileWithEntries(old));
+      assert.deepEqual(index.all(), fromFile.all());
+      const page = await domainPage({ ...atlas, name: display + suffix });
+      const reopened = await openLocalIndex(file);
+      const {
+        entries: [full],
+      } = await ingestSearchBatch(reopened, "public", page, saved);
+      await ingestSearchBatch(fromFile, "public", page, saved);
+      const final = await openLocalIndex(file);
+      assert.deepEqual(final.all(), fromFile.all());
+      assert.equal(final.get(full.id).private, true);
+      assert.deepEqual(final.shareable(), []);
+    }
+  });
+}
+
+test("confirmed names survive copying and stay distinct from private old batch entries", async () => {
+  for (const display of ["A".repeat(199), "B".repeat(200), "Atlas"]) {
+    const full = homeEntry(display.padEnd(200) + "End");
+    const confirmed = homeEntry(display);
+    const old = oldBatchEntry(display, true, true);
+    for (const pair of [
+      [confirmed, old],
+      [old, confirmed],
+    ]) {
+      const file = memoryFile();
+      const index = await openLocalIndex(file);
+      await index.add("search", structuredClone(pair));
+      await (await openLocalIndex(file)).add("new", [full]);
+      const final = await openLocalIndex(file);
+      assert.equal(final.get(confirmed.id).private, true);
+      assert.equal(final.get(full.id).private, true);
+      assert.deepEqual(final.shareable(), []);
+    }
+  }
+});
+
+for (const source of ["supplied", "all"]) {
+  test(`the ledger redacts aliases of a private ${source} display despite a confirmed ID elsewhere`, async () => {
+    for (const display of ["z".repeat(200), "z".repeat(199), "Atlas"]) {
+      const file = memoryFile();
+      const writer = await openLocalIndex(file);
+      const exact = homeEntry(display);
+      const full = homeEntry(display.padEnd(200) + "End");
+      const other = homeEntry("Quill");
+      await writer.add("shared", [full, other]);
+      await writer.add("exact", [exact]);
+      for (const confirmed of [false, true]) {
+        const entry = confirmed
+          ? { ...exact, private: true }
+          : oldBatchEntry(display, true, true);
+        const report = await buildIndexRefreshStorageLedger({
+          running: source === "all" ? { all: () => [entry] } : writer,
+          file,
+          scopes:
+            source === "supplied"
+              ? [{ scope: "personal", entries: [entry] }]
+              : undefined,
+        });
+        assert.equal(report.privateCounts.unexpectedLoss, 0);
+        assert.equal(
+          report.privateCounts.matched,
+          source === "all" || confirmed ? 1 : 2,
+        );
+        assert.equal(report.privateCounts.total, confirmed ? 1 : 2);
+        assert.deepEqual(
+          report.entries.map(({ id }) => id).sort(),
+          (confirmed ? [full.id, other.id] : [other.id]).sort(),
+        );
+        assert.deepEqual(
+          report.entries.find(({ id }) => id === other.id).recoveredScopes,
+          confirmed ? ["shared"] : [],
+        );
+        if (!confirmed)
+          assert.doesNotMatch(
+            JSON.stringify(report),
+            /shared|personal|zzzzz|Atlas/,
+          );
+      }
+    }
+  });
+}
+
+test("cleaning an older complete key retains confirmation and its format priority across writes", async () => {
+  for (const length of [199, 200, 198]) {
+    const name = "x".repeat(length);
+    const raw = "   " + name;
+    const old = {
+      ...oldBatchEntry(raw, true, false),
+      name: raw.slice(0, 200),
+      version: "1",
+    };
+    const id = homeEntry(name).id;
+    const file = await fileWithEntries(old);
+    const index = await openLocalIndex(file);
+    assert.equal(index.get(id).version, "1");
+    await index.add("other", [homeEntry("Quill")]);
+    const reopened = await openLocalIndex(file);
+    assert.equal(reopened.get(id)?.version, "1");
+    const sibling = homeEntry(name.padEnd(200) + "End");
+    await reopened.add("other", [sibling]);
+    await reopened.add("search", [{ ...old, version: "2" }]);
+    const final = await openLocalIndex(file);
+    assert.equal(final.get(id)?.version, "2");
+    assert.equal(final.shareable().length, 3);
+    const ledger = await buildIndexRefreshStorageLedger({
+      running: final,
+      file,
+    });
+    assert.equal(ledger.publicCounts.matched, 3);
+    assert.equal(ledger.privateCounts.total, 0);
+  }
+});
+
+for (const method of ["add", "refresh", "replaceScopes"]) {
+  test(`a temporary result suppressed by a saved copy during ${method} keeps other scopes intact`, async () => {
+    const file = memoryFile();
+    const index = await openLocalIndex(file);
+    const durable = { ...homeEntry("Atlas"), version: "1" };
+    const temporary = { ...durable, mayBeSaved: false, description: "matches" };
+    const ignored = {
+      ...temporary,
+      version: "2",
+      private: true,
+      description: "discarded",
+    };
+    await index.add("A", [durable]);
+    await index.add("B", [temporary]);
+    if (method === "replaceScopes")
+      await index.replaceScopes([{ scope: "A", entries: [ignored, durable] }]);
+    else await index[method]("A", [ignored]);
+    assert.deepEqual(index.get(durable.id), {
+      ...durable,
+      private: true,
+      description: "matches",
+    });
+    assert.deepEqual((await openLocalIndex(file)).all(), [
+      { ...durable, private: true },
+    ]);
+    assert.doesNotMatch(await file.read(), /matches|discarded/);
+    await index.refresh("A", []);
+    assert.deepEqual(index.all(), [{ ...temporary, private: true }]);
+    assert.deepEqual(index.shareable(), []);
+    assert.deepEqual((await openLocalIndex(file)).all(), []);
+  });
+}
+
+test("a private padded display survives a replacement by the same cleaned legacy prefix", async () => {
+  const name = "p".repeat(199);
+  const file = await fileWithEntries(oldBatchEntry(" " + name, false, true));
+  const index = await openLocalIndex(file);
+  await index.refresh("search", [oldBatchEntry(name, true, false)]);
+  const full = homeEntry(name + "Z");
+  await (await openLocalIndex(file)).add("other", [full]);
+  assert.equal((await openLocalIndex(file)).get(full.id).private, true);
+});
+
+test("one confirmed name can retain two differently padded private displays", async () => {
+  const name = "p".repeat(197);
+  const first = oldBatchEntry("  " + name + " ", false, true);
+  const second = oldBatchEntry(" " + name + "  ", false, true);
+  const full = [homeEntry(name + " End"), homeEntry(name + "  End")];
+  const other = homeEntry(name + "🌍");
+  for (const order of [
+    [first, second],
+    [second, first],
+  ]) {
+    const file = await fileWithEntries(...order);
+    await (await openLocalIndex(file)).refresh("search", [homeEntry(name)]);
+    const outside = memoryFile();
+    await (await openLocalIndex(outside)).add("shared", [...full, other]);
+    const running = await openLocalIndex(file);
+    const ledger = await buildIndexRefreshStorageLedger({
+      running,
+      file: outside,
+    });
+    assert.deepEqual(
+      ledger.entries.map(({ id }) => id),
+      [other.id],
+    );
+    await running.add("new", [...full, other]);
+    assert.deepEqual((await openLocalIndex(file)).shareable(), [other]);
+  }
+});
+
+test("a refreshed exact restriction survives a change in leading padding", async () => {
+  const name = "u".repeat(199);
+  const full = homeEntry(name + "B");
+  const sibling = homeEntry(name + "C");
+  const file = memoryFile();
+  await (
+    await openLocalIndex(file)
+  ).add("search", [{ ...full, private: true }]);
+  for (const display of [" " + name, name]) {
+    const index = await openLocalIndex(file);
+    await index.refresh("search", [oldBatchEntry(display, false, false)]);
+  }
+  await (await openLocalIndex(file)).add("new", [full, sibling]);
+  assert.deepEqual((await openLocalIndex(file)).shareable(), [sibling]);
+});
+
+test("the ledger preserves display privacy in an all-only snapshot of a confirmed replacement", async () => {
+  const name = "p".repeat(198);
+  const file = await fileWithEntries(oldBatchEntry("  " + name, false, true));
+  await (await openLocalIndex(file)).refresh("search", [homeEntry(name)]);
+  const reader = (await createIndexReader(file)).snapshot();
+  const outside = memoryFile();
+  const other = homeEntry("Quill");
+  await (
+    await openLocalIndex(outside)
+  ).add("shared", [homeEntry(name + " more"), other]);
+  const report = await buildIndexRefreshStorageLedger({
+    running: { all: reader.all },
+    file: outside,
+  });
+  assert.deepEqual(
+    report.entries.map(({ id }) => id),
+    [other.id],
+  );
+  assert.deepEqual(report.entries[0].recoveredScopes, []);
 });
