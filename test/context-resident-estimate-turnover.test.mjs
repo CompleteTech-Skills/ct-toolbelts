@@ -101,3 +101,20 @@ test("an absent next free-space measurement remains unknown", () => {
   assert.equal(result.sameTotalWithEvidenceChange, false);
   assert.equal(result.drift.status, "missing-next-measurement");
 });
+
+test("fractional equal denominators retain changed estimate evidence", () => {
+  const result = explainContextResidentEstimateTurnover({
+    previous: snapshot(0.3, [
+      item("estimated", 0.1, true),
+      item("measured", 0.2),
+    ]),
+    next: report(0.3),
+    currentVisibleItems: [item("measured-next", 0.3)],
+  });
+
+  assert.equal(result.previous.availableContextTokens, 0.6);
+  assert.equal(result.next.availableContextTokens, 0.6);
+  assert.deepEqual(result.previous.estimatedInputs, ["estimated"]);
+  assert.deepEqual(result.next.estimatedInputs, []);
+  assert.equal(result.sameTotalWithEvidenceChange, true);
+});

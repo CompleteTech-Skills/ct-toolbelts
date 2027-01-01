@@ -1,4 +1,8 @@
 import {
+  addDecimalNumbers,
+  calculateResidentTokenTotal,
+} from "./load-score.ts";
+import {
   explainContextRemeasurementDrift,
   type ContextRemeasurementDrift,
   type ContextRemeasurementDriftInput,
@@ -37,8 +41,15 @@ function endpoint(
     };
   }
 
-  const residentTokens = items.reduce((total, item) => total + item.tokens, 0);
-  const availableContextTokens = freeSpace + residentTokens;
+  const residentTokens = calculateResidentTokenTotal({
+    items: items.map(({ tokens }) => ({
+      kind: "skill",
+      tokens,
+      loaded: false,
+      resident: true,
+    })),
+  });
+  const availableContextTokens = addDecimalNumbers(freeSpace, residentTokens);
   if (!Number.isFinite(availableContextTokens)) {
     throw new RangeError("available context must be finite");
   }
