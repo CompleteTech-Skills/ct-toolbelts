@@ -2,8 +2,7 @@ import {
   readBeltWithDiagnosticColumns,
   type LocatedBeltProblem,
 } from "./belt-diagnostic-column-locator.ts";
-import { orderBeltProblemsBySourceLine } from "./belt-diagnostic-source-order.ts";
-import type { Belt, ReadBeltResult } from "./belt-reader.ts";
+import type { Belt } from "./belt-reader.ts";
 
 export type BeltInlineErrorStop = LocatedBeltProblem & {
   position: { kind: "column"; column: number } | { kind: "unresolved" };
@@ -45,18 +44,6 @@ function copyStop(problem: LocatedBeltProblem): BeltInlineErrorStop {
   };
   if (problem.column !== undefined) base.column = problem.column;
   return base;
-}
-
-function orderProblems(
-  result: Exclude<ReadBeltResult, { ok: true }>,
-  located: readonly LocatedBeltProblem[],
-): BeltInlineErrorStop[] {
-  const grouped = orderBeltProblemsBySourceLine(result);
-  return grouped.flatMap((group) =>
-    orderBeltInlineErrorStops(
-      located.filter((problem) => problem.line === group.line),
-    ),
-  );
 }
 
 /** Order supplied diagnostics without collapsing equal or unresolved places. */
@@ -101,16 +88,7 @@ export function createBeltInlineErrorNavigation(
       stops = [];
     } else {
       belt = undefined;
-      const raw: ReadBeltResult = {
-        ok: false,
-        problems: located.problems.map(({ line, field, message, fix }) => ({
-          line,
-          field,
-          message,
-          fix,
-        })),
-      };
-      stops = orderProblems(raw, located.problems);
+      stops = orderBeltInlineErrorStops(located.problems);
     }
     index = 0;
   }
@@ -119,7 +97,7 @@ export function createBeltInlineErrorNavigation(
     if (belt !== undefined) {
       return {
         ok: true,
-        belt,
+        belt: structuredClone(belt),
         current: null,
         problems: [],
         index: 0,
