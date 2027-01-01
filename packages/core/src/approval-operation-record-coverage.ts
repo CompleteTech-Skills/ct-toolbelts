@@ -287,6 +287,123 @@ function evaluateStep(
   });
 }
 
+interface CachedPatternComparison {
+  readonly stepCount: number;
+  readonly matchingRecordPositions: readonly number[];
+  readonly fullMatchCount: number;
+  readonly perOperation: readonly ApprovalOperationPatternMatch[];
+  readonly partialMatchesByOperation: Readonly<
+    Partial<Record<ApprovalOperation, readonly number[]>>
+  >;
+  readonly partialMatchPositions: readonly number[];
+  readonly indistinguishableSteps: readonly ApprovalOperation[];
+  readonly perOperationIndistinguishablePositions: Readonly<
+    Partial<Record<ApprovalOperation, readonly number[]>>
+  >;
+  readonly hasFullMatch: boolean;
+  readonly hasUnresolvedOutcome: boolean;
+}
+
+function computePatternComparison(
+  patternSteps: readonly ApprovalOperationCoverageStep[],
+  requestedOutcomes: Readonly<
+    Partial<Record<ApprovalOperation, ApprovalOutcome>>
+  >,
+  recordCount: number,
+): CachedPatternComparison {
+  const matchingRecordPositions: number[] = [];
+  const partialMatchPositions: number[] = [];
+  for (let position = 0; position < recordCount; position += 1) {
+    let matchedSteps = 0;
+    for (const step of patternSteps) {
+      const expected = requestedOutcomes[step.operation]!;
+      const evaluation = step.review.evaluations[position]!;
+      if (evaluation.decision.outcome === expected) {
+        matchedSteps += 1;
+      }
+    }
+    if (matchedSteps === patternSteps.length) {
+      matchingRecordPositions.push(position);
+    } else if (matchedSteps > 0) {
+      partialMatchPositions.push(position);
+    }
+  }
+  const fullMatchSet = new Set(matchingRecordPositions);
+
+  const perOperation: ApprovalOperationPatternMatch[] = [];
+  const partialMatchesByOperationMutable: Partial<
+    Record<ApprovalOperation, readonly number[]>
+  > = {};
+  const indistinguishableSteps: ApprovalOperation[] = [];
+  const perOperationIndistinguishableMutable: Partial<
+    Record<ApprovalOperation, readonly number[]>
+  > = {};
+  let hasUnresolvedOutcome = false;
+
+  for (const step of patternSteps) {
+    const expectedOutcome = requestedOutcomes[step.operation]!;
+    if (isUnresolvedOutcome(expectedOutcome)) {
+      hasUnresolvedOutcome = true;
+    }
+
+    const matchingPositions: number[] = [];
+    const partialOnlyPositions: number[] = [];
+    const indistinguishableFromNoEvidencePositions: number[] = [];
+
+    for (const evaluation of step.review.evaluations) {
+      if (evaluation.decision.outcome === expectedOutcome) {
+        matchingPositions.push(evaluation.position);
+        if (!fullMatchSet.has(evaluation.position)) {
+          partialOnlyPositions.push(evaluation.position);
+        }
+        if (evaluation.matchesNoEvidence) {
+          indistinguishableFromNoEvidencePositions.push(evaluation.position);
+        }
+      }
+    }
+
+    const frozenPartialOnly = Object.freeze(partialOnlyPositions);
+    partialMatchesByOperationMutable[step.operation] = frozenPartialOnly;
+
+    const expectedMatchesNoEvidence =
+      expectedOutcome === step.noEvidence.outcome;
+    if (expectedMatchesNoEvidence) {
+      indistinguishableSteps.push(step.operation);
+    }
+    perOperationIndistinguishableMutable[step.operation] =
+      step.indistinguishableFromNoEvidence;
+
+    perOperation.push(
+      Object.freeze({
+        operation: step.operation,
+        expectedOutcome,
+        matchingPositions: Object.freeze(matchingPositions),
+        matchCount: matchingPositions.length,
+        partialOnlyPositions: frozenPartialOnly,
+        indistinguishableFromNoEvidencePositions: Object.freeze(
+          indistinguishableFromNoEvidencePositions,
+        ),
+        expectedMatchesNoEvidence,
+      }),
+    );
+  }
+
+  return {
+    stepCount: patternSteps.length,
+    matchingRecordPositions: Object.freeze(matchingRecordPositions),
+    fullMatchCount: matchingRecordPositions.length,
+    perOperation: Object.freeze(perOperation),
+    partialMatchesByOperation: Object.freeze(partialMatchesByOperationMutable),
+    partialMatchPositions: Object.freeze(partialMatchPositions),
+    indistinguishableSteps: Object.freeze(indistinguishableSteps),
+    perOperationIndistinguishablePositions: Object.freeze(
+      perOperationIndistinguishableMutable,
+    ),
+    hasFullMatch: matchingRecordPositions.length > 0,
+    hasUnresolvedOutcome,
+  };
+}
+
 /**
  * Evaluate whether the same single approval record position explains the
  * requested outcome pattern across separate operations on one item.
@@ -344,6 +461,7 @@ export function reviewApprovalOperationRecordCoverage(
   const operations = Object.freeze(steps.map((step) => step.operation));
   const recordCount = input.records.length;
   const patterns: ApprovalOutcomePatternCoverage[] = [];
+  const comparisonCache = new Map<string, CachedPatternComparison>();
 
   for (let index = 0; index < input.patterns.length; index += 1) {
     if (!Object.hasOwn(input.patterns, index)) {
@@ -401,82 +519,21 @@ export function reviewApprovalOperationRecordCoverage(
     const patternSteps = steps.filter(
       (step) => requestedOutcomesMutable[step.operation] !== undefined,
     );
+    const cacheKey = patternSteps
+      .map(
+        (step) =>
+          `${step.operation}=${requestedOutcomesMutable[step.operation]!}`,
+      )
+      .join(",");
 
-    const matchingRecordPositions: number[] = [];
-    const partialMatchPositions: number[] = [];
-    for (let position = 0; position < recordCount; position += 1) {
-      let matchedSteps = 0;
-      for (const step of patternSteps) {
-        const expected = requestedOutcomesMutable[step.operation]!;
-        const evaluation = step.review.evaluations[position]!;
-        if (evaluation.decision.outcome === expected) {
-          matchedSteps += 1;
-        }
-      }
-      if (matchedSteps === patternSteps.length) {
-        matchingRecordPositions.push(position);
-      } else if (matchedSteps > 0) {
-        partialMatchPositions.push(position);
-      }
-    }
-    const fullMatchSet = new Set(matchingRecordPositions);
-
-    const perOperation: ApprovalOperationPatternMatch[] = [];
-    const partialMatchesByOperationMutable: Partial<
-      Record<ApprovalOperation, readonly number[]>
-    > = {};
-    const indistinguishableSteps: ApprovalOperation[] = [];
-    const perOperationIndistinguishableMutable: Partial<
-      Record<ApprovalOperation, readonly number[]>
-    > = {};
-    let hasUnresolvedOutcome = false;
-
-    for (const step of patternSteps) {
-      const expectedOutcome = requestedOutcomesMutable[step.operation]!;
-      if (isUnresolvedOutcome(expectedOutcome)) {
-        hasUnresolvedOutcome = true;
-      }
-
-      const matchingPositions: number[] = [];
-      const partialOnlyPositions: number[] = [];
-      const indistinguishableFromNoEvidencePositions: number[] = [];
-
-      for (const evaluation of step.review.evaluations) {
-        if (evaluation.decision.outcome === expectedOutcome) {
-          matchingPositions.push(evaluation.position);
-          if (!fullMatchSet.has(evaluation.position)) {
-            partialOnlyPositions.push(evaluation.position);
-          }
-          if (evaluation.matchesNoEvidence) {
-            indistinguishableFromNoEvidencePositions.push(evaluation.position);
-          }
-        }
-      }
-
-      const frozenPartialOnly = Object.freeze(partialOnlyPositions);
-      partialMatchesByOperationMutable[step.operation] = frozenPartialOnly;
-
-      const expectedMatchesNoEvidence =
-        expectedOutcome === step.noEvidence.outcome;
-      if (expectedMatchesNoEvidence) {
-        indistinguishableSteps.push(step.operation);
-      }
-      perOperationIndistinguishableMutable[step.operation] =
-        step.indistinguishableFromNoEvidence;
-
-      perOperation.push(
-        Object.freeze({
-          operation: step.operation,
-          expectedOutcome,
-          matchingPositions: Object.freeze(matchingPositions),
-          matchCount: matchingPositions.length,
-          partialOnlyPositions: frozenPartialOnly,
-          indistinguishableFromNoEvidencePositions: Object.freeze(
-            indistinguishableFromNoEvidencePositions,
-          ),
-          expectedMatchesNoEvidence,
-        }),
+    let comparison = comparisonCache.get(cacheKey);
+    if (comparison === undefined) {
+      comparison = computePatternComparison(
+        patternSteps,
+        requestedOutcomesMutable,
+        recordCount,
       );
+      comparisonCache.set(cacheKey, comparison);
     }
 
     patterns.push(
@@ -484,20 +541,7 @@ export function reviewApprovalOperationRecordCoverage(
         index,
         label: patternInput.label ?? null,
         requestedOutcomes: Object.freeze(requestedOutcomesMutable),
-        stepCount: patternSteps.length,
-        matchingRecordPositions: Object.freeze(matchingRecordPositions),
-        fullMatchCount: matchingRecordPositions.length,
-        perOperation: Object.freeze(perOperation),
-        partialMatchesByOperation: Object.freeze(
-          partialMatchesByOperationMutable,
-        ),
-        partialMatchPositions: Object.freeze(partialMatchPositions),
-        indistinguishableSteps: Object.freeze(indistinguishableSteps),
-        perOperationIndistinguishablePositions: Object.freeze(
-          perOperationIndistinguishableMutable,
-        ),
-        hasFullMatch: matchingRecordPositions.length > 0,
-        hasUnresolvedOutcome,
+        ...comparison,
       }),
     );
   }
