@@ -96,7 +96,9 @@ function mapSkill(
   const author = typeof item.author === "string" ? item.author : undefined;
   const github = parseGithubUrl(item.githubUrl);
   const scores =
-    typeof item.stars === "number" && Number.isFinite(item.stars)
+    typeof item.stars === "number" &&
+    Number.isSafeInteger(item.stars) &&
+    item.stars >= 0
       ? [{ label: "GitHub stars", value: item.stars }]
       : [];
   const listing = checkListing({
