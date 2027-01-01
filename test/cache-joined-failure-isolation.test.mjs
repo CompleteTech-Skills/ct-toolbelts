@@ -163,6 +163,72 @@ test("each joined caller can use a copied failure detail as a Map key", async ()
   assert.equal(failure.reasons.get(item), "page limit");
 });
 
+test("references to the source failure point to each caller's own answer", async () => {
+  const file = memoryFile();
+  const cache = createSearchCache({ file, now: () => 1 });
+  const failure = { ...limit, retryAt: 50 };
+  failure.details = { response: failure };
+  failure.notes = new Map([
+    [failure, "retry later"],
+    [failure.details, failure],
+  ]);
+  const search = () =>
+    cache.search("alpha", input, policy, async () => failure);
+  const [first, second] = await Promise.all([search(), search()]);
+  for (const answer of [first, second]) {
+    assert.equal(answer.notes.get(answer), "retry later");
+    assert.equal(answer.details.response, answer);
+    assert.equal(answer.notes.get(answer.details), answer);
+  }
+  first.notes.set(first, "edited");
+  first.details.response.retryAt = 1;
+  for (const untouched of [second, failure]) {
+    assert.equal(untouched.notes.get(untouched), "retry later");
+    assert.equal(untouched.retryAt, 50);
+  }
+  assert.equal(JSON.parse(file.contents).blocks.alpha, 50);
+  assert.deepEqual(Object.values(JSON.parse(file.contents).counts), [1]);
+});
+
+test("a success-only callback can join a failure with filtered details and cycles", async () => {
+  const cache = createSearchCache({ file: memoryFile(), now: () => 1 });
+  class Wait extends Error {
+    ok = false;
+    kind = "limit-reached";
+    retryAt = 50;
+    results = [];
+    get dropped() {
+      return 0;
+    }
+  }
+  const failure = new Wait("Wait");
+  failure.diagnostics = { callback() {} };
+  failure.self = failure;
+  failure.related = [new Set([failure])];
+  failure.when = Object.assign(new Date(1), { response: failure });
+  failure.shared = Object.assign(new SharedArrayBuffer(1), {
+    response: failure,
+  });
+  const [first, joined] = await Promise.all([
+    cache.search("alpha", input, policy, async () => failure),
+    cache.search("alpha", input, policy, async () => ({
+      ok: true,
+      results: [],
+      dropped: 0,
+    })),
+  ]);
+  for (const answer of [first, joined]) {
+    assert.equal(answer.ok, false);
+    assert.deepEqual(answer.results, []);
+    assert.equal("dropped" in answer, false);
+    assert.equal("diagnostics" in answer, false);
+    assert.equal(answer.self, answer);
+    assert.ok(answer.related[0].has(answer));
+    assert.deepEqual(answer.when, new Date(1));
+    assert.equal("shared" in answer, false);
+  }
+});
+
 for (const field of ["kind", "message"]) {
   test(`a throwing ${field} rejects both callers but preserves the block across restart`, async () => {
     let now = 1;
@@ -291,6 +357,29 @@ test("joined searches keep the source limit when listing extra fields throws", a
   await assertJoinedLimit(failure);
 });
 
+test("joined searches never inspect proxy descriptors that read optional getters", async () => {
+  let reads = 0;
+  const failure = new Proxy(
+    {
+      ...limit,
+      retryAt: 50,
+      get diagnostics() {
+        reads++;
+        return "unavailable";
+      },
+    },
+    {
+      getOwnPropertyDescriptor(target, key) {
+        if (!Object.hasOwn(target, key)) return undefined;
+        return { value: target[key], enumerable: true, configurable: true };
+      },
+    },
+  );
+  await assertJoinedLimit(failure);
+  await setImmediate();
+  assert.equal(reads, 0);
+});
+
 test("joined searches read a computed deadline once even without a retryAt key", async () => {
   let reads = 0;
   const failure = new Proxy(
@@ -395,9 +484,17 @@ test("the search type preserves success fields and only guarantees the failure c
     async function askConnector(): Promise<ConnectorResult> {
       return new Offline();
     }
-    const connector = await cache.search("alpha", { text: "q" }, policy, askConnector);
+    const [connector, joined] = await Promise.all([
+      cache.search("alpha", { text: "q" }, policy, askConnector),
+      cache.search("alpha", { text: "q" }, policy, async () => ({
+        ok: true as const, results: [], dropped: 0,
+      })),
+    ]);
     if (connector.ok) connector.dropped.toFixed();
     if ("results" in connector) connector.dropped.toFixed();
+    if (joined.ok) joined.dropped.toFixed();
+    if ("results" in joined) joined.dropped.toFixed();
+    const failedJoin: typeof joined = { ok: false, kind: "offline", message: "Down" };
 
     const askInferred = async () => ({
       ok: false, kind: "offline", message: "Down", results: [],
@@ -440,6 +537,7 @@ test("the search type preserves success fields and only guarantees the failure c
       [18048, "answer.retryAt"], // Possibly undefined on a connector failure.
       [18046, "answer.results"], // Success keys can also appear on failures.
       [18046, "connector.dropped"], // The failure keeps results but loses its getter.
+      [18046, "joined.dropped"], // The first caller can supply the failure.
       [18046, "inferred.toJSON"], // Failure extras have unknown values.
       [18046, "inferred.toJSON"], // A failure can also retain results.
     ],

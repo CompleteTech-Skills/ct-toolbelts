@@ -49,10 +49,13 @@ type FailureDetails<A> = {
   ]?: unknown;
 };
 
-// A connector deadline can be unreadable even when declared as required.
-type CopiedFailure<A> = A extends SavedFailure
-  ? SavedFailure & Pick<A, "kind" | "message">
-  : never;
+// Even a success-only callback can join another caller's failed request.
+// Connector deadlines can be unreadable even when declared as required.
+type CopiedFailure<A> = [A] extends [never]
+  ? SavedFailure
+  : A extends SavedFailure
+    ? SavedFailure & Pick<A, "kind" | "message">
+    : never;
 
 // Split a widened boolean before making failure details optional.
 type CopiedAnswer<A> =
@@ -125,31 +128,66 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// structuredClone reads enumerable getters, including those in collection entries.
-// Check each optional detail as a unit before giving it to the cloner.
-function isDataOnly(value: unknown, seen = new Set<object>()): boolean {
-  if (typeof value !== "object" || value === null || seen.has(value))
-    return true;
-  seen.add(value);
-  // Error cloning can also read inherited names and non-enumerable stacks.
-  if (types.isNativeError(value) || types.isProxy(value)) return false;
-  if (ArrayBuffer.isView(value)) return true;
-  if (types.isMap(value)) {
-    for (const [key, item] of Map.prototype.entries.call(value)) {
-      if (!isDataOnly(key, seen) || !isDataOnly(item, seen)) return false;
+// Redirect references to the failure without letting structuredClone read
+// getters. Only share completed copies with other details if this one passes.
+function prepareFailureDetail(
+  value: unknown,
+  copies: Map<object, object>,
+): unknown {
+  const pending = new Map<object, object>();
+
+  function visit(item: unknown): unknown {
+    if (typeof item !== "object" || item === null) return item;
+    const known = copies.get(item) ?? pending.get(item);
+    if (known) return known;
+    // Error cloning can read inherited names and non-enumerable stacks.
+    if (types.isProxy(item) || types.isNativeError(item))
+      throw new TypeError("Unreadable failure detail");
+    // These are cloned by their internal value, ignoring custom properties.
+    if (
+      ArrayBuffer.isView(item) ||
+      types.isAnyArrayBuffer(item) ||
+      types.isDate(item) ||
+      types.isRegExp(item) ||
+      types.isBoxedPrimitive(item)
+    )
+      return item;
+    if (types.isMap(item)) {
+      const map = new Map<unknown, unknown>();
+      pending.set(item, map);
+      for (const [key, entry] of Map.prototype.entries.call(item))
+        map.set(visit(key), visit(entry));
+      return map;
     }
-    return true;
-  }
-  if (types.isSet(value)) {
-    for (const item of Set.prototype.values.call(value)) {
-      if (!isDataOnly(item, seen)) return false;
+    if (types.isSet(item)) {
+      const set = new Set<unknown>();
+      pending.set(item, set);
+      for (const entry of Set.prototype.values.call(item))
+        set.add(visit(entry));
+      return set;
     }
-    return true;
+
+    const record = Array.isArray(item) ? new Array(item.length) : {};
+    pending.set(item, record);
+    let changed = false;
+    for (const key of Object.keys(item)) {
+      const field = Object.getOwnPropertyDescriptor(item, key);
+      if (!field || !("value" in field))
+        throw new TypeError("Unreadable failure detail");
+      const child = visit(field.value);
+      if (!Object.is(child, field.value)) changed = true;
+      Object.defineProperty(record, key, { enumerable: true, value: child });
+    }
+    if (changed) return record;
+    // Keep unchanged objects subject to structuredClone's own checks.
+    pending.set(item, item);
+    return item;
   }
-  return Object.keys(value).every((key) => {
-    const property = Object.getOwnPropertyDescriptor(value, key);
-    return property && "value" in property && isDataOnly(property.value, seen);
-  });
+
+  const detail = visit(value);
+  checkFailureDetail(detail);
+  for (const [original, copy] of pending) copies.set(original, copy);
+  return detail;
 }
 
 function checkFailureDetail(value: unknown): void {
@@ -182,12 +220,16 @@ function copyFailure(
   };
   if (retryAt !== undefined) failure.retryAt = retryAt;
 
+  // Even enumerating a proxy can run getters via its descriptor trap.
+  if (types.isProxy(answer)) return failure;
+
   let keys: string[];
   try {
     keys = Object.keys(answer);
   } catch {
     return failure;
   }
+  const copies = new Map<object, object>([[answer, failure]]);
   for (const key of keys) {
     if (
       key === "retryAt" ||
@@ -198,11 +240,10 @@ function copyFailure(
       continue;
     try {
       const field = Object.getOwnPropertyDescriptor(answer, key);
-      if (!field || !("value" in field) || !isDataOnly(field.value)) continue;
-      checkFailureDetail(field.value);
+      if (!field || !("value" in field)) continue;
       Object.defineProperty(failure, key, {
         enumerable: true,
-        value: field.value,
+        value: prepareFailureDetail(field.value, copies),
       });
     } catch {
       // An unreadable or uncloneable detail must not hide the source failure.
