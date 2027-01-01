@@ -438,9 +438,7 @@ export async function submitSaveQuestion(
     selectedEntries,
   );
   const rejectInvalidSelection =
-    isValidAction &&
-    choice === "save" &&
-    (selectedEntries.length === 0 || hasInvalidSelection);
+    isValidAction && choice === "save" && hasInvalidSelection;
   const answer = saveQuestionAnswer(shownQuestion, {
     action,
     choice: choice === null ? [] : [choice],

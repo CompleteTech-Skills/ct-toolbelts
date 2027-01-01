@@ -80,7 +80,13 @@ for (const [description, selected, visible] of [
 
     assert.equal(submitted.result.status, "invalid");
     assert.equal(writes, 0);
-    assert.ok(submitted.result.problems.includes(INVALID_SELECTION_MESSAGE));
+    if (description === "empty") {
+      assert.deepEqual(submitted.result.problems, [
+        "Select at least one item to save.",
+      ]);
+    } else {
+      assert.ok(submitted.result.problems.includes(INVALID_SELECTION_MESSAGE));
+    }
     const html = renderPage(submitted.view);
     assert.match(html, /name="name" value="edited-belt"/);
     for (const index of visible) {
@@ -97,7 +103,12 @@ for (const [description, selected, visible] of [
         new RegExp(`name="selected" value="${index}" checked`),
       );
     }
-    assert.match(html, /invalid or unavailable/);
+    assert.match(
+      html,
+      description === "empty"
+        ? /Select at least one item to save\./
+        : /invalid or unavailable/,
+    );
   });
 }
 
