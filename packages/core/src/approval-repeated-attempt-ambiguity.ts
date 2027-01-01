@@ -1,9 +1,10 @@
 /** Read-only summary of repeat attempts in validated approval stage lists. */
 
 import type { ApprovalOutcome } from "./approval-decisions.ts";
-import type {
-  ApprovalStageItem,
-  ApprovalStageLists,
+import {
+  compareApprovalDownloadLoadStages,
+  type ApprovalStageItem,
+  type ApprovalStageLists,
 } from "./approval-download-load-stages.ts";
 
 export type RepeatedAttemptKind =
@@ -149,4 +150,237 @@ export function summarizeApprovalRepeatedAttemptAmbiguity(
     );
   }
   return Object.freeze(result);
+}
+
+export type RepeatedAttemptOperation = "download" | "load";
+
+export interface RepeatedAttemptDecisionMismatch {
+  readonly operation: RepeatedAttemptOperation;
+  readonly kind: "skill" | "tool";
+  readonly itemId: string;
+  readonly version: string;
+  readonly displayedOutcome: ApprovalOutcome;
+  readonly directOutcome: ApprovalOutcome;
+  readonly count: number;
+  readonly outcomeChanged: boolean;
+  readonly reasonChangedCount: number;
+  readonly requiresHumanApprovalChangedCount: number;
+}
+
+export interface ApprovalRepeatedAttemptReconciliationGroup {
+  readonly kind: "skill" | "tool";
+  readonly itemId: string;
+  readonly version: string;
+  readonly displayed: ApprovalRepeatedAttemptGroup;
+  readonly direct: ApprovalRepeatedAttemptGroup;
+  readonly classificationChanged: boolean;
+  readonly interchangeabilityChanged: boolean;
+  readonly decisionMismatchCount: number;
+  readonly outcomeMismatchCount: number;
+  readonly mismatches: readonly RepeatedAttemptDecisionMismatch[];
+}
+
+function compareStrings(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function stageBuckets(
+  items: readonly ApprovalStageItem[],
+): Map<string, ApprovalStageItem[]> {
+  const result = new Map<string, ApprovalStageItem[]>();
+  for (const item of items) {
+    const itemKey = identity(item);
+    const bucket = result.get(itemKey);
+    if (bucket) bucket.push(item);
+    else result.set(itemKey, [item]);
+  }
+  return result;
+}
+
+/**
+ * Read-only reconciliation comparing displayed repeat-attempt summaries against
+ * summaries recomputed from validated direct `decideApproval` results.
+ * Does not infer missing evidence, persist approvals, or grant permissions.
+ */
+export function reconcileApprovalRepeatedAttemptDecisions(
+  lists: ApprovalStageLists,
+): readonly ApprovalRepeatedAttemptReconciliationGroup[] {
+  const rows = compareApprovalDownloadLoadStages(lists);
+  const downloadBuckets = stageBuckets(lists.download);
+  const loadBuckets = stageBuckets(lists.load);
+  const downloadOffsets = new Map<string, number>();
+  const loadOffsets = new Map<string, number>();
+
+  const directDownload: ApprovalStageItem[] = [];
+  const directLoad: ApprovalStageItem[] = [];
+  const mismatchBuckets = new Map<
+    string,
+    Map<
+      string,
+      {
+        operation: RepeatedAttemptOperation;
+        kind: "skill" | "tool";
+        itemId: string;
+        version: string;
+        displayedOutcome: ApprovalOutcome;
+        directOutcome: ApprovalOutcome;
+        count: number;
+        outcomeChanged: boolean;
+        reasonChangedCount: number;
+        requiresHumanApprovalChangedCount: number;
+      }
+    >
+  >();
+
+  function recordMismatch(
+    itemKey: string,
+    operation: RepeatedAttemptOperation,
+    kind: "skill" | "tool",
+    itemId: string,
+    version: string,
+    original: ApprovalStageItem,
+    direct: ApprovalStageItem["decision"],
+  ): void {
+    const displayedOutcome = original.decision.outcome;
+    const directOutcome = direct.outcome;
+    const mismatchKey = JSON.stringify([
+      operation,
+      displayedOutcome,
+      directOutcome,
+    ]);
+    let groupMismatches = mismatchBuckets.get(itemKey);
+    if (!groupMismatches) {
+      groupMismatches = new Map();
+      mismatchBuckets.set(itemKey, groupMismatches);
+    }
+    let entry = groupMismatches.get(mismatchKey);
+    if (!entry) {
+      entry = {
+        operation,
+        kind,
+        itemId,
+        version,
+        displayedOutcome,
+        directOutcome,
+        count: 0,
+        outcomeChanged: displayedOutcome !== directOutcome,
+        reasonChangedCount: 0,
+        requiresHumanApprovalChangedCount: 0,
+      };
+      groupMismatches.set(mismatchKey, entry);
+    }
+    entry.count += 1;
+    if (original.decision.reason !== direct.reason) {
+      entry.reasonChangedCount += 1;
+    }
+    if (
+      original.decision.requiresHumanApproval !== direct.requiresHumanApproval
+    ) {
+      entry.requiresHumanApprovalChangedCount += 1;
+    }
+  }
+
+  for (const row of rows) {
+    const itemKey = JSON.stringify([row.kind, row.itemId, row.version]);
+    if (row.download !== null) {
+      const index = downloadOffsets.get(itemKey) ?? 0;
+      downloadOffsets.set(itemKey, index + 1);
+      const original = downloadBuckets.get(itemKey)![index]!;
+      directDownload.push({ ...original, decision: row.download });
+      if (row.downloadDecisionMatchesRule === false) {
+        recordMismatch(
+          itemKey,
+          "download",
+          row.kind,
+          row.itemId,
+          row.version,
+          original,
+          row.download,
+        );
+      }
+    }
+    if (row.load !== null) {
+      const index = loadOffsets.get(itemKey) ?? 0;
+      loadOffsets.set(itemKey, index + 1);
+      const original = loadBuckets.get(itemKey)![index]!;
+      directLoad.push({ ...original, decision: row.load });
+      if (row.loadDecisionMatchesRule === false) {
+        recordMismatch(
+          itemKey,
+          "load",
+          row.kind,
+          row.itemId,
+          row.version,
+          original,
+          row.load,
+        );
+      }
+    }
+  }
+
+  const displayedByKey = new Map<string, ApprovalRepeatedAttemptGroup>();
+  for (const group of summarizeApprovalRepeatedAttemptAmbiguity(lists)) {
+    displayedByKey.set(
+      JSON.stringify([group.kind, group.itemId, group.version]),
+      group,
+    );
+  }
+  const directByKey = new Map<string, ApprovalRepeatedAttemptGroup>();
+  for (const group of summarizeApprovalRepeatedAttemptAmbiguity({
+    download: directDownload,
+    load: directLoad,
+  })) {
+    directByKey.set(
+      JSON.stringify([group.kind, group.itemId, group.version]),
+      group,
+    );
+  }
+
+  const reconciled: ApprovalRepeatedAttemptReconciliationGroup[] = [];
+  for (const [itemKey, displayed] of displayedByKey) {
+    const direct = directByKey.get(itemKey)!;
+    const rawMismatches = [...(mismatchBuckets.get(itemKey)?.values() ?? [])];
+    rawMismatches.sort(
+      (left, right) =>
+        compareStrings(left.operation, right.operation) ||
+        compareStrings(left.displayedOutcome, right.displayedOutcome) ||
+        compareStrings(left.directOutcome, right.directOutcome),
+    );
+    const mismatches = Object.freeze(
+      rawMismatches.map((entry) => Object.freeze({ ...entry })),
+    );
+    const decisionMismatchCount = mismatches.reduce(
+      (sum, entry) => sum + entry.count,
+      0,
+    );
+    const outcomeMismatchCount = mismatches.reduce(
+      (sum, entry) => sum + (entry.outcomeChanged ? entry.count : 0),
+      0,
+    );
+    reconciled.push(
+      Object.freeze({
+        kind: displayed.kind,
+        itemId: displayed.itemId,
+        version: displayed.version,
+        displayed,
+        direct,
+        classificationChanged:
+          displayed.classification !== direct.classification,
+        interchangeabilityChanged:
+          (displayed.classification === "interchangeable-repeats") !==
+          (direct.classification === "interchangeable-repeats"),
+        decisionMismatchCount,
+        outcomeMismatchCount,
+        mismatches,
+      }),
+    );
+  }
+
+  reconciled.sort(
+    (left, right) =>
+      compareStrings(left.kind, right.kind) ||
+      compareStrings(left.itemId, right.itemId) ||
+      compareStrings(left.version, right.version),
+  );
+  return Object.freeze(reconciled);
 }
