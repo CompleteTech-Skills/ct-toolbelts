@@ -59,13 +59,31 @@ function fingerprintProblem(text, field = "items[1].tools[0].fingerprint") {
   const problem = matches[0];
   const line = "        fingerprint: sha256:broken";
   assert.equal(problem.line, lineNumber(text, line));
+  assert.equal(problem.column, 9);
   const lineStart = text.indexOf(line);
-  const diagnosticText = [...line].slice(0, (problem.column ?? 1) - 1).join("");
+  const keyStart = line.indexOf("fingerprint");
   assert.equal(
     problem.byteOffset,
-    Buffer.byteLength(text.slice(0, lineStart) + diagnosticText, "utf8"),
+    Buffer.byteLength(
+      text.slice(0, lineStart) + line.slice(0, keyStart),
+      "utf8",
+    ),
   );
   return problem;
+}
+
+function assertIndentationFailure(text, field) {
+  const result = readBeltWithDiagnosticByteLocations(text, "portable");
+  assert.equal(result.ok, false);
+  assert.equal(Object.hasOwn(result, "belt"), false);
+  assert.ok(
+    result.problems.some(
+      (problem) =>
+        problem.field === field &&
+        /Unexpected indentation/i.test(problem.message),
+    ),
+    JSON.stringify(result.problems),
+  );
 }
 
 test("nested tool indentation can be repaired in stages without losing diagnostics", () => {
@@ -101,17 +119,16 @@ test("nested tool indentation can be repaired in stages without losing diagnosti
   // Shift the first nested list marker into the server mapping. The malformed
   // document cannot produce a partially parsed belt; restoring it reveals the
   // independent fingerprint error at its current source position.
+  const malformedMarker = validDocument.replace(
+    '      - name: "shared_lookup"',
+    '    - name: "shared_lookup"',
+  );
+  assertIndentationFailure(malformedMarker, "items[0].tools");
+
   const markerShifted = original.replace(
     '      - name: "shared_lookup"',
     '    - name: "shared_lookup"',
   );
-  const syntaxFailure = readBeltWithDiagnosticByteLocations(
-    markerShifted,
-    "portable",
-  );
-  assert.equal(syntaxFailure.ok, false);
-  assert.equal(Object.hasOwn(syntaxFailure, "belt"), false);
-
   const markerRestored = markerShifted.replace(
     '    - name: "shared_lookup"',
     '      - name: "shared_lookup"',
@@ -124,16 +141,15 @@ test("nested tool indentation can be repaired in stages without losing diagnosti
 
   // A second, one-level mapping shift is repaired separately; blank lines and
   // the multibyte description above must not skew the byte location.
+  const malformedMapping = validDocument.replace(
+    `        fingerprint: ${fingerprint}`,
+    `      fingerprint: ${fingerprint}`,
+  );
+  assertIndentationFailure(malformedMapping, "items");
   const mappingShifted = markerRestored.replace(
     `        fingerprint: ${invalidFingerprint}`,
     `      fingerprint: ${invalidFingerprint}`,
   );
-  const invalidStructure = readBeltWithDiagnosticByteLocations(
-    mappingShifted,
-    "portable",
-  );
-  assert.equal(invalidStructure.ok, false);
-  assert.equal(Object.hasOwn(invalidStructure, "belt"), false);
   const mappingRestored = mappingShifted.replace(
     `      fingerprint: ${invalidFingerprint}`,
     `        fingerprint: ${invalidFingerprint}`,
