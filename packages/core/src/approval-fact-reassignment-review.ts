@@ -49,26 +49,28 @@ export interface ApprovalFactReassignmentReviewInput extends Omit<
   readonly currentBelt: Pick<Belt, "items">;
 }
 
-function classificationAt(
-  result: MixedBeltFactReconciliation,
+function classificationKey(
   kind: OrphanApprovalFact["kind"],
   index: number,
-): ApprovalFactClassification {
-  if (
-    result.orphanFacts.some(
-      (entry) => entry.kind === kind && entry.index === index,
-    )
-  ) {
-    return "orphan";
+): string {
+  return `${kind}\0${index}`;
+}
+
+function buildClassificationMap(
+  result: MixedBeltFactReconciliation,
+): Map<string, ApprovalFactClassification> {
+  const classifications = new Map<string, ApprovalFactClassification>();
+  for (const entry of result.orphanFacts) {
+    classifications.set(classificationKey(entry.kind, entry.index), "orphan");
   }
-  if (
-    result.versionMismatches.some(
-      (entry) => entry.kind === kind && entry.index === index,
-    )
-  ) {
-    return "version-mismatch";
+  for (const entry of result.versionMismatches) {
+    const key = classificationKey(entry.kind, entry.index);
+    // Preserve orphan precedence if an entry appears in both arrays.
+    if (!classifications.has(key)) {
+      classifications.set(key, "version-mismatch");
+    }
   }
-  return "corresponding";
+  return classifications;
 }
 
 function changeBetween(
@@ -103,11 +105,14 @@ export function reviewApprovalFactReassignment(
     ...input,
     belt: input.currentBelt,
   });
+  const previousClassifications = buildClassificationMap(previous);
+  const currentClassifications = buildClassificationMap(current);
   const facts: ApprovalFactReassignment[] = [];
 
   input.skillFacts.forEach((fact, index) => {
-    const before = classificationAt(previous, "skill", index);
-    const after = classificationAt(current, "skill", index);
+    const key = classificationKey("skill", index);
+    const before = previousClassifications.get(key) ?? "corresponding";
+    const after = currentClassifications.get(key) ?? "corresponding";
     facts.push(
       Object.freeze({
         kind: "skill",
@@ -119,8 +124,9 @@ export function reviewApprovalFactReassignment(
     );
   });
   input.toolFacts.forEach((fact, index) => {
-    const before = classificationAt(previous, "tool", index);
-    const after = classificationAt(current, "tool", index);
+    const key = classificationKey("tool", index);
+    const before = previousClassifications.get(key) ?? "corresponding";
+    const after = currentClassifications.get(key) ?? "corresponding";
     facts.push(
       Object.freeze({
         kind: "tool",
