@@ -29,6 +29,8 @@ export type SourceState = {
   // Remote availability is kept apart from the caller's local opt-in.
   lobehubAvailability?: Record<string, boolean>;
 };
+export type SourceUpdateFailureStage = "read-saved" | "refresh";
+
 export type SourceNotice = {
   kind:
     | "new-source"
@@ -37,6 +39,7 @@ export type SourceNotice = {
     | "update-failed"
     | "save-failed";
   id?: string;
+  stage?: SourceUpdateFailureStage;
   message: string;
 };
 
@@ -439,6 +442,7 @@ export async function loadSources(options: {
     readFailed = true;
     notices.push({
       kind: "update-failed",
+      stage: "read-saved",
       message:
         "Saved sources could not be read; the built-in list is in use for this session.",
     });
@@ -464,6 +468,7 @@ export async function loadSources(options: {
     } catch {
       notices.push({
         kind: "update-failed",
+        stage: "refresh",
         message:
           "The source update could not be loaded; the last good list is in use.",
       });

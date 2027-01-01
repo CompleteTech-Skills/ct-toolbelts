@@ -109,12 +109,51 @@ function isBuiltInList(state: SourceState): boolean {
   );
 }
 
-function hasSavedReadFailure(notices: readonly SourceNotice[]): boolean {
-  return notices.some(
-    (notice) =>
-      notice.kind === "update-failed" &&
-      notice.message.includes("Saved sources could not be read"),
-  );
+type ClassifiedUpdateFailures = {
+  readonly updateFailureCount: number;
+  readonly savedReadFailed: boolean;
+  readonly refreshFailed: boolean;
+  readonly pendingReviewNotices: readonly SourceNotice[];
+};
+
+function isSavedReadFailureNotice(notice: SourceNotice): boolean {
+  if (notice.kind !== "update-failed") return false;
+  if (notice.stage === "read-saved") return true;
+  if (notice.stage === "refresh") return false;
+  // Keep legacy untagged notices working without changing old callers.
+  return notice.message.includes("Saved sources could not be read");
+}
+
+function classifyUpdateFailures(
+  notices: readonly SourceNotice[],
+): ClassifiedUpdateFailures {
+  let updateFailureCount = 0;
+  let savedReadFailed = false;
+  let refreshFailed = false;
+  const readFailureNotices = new Set<SourceNotice>();
+
+  for (const notice of notices) {
+    if (notice.kind !== "update-failed") continue;
+    updateFailureCount += 1;
+    if (isSavedReadFailureNotice(notice)) {
+      savedReadFailed = true;
+      readFailureNotices.add(notice);
+    } else {
+      refreshFailed = true;
+    }
+  }
+
+  const pendingReviewNotices =
+    savedReadFailed && !refreshFailed
+      ? notices.filter((notice) => !readFailureNotices.has(notice))
+      : notices;
+
+  return {
+    updateFailureCount,
+    savedReadFailed,
+    refreshFailed,
+    pendingReviewNotices,
+  };
 }
 
 function originHeading(origin: EffectiveListOrigin, revision: number): string {
@@ -276,29 +315,25 @@ function buildAnnouncement(summary: SourceFallbackSummary): string {
     : announcement;
 }
 
-/**
- * Derive a read-only summary identifying which source list is in effect,
- * distinguishing a built-in fallback from a retained last good revision, and
- * explaining whether a later refresh changed the active revision.
- */
-export function summarizeSourceFallback(
+function summarizeWithFailures(
   input: SourceFallbackReviewInput,
+  failures: ClassifiedUpdateFailures,
 ): SourceFallbackSummary {
   const { current, previous } = input;
   const reviewSummary =
     input.reviewSummary ?? summarizeSourceChanges(current.state);
   const revision = current.state.list.revision;
   const previousRevision = previous?.state.list.revision ?? null;
-  const updateFailureCount = current.notices.filter(
-    (notice) => notice.kind === "update-failed",
-  ).length;
-  const readFailed = hasSavedReadFailure(current.notices);
-  const hasFetchFailure = updateFailureCount > (readFailed ? 1 : 0);
+  const {
+    updateFailureCount,
+    savedReadFailed: readFailed,
+    refreshFailed,
+  } = failures;
   const refreshAttempted =
     input.refreshAttempted ??
-    (readFailed && !hasFetchFailure ? null : hasFetchFailure);
+    (readFailed && !refreshFailed ? null : refreshFailed);
   const builtIn = isBuiltInList(current.state);
-  const hasUpdateFailure = hasFetchFailure || (readFailed && builtIn);
+  const hasUpdateFailure = refreshFailed || (readFailed && builtIn);
 
   let origin: EffectiveListOrigin;
   if (hasUpdateFailure) {
@@ -317,10 +352,10 @@ export function summarizeSourceFallback(
     origin,
     revision,
     previousRevision,
-    hasFetchFailure,
+    refreshFailed,
   );
   const refreshTransition =
-    readFailed && refreshAttempted === false && !hasFetchFailure
+    readFailed && refreshAttempted === false && !refreshFailed
       ? {
           kind: "not-attempted" as const,
           previousRevision,
@@ -329,7 +364,7 @@ export function summarizeSourceFallback(
             previousRevision !== null && previousRevision !== revision,
           summary: `No refresh was attempted. The active list (revision ${revision}) remains in effect.`,
         }
-      : refreshAttempted === null && readFailed && !hasFetchFailure
+      : refreshAttempted === null && readFailed && !refreshFailed
         ? {
             kind: "unknown" as const,
             previousRevision,
@@ -340,7 +375,7 @@ export function summarizeSourceFallback(
           }
         : refreshAttempted &&
             readFailed &&
-            !hasFetchFailure &&
+            !refreshFailed &&
             previousRevision === null &&
             builtIn
           ? {
@@ -363,6 +398,20 @@ export function summarizeSourceFallback(
     refreshAttempted,
     refreshTransition,
   };
+}
+
+/**
+ * Derive a read-only summary identifying which source list is in effect,
+ * distinguishing a built-in fallback from a retained last good revision, and
+ * explaining whether a later refresh changed the active revision.
+ */
+export function summarizeSourceFallback(
+  input: SourceFallbackReviewInput,
+): SourceFallbackSummary {
+  return summarizeWithFailures(
+    input,
+    classifyUpdateFailures(input.current.notices),
+  );
 }
 
 function renderActiveSource(entry: SourceEntry): ViewNode {
@@ -401,23 +450,12 @@ function renderActiveSource(entry: SourceEntry): ViewNode {
 export function sourceFallbackReviewView(
   input: SourceFallbackReviewInput,
 ): PickerView {
-  const summary = summarizeSourceFallback(input);
-  const readFailed = hasSavedReadFailure(input.current.notices);
-  const fetchFailed = summary.updateFailureCount > (readFailed ? 1 : 0);
+  const failures = classifyUpdateFailures(input.current.notices);
+  const summary = summarizeWithFailures(input, failures);
   const optIns = input.optIns ?? input.current.optIns;
-  const reviewNotices =
-    readFailed && !fetchFailed
-      ? input.current.notices.filter(
-          (notice) =>
-            !(
-              notice.kind === "update-failed" &&
-              notice.message.includes("Saved sources could not be read")
-            ),
-        )
-      : input.current.notices;
   const changeView = sourceChangeView({
     state: input.current.state,
-    notices: reviewNotices,
+    notices: failures.pendingReviewNotices,
     ...(optIns !== undefined ? { optIns } : {}),
   });
 
@@ -428,7 +466,11 @@ export function sourceFallbackReviewView(
     el(
       "p",
       {},
-      originExplanation(summary.origin, summary.revision, readFailed),
+      originExplanation(
+        summary.origin,
+        summary.revision,
+        summary.savedReadFailed,
+      ),
     ),
     el("p", {}, summary.refreshTransition.summary),
   );
