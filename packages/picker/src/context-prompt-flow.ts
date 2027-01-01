@@ -58,7 +58,10 @@ export type ContextPromptState = {
 
 export type ContextPromptFlow = {
   open(request: ContextPromptRequest): Promise<ContextPromptState>;
-  edit(request?: ContextPromptRequest): Promise<ContextPromptState>;
+  edit(
+    request?: ContextPromptRequest,
+    options?: { preserveFirstAnswer?: boolean },
+  ): Promise<ContextPromptState>;
   handle(values: ActionValues): Promise<ContextPromptState>;
 };
 
@@ -212,6 +215,7 @@ export function createContextPromptFlow(
   let currentRequest: ContextPromptRequest | undefined;
   let currentSaved: ContextSizeAnswer | undefined;
   let editing = false;
+  let preserveFirstAnswer = false;
   let promptId = 0;
   let activeId = 0;
 
@@ -235,11 +239,15 @@ export function createContextPromptFlow(
         currentRequest = nextRequest;
         currentSaved = saved;
         editing = false;
+        preserveFirstAnswer = false;
       }
       return buildState(nextRequest, saved, false, null);
     },
 
-    async edit(request?: ContextPromptRequest): Promise<ContextPromptState> {
+    async edit(
+      request?: ContextPromptRequest,
+      options?: { preserveFirstAnswer?: boolean },
+    ): Promise<ContextPromptState> {
       const source = request === undefined ? requireCurrent().request : request;
       const thisPromptId = ++promptId;
       const nextRequest = copyRequest(source);
@@ -249,6 +257,7 @@ export function createContextPromptFlow(
         currentRequest = nextRequest;
         currentSaved = saved;
         editing = true;
+        preserveFirstAnswer = options?.preserveFirstAnswer === true;
       }
       return buildState(nextRequest, saved, true, null);
     },
@@ -256,7 +265,7 @@ export function createContextPromptFlow(
     async handle(values: ActionValues): Promise<ContextPromptState> {
       const { request, saved } = requireCurrent();
       const owner = activeId;
-      const firstQuestion = !editing && saved.state === "unasked";
+      const firstQuestion = preserveFirstAnswer || saved.state === "unasked";
       const displayed =
         editing ||
         shouldAskContextSize(
@@ -299,8 +308,13 @@ export function createContextPromptFlow(
               if (activeId === owner) {
                 currentSaved = latest;
                 editing = false;
+                preserveFirstAnswer = false;
               }
-              return buildState(request, latest, false, null);
+              const message =
+                latest.state === "set"
+                  ? `Already saved as ${latest.tokens} tokens; your skip was not applied.`
+                  : "This answer changed elsewhere; your skip was not applied.";
+              return buildState(request, latest, true, message);
             }
           } else {
             await store.skip(request.key);
@@ -312,6 +326,7 @@ export function createContextPromptFlow(
         if (activeId === owner) {
           currentSaved = nextSaved;
           editing = false;
+          preserveFirstAnswer = false;
         }
         return buildState(request, nextSaved, false, null);
       }
@@ -333,8 +348,16 @@ export function createContextPromptFlow(
             if (activeId === owner) {
               currentSaved = latest;
               editing = false;
+              preserveFirstAnswer = false;
             }
-            return buildState(request, latest, false, null);
+            const message =
+              latest.state === "set"
+                ? `Already saved as ${latest.tokens} tokens; ${checked.tokens} tokens was not saved.`
+                : `This answer was skipped elsewhere; ${checked.tokens} tokens was not saved.`;
+            return buildState(request, latest, true, message, {
+              value: attempted,
+              status: "unsaved",
+            });
           }
         } else {
           await store.set(request.key, checked.tokens);
@@ -352,6 +375,7 @@ export function createContextPromptFlow(
       if (activeId === owner) {
         currentSaved = nextSaved;
         editing = false;
+        preserveFirstAnswer = false;
       }
       return buildState(request, nextSaved, false, null);
     },

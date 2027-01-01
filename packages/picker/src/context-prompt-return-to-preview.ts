@@ -131,7 +131,9 @@ export function createContextPromptReturnToPreview(
     async handle(values, activeRequest) {
       if (!updateRequest(activeRequest)) return null;
       const active = requireSuspended().request;
-      await flow.edit(active);
+      await flow.edit(active, {
+        preserveFirstAnswer: requireSuspended().state.saved.state === "unasked",
+      });
       state = await flow.handle(values);
       // Invalid input and storage errors leave the question open and the load suspended.
       if (state.problem !== null) return { state, resumed: false };

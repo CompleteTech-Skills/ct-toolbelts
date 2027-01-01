@@ -18,6 +18,12 @@ function deferredStore() {
     },
     async set() {},
     async skip() {},
+    async setIfUnasked() {
+      return true;
+    },
+    async skipIfUnasked() {
+      return true;
+    },
   };
   return { store, readStarted, release: () => release() };
 }
