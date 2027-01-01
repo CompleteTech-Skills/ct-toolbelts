@@ -1,0 +1,183 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { beltApprovalView } from "../packages/picker/src/belt-approval.ts";
+import {
+  beltReviewFlagChangesView,
+  compareBeltReviewFlags,
+} from "../packages/picker/src/belt-review-flag-changes.ts";
+import {
+  beltReviewProviderReassignmentView,
+  compareBeltReviewProviders,
+} from "../packages/picker/src/belt-review-provider-reassignment.ts";
+import { renderNodes } from "../packages/picker/src/picker-view.ts";
+
+function item(id, name, provider, overrides = {}) {
+  return {
+    id,
+    kind: "skill",
+    name,
+    version: "v1.0.0",
+    provider,
+    trust: "Community",
+    flags: [],
+    decision: {
+      outcome: "approval-required",
+      reason: "approval required",
+      requiresHumanApproval: true,
+    },
+    ...overrides,
+  };
+}
+
+function request(items) {
+  return { requestId: "regroup-review", belt: "Regroup belt", items };
+}
+
+function occurrences(text, value) {
+  return text.split(value).length - 1;
+}
+
+test("successive regrouped reviews keep flags on stable items and questions unique", () => {
+  const first = request([
+    item("covered-id", "covered-skill", "Alpha", {
+      version: "v3.2.1",
+      trust: "Verified",
+      flags: ["Previously checked"],
+      decision: {
+        outcome: "allowed",
+        reason: "already covered",
+        requiresHumanApproval: false,
+      },
+    }),
+    item("moving-id", "shared-skill", null, {
+      trust: "Unverified",
+      flags: ["Initial warning"],
+      origin: {
+        kind: "skill",
+        repo: "github.com/example/unknown",
+        path: "skills/shared-skill",
+      },
+    }),
+    item("staying-id", "shared-skill", "Beta", {
+      trust: "Community",
+      flags: ["Existing notice"],
+      origin: {
+        kind: "skill",
+        repo: "github.com/example/beta",
+        path: "skills/shared-skill",
+      },
+    }),
+    item("version-id", "versioned-skill", "Gamma", {
+      version: "v2.4.0",
+      trust: "Verified",
+      flags: ["Pinned review"],
+    }),
+  ]);
+
+  // Input order changes, the unknown item moves to Alpha, the other same-name
+  // item gains its own flag, and a separate item's exact version changes.
+  const second = request([
+    item("version-id", "versioned-skill", "Gamma", {
+      version: "v2.4.1",
+      trust: "Verified",
+      flags: ["Pinned review"],
+    }),
+    item("staying-id", "shared-skill", "Beta", {
+      trust: "Community",
+      flags: ["Existing notice", "Beta-only warning"],
+      origin: {
+        kind: "skill",
+        repo: "github.com/example/beta",
+        path: "skills/shared-skill",
+      },
+    }),
+    item("covered-id", "covered-skill", "Alpha", {
+      version: "v3.2.1",
+      trust: "Verified",
+      flags: ["Previously checked"],
+      decision: {
+        outcome: "allowed",
+        reason: "already covered",
+        requiresHumanApproval: false,
+      },
+    }),
+    item("moving-id", "shared-skill", "Alpha", {
+      trust: "Unverified",
+      flags: ["Initial warning"],
+      origin: {
+        kind: "skill",
+        repo: "github.com/example/alpha",
+        path: "skills/shared-skill",
+      },
+    }),
+  ]);
+
+  const reassignment = compareBeltReviewProviders(first, second);
+  assert.equal(reassignment.status, "compared");
+  assert.equal(reassignment.readOnly, true);
+  assert.equal(reassignment.providerOrderChanged, true);
+  assert.deepEqual(
+    reassignment.unknownToKnown.map(({ id }) => id),
+    ["moving-id"],
+  );
+  assert.equal(reassignment.currentCounts.ask, 3);
+  assert.equal(reassignment.currentCounts.covered, 1);
+
+  const reassignmentHtml = renderNodes(
+    beltReviewProviderReassignmentView(first, second).body,
+  );
+  assert.match(
+    reassignmentHtml,
+    /\(moving-id\)[\s\S]*Provider not known → Alpha/,
+  );
+  assert.match(reassignmentHtml, /\(moving-id\)[\s\S]*Trust: Unverified/);
+  assert.match(reassignmentHtml, /\(moving-id\)[\s\S]*Flags: Initial warning/);
+  assert.equal(occurrences(reassignmentHtml, "(moving-id)"), 1);
+  assert.doesNotMatch(
+    reassignmentHtml,
+    /\(staying-id\)[\s\S]*Provider not known/,
+  );
+
+  const flags = compareBeltReviewFlags(first, second);
+  assert.equal(flags.status, "compared");
+  assert.equal(flags.readOnly, true);
+  assert.deepEqual(
+    flags.flagChanged.map(({ id }) => id),
+    ["staying-id"],
+  );
+  assert.deepEqual(
+    flags.versionChanged.map(({ id }) => id),
+    ["version-id"],
+  );
+  const flagsHtml = renderNodes(beltReviewFlagChangesView(first, second).body);
+  assert.match(
+    flagsHtml,
+    /\(staying-id\)[\s\S]*Added flags: Beta-only warning[\s\S]*Trust unchanged: Community[\s\S]*Version unchanged: v1\.0\.0/,
+  );
+  assert.match(
+    flagsHtml,
+    /\(version-id\)[\s\S]*Trust unchanged: Verified[\s\S]*Version changed: v2\.4\.0 → v2\.4\.1/,
+  );
+  assert.doesNotMatch(
+    flagsHtml,
+    /\(moving-id\)[\s\S]*Added flags: Beta-only warning/,
+  );
+
+  const approvalHtml = renderNodes(beltApprovalView(second, []).body);
+  const questionSet = approvalHtml.slice(
+    approvalHtml.indexOf("Items needing approval:"),
+  );
+  assert.match(approvalHtml, /Items needing approval: 3/);
+  assert.doesNotMatch(questionSet, /covered-skill|Previously checked/);
+  assert.equal(occurrences(questionSet, "shared-skill"), 2);
+  assert.equal(occurrences(questionSet, "versioned-skill"), 1);
+  assert.match(questionSet, /Trust: Unverified[\s\S]*Flags: Initial warning/);
+  assert.match(
+    questionSet,
+    /Trust: Community[\s\S]*Flags: Existing notice, Beta-only warning/,
+  );
+  assert.match(
+    questionSet,
+    /Version: v2\.4\.1[\s\S]*Trust: Verified[\s\S]*Flags: Pinned review/,
+  );
+});
