@@ -231,10 +231,11 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
   async function askAboutFlags(
     screen: PauseScreen,
   ): Promise<"once" | "for-good" | null> {
-    if (!screen.choices.includes("allow-once")) return null;
     const reasons = flagReasons(screen);
-    // Nobody can allow something for good that the question does not show.
-    const forGood = screen.choices.includes("override") && reasons.complete;
+    // Nobody can allow something that the question does not show.
+    if (!reasons.complete || !screen.choices.includes("allow-once"))
+      return null;
+    const forGood = screen.choices.includes("override");
     // Malware is only ever allowed finding by finding. Other types are not.
     const wholeTypes = [
       ...new Set(
@@ -379,11 +380,18 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
       let evidence = effectiveScan(item, report, covered, allowances);
       const screen = pauseScreen(item, report, covered, allowances);
       if (screen) {
-        if ((await askAboutFlags(screen)) === null)
+        if ((await askAboutFlags(screen)) === null) {
+          const { text, complete } = flagReasons(screen);
+          const next = !complete
+            ? "It can't be allowed, because one question can't show everything that was found."
+            : screen.choices.includes("allow-once")
+              ? "Only the user can allow it."
+              : "It can't be allowed without a complete check.";
           return {
             status: "refused",
-            message: `${name} is paused by the security scan and was not loaded. It found: ${flagReasons(screen).text}. Tell the user. Only the user can allow it.`,
+            message: `${name} is paused by the security scan and was not loaded. It found: ${text}. Tell the user. ${next}`,
           };
+        }
         evidence = "passed";
       }
       let decision = decide("load", name, identity.commit, evidence, grant);
