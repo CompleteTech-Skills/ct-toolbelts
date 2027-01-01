@@ -57,20 +57,36 @@ test("synthetic readings are paired before equally sized item disagreement is re
       context: "uvwx", // 4 code points => estimate 1
     },
   ];
+  // Readings arrive in an order independent of deliveries; the disputed pair
+  // is separated by unrelated observations.
   const measurements = [
     {
-      source: "synthetic:alpha",
+      source: "synthetic:beta",
+      id: "beta-peer",
+      revision: "rev-1",
+      observationId: "beta-peer-r1",
+      measuredTokens: 5,
+    },
+    {
+      source: "synthetic:beta",
       id: "shared-item",
       revision: "rev-1",
-      observationId: "alpha-shared-r1",
-      measuredTokens: 1,
+      observationId: "beta-shared-r1",
+      measuredTokens: 2,
+    },
+    {
+      source: "synthetic:alpha",
+      id: "alpha-missing",
+      revision: "rev-1",
+      observationId: "alpha-missing-r1",
+      measuredTokens: null,
     },
     {
       source: "synthetic:alpha",
       id: "shared-item",
-      revision: "rev-1",
-      observationId: "alpha-shared-r1",
-      measuredTokens: 7,
+      revision: "rev-2",
+      observationId: "alpha-shared-r2",
+      measuredTokens: 3,
     },
     {
       source: "synthetic:alpha",
@@ -82,30 +98,16 @@ test("synthetic readings are paired before equally sized item disagreement is re
     {
       source: "synthetic:alpha",
       id: "shared-item",
-      revision: "rev-2",
-      observationId: "alpha-shared-r2",
-      measuredTokens: 3,
+      revision: "rev-1",
+      observationId: "alpha-shared-r1",
+      measuredTokens: 7,
     },
     {
       source: "synthetic:alpha",
-      id: "alpha-missing",
-      revision: "rev-1",
-      observationId: "alpha-missing-r1",
-      measuredTokens: null,
-    },
-    {
-      source: "synthetic:beta",
       id: "shared-item",
       revision: "rev-1",
-      observationId: "beta-shared-r1",
-      measuredTokens: 2,
-    },
-    {
-      source: "synthetic:beta",
-      id: "beta-peer",
-      revision: "rev-1",
-      observationId: "beta-peer-r1",
-      measuredTokens: 5,
+      observationId: "alpha-shared-r1",
+      measuredTokens: 1,
     },
   ];
 
