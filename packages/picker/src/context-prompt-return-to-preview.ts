@@ -81,11 +81,26 @@ export function createContextPromptReturnToPreview(
       suspended = undefined;
       return null;
     }
-    if (suspended.busy) return null;
     // The caller's report is independent of the submitted form. Keep the
     // suspension itself so a pending submission sees the latest report too.
-    if (next) suspended.request = copyContextPromptRequest(next);
-    return suspended;
+    if (next) {
+      suspended.request = copyContextPromptRequest(next);
+      suspended.state = suspended.flow.refresh(suspended.request);
+    }
+    return suspended.busy ? null : suspended;
+  }
+
+  // A matching report can arrive during any settings read or write.
+  function recordState(
+    current: Suspension,
+    request: ContextPromptRequest,
+    state: ContextPromptState,
+  ) {
+    current.state =
+      request === current.request
+        ? state
+        : current.flow.refresh(current.request);
+    return current.state;
   }
 
   // Keep the displayed flow intact until the latest settings read wins.
@@ -139,11 +154,12 @@ export function createContextPromptReturnToPreview(
       }
       const editing = beginRead(current);
       const flow = createContextPromptFlow(store);
+      const { request } = editing;
       try {
-        const state = await flow.edit(editing.request);
+        const state = await flow.edit(request);
         if (editing === suspended && !editing.busy) {
           editing.flow = flow;
-          editing.state = state;
+          return recordState(editing, request, state);
         }
         return state;
       } finally {
@@ -176,15 +192,15 @@ export function createContextPromptReturnToPreview(
       try {
         state = await current.flow.handle(values, request, saved);
         if (current !== suspended) return null;
+        state = recordState(current, request, state);
         if (state.problem !== null) {
-          if (state.view !== null) current.state = state;
           return { state, resumed: false };
         }
-        current.state = state;
         if (!state.cancelled) {
-          state = await current.flow.open(request);
+          const latest = current.request;
+          state = await current.flow.open(latest);
           if (current !== suspended) return null;
-          current.state = state;
+          state = recordState(current, latest, state);
         }
       } finally {
         current.busy = false;

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createPiContextPromptKeyboard } from "../packages/adapters/pi/src/context-prompt-keyboard.ts";
+import { calculateLoadScore } from "../packages/core/src/load-score.ts";
 import { openContextSizes } from "../packages/core/src/context-size-setting.ts";
 import { startUsageContext } from "../packages/core/src/usage-context-bridge.ts";
 import {
@@ -51,8 +53,8 @@ function save(tokens) {
   };
 }
 
-// Submit the displayed button's own form, independent of the number field.
-function buttonValues(state, label) {
+// Submit only the inputs belonging to the displayed button's form.
+function buttonValues(state, label, tokens) {
   const form = state.view.body.find(
     (node) =>
       node.tag === "form" &&
@@ -65,18 +67,25 @@ function buttonValues(state, label) {
   for (const child of form.children) {
     if (child.tag !== "input") continue;
     const { type, name, value } = child.attrs;
-    assert.equal(type, "hidden");
-    (values[name] ??= []).push(value);
+    assert.equal(type, name === "tokens" ? "number" : "hidden");
+    (values[name] ??= []).push(name === "tokens" ? tokens : value);
   }
   if (label === "Cancel") {
     assert.equal(values.editId.length, 1);
     assert.ok(values.editId[0].length > 0);
   }
   assert.deepEqual(values, {
-    action: [label === "Cancel" ? "cancel-context-size" : "skip-context-size"],
+    action: [
+      label === "Cancel"
+        ? "cancel-context-size"
+        : label === "Save"
+          ? "save-context-size"
+          : "skip-context-size",
+    ],
     agent: [state.key.agent],
     model: [state.key.model],
-    ...(label === "Cancel" ? { editId: values.editId } : {}),
+    ...(label === "Save" ? { tokens: [tokens] } : {}),
+    ...(values.editId ? { editId: values.editId } : {}),
   });
   return values;
 }
@@ -376,12 +385,14 @@ test("an old Cancel cannot discard a newer selection's correction for the same p
 
   const resumed = [];
   await preview.suspend(request, ["two"], (value) => resumed.push(value));
-  const current = buttonValues(await preview.edit(), "Cancel");
-  const draft = await preview.handle(save("999"));
+  const edit = await preview.edit();
+  const current = buttonValues(edit, "Cancel");
+  const draft = await preview.handle(buttonValues(edit, "Save", "999"));
   assert.deepEqual(buttonValues(draft.state, "Cancel"), current);
   await store.set(key, 48_000);
   const latest = measuredRequest();
   const refused = await preview.handle(old, latest);
+  assert.equal(refused.state.freeSpaceLabel, "Free space: 7000 tokens");
   latest.report.freeSpace = 0;
   assert.equal(refused.resumed, false);
   assert.ok(refused.state.problem);
@@ -436,8 +447,8 @@ for (const unavailable of ["missing", "unreadable"]) {
     const preview = createContextPromptReturnToPreview(store);
     const resumed = [];
     await preview.suspend(request, ["one"], (value) => resumed.push(value));
-    await preview.edit();
-    const draft = await preview.handle(save("999"));
+    const edit = await preview.edit();
+    const draft = await preview.handle(buttonValues(edit, "Save", "999"));
     const cancel = buttonValues(draft.state, "Cancel");
     let reads = 0;
     file.read = async () => {
@@ -501,8 +512,7 @@ for (const action of ["Save", "Not sure"]) {
     const { store, file, flow } = setup();
     await store.set(key, 32_000);
     const edit = await flow.edit(request);
-    const values =
-      action === "Save" ? save("64000") : buttonValues(edit, action);
+    const values = buttonValues(edit, action, "64000");
     for (const other of [
       secondRequest,
       { ...request, key: { ...key, agent: "other" } },
@@ -524,10 +534,7 @@ for (const action of ["Save", "Not sure"]) {
     await store.set(key, 32_000);
     const edit = await flow.edit(request);
     const latest = measuredRequest();
-    const pending = flow.handle(
-      action === "Save" ? save("64000") : buttonValues(edit, action),
-      latest,
-    );
+    const pending = flow.handle(buttonValues(edit, action, "64000"), latest);
     latest.report.freeSpace = 0;
     const result = await pending;
     assert.equal(result.problem, null);
@@ -545,23 +552,21 @@ for (const action of ["Save", "Not sure"]) {
     const resumed = [];
     await preview.suspend(request, ["one"], (value) => resumed.push(value));
     const edit = await preview.edit();
-    const draft = await preview.handle(save("999"));
+    const draft = await preview.handle(buttonValues(edit, "Save", "999"));
     const get = store.get;
     const read = Promise.withResolvers();
     let reads = 0;
     store.get = (key) => (++reads === 1 ? read.promise : get(key));
-    const pending = preview.handle(
-      action === "Save" ? save("64000") : buttonValues(edit, action),
-    );
-    const { tokens, ...missing } = save("32000");
+    const pending = preview.handle(buttonValues(edit, action, "64000"));
+    const { tokens, ...missing } = buttonValues(edit, "Save", "32000");
     for (const values of [
       { ...missing, tokens: [...tokens, "48000"] },
       missing,
       { ...missing, tokens: [] },
       { ...missing, tokens: [48000] },
-      save("32K"),
-      save("998"),
-      save("100000001"),
+      buttonValues(edit, "Save", "32K"),
+      buttonValues(edit, "Save", "998"),
+      buttonValues(edit, "Save", "100000001"),
     ]) {
       const rejected = await preview.handle(values);
       assert.equal(rejected.resumed, false);
@@ -591,14 +596,13 @@ for (const action of ["Save", "Not sure"]) {
     const resumed = [];
     await preview.suspend(request, ["one"], (value) => resumed.push(value));
     const edit = await preview.edit();
-    const other =
-      action === "Save" ? save("48000") : buttonValues(edit, action);
+    const other = buttonValues(edit, action, "48000");
     const get = store.get;
     const read = Promise.withResolvers();
     let reads = 0;
     store.get = (key) => (++reads === 1 ? read.promise : get(key));
 
-    const pending = preview.handle(save("64000"));
+    const pending = preview.handle(buttonValues(edit, "Save", "64000"));
     for (const values of [
       { ...other, model: ["second"] },
       { ...other, agent: ["other"] },
@@ -663,15 +667,18 @@ test("a failed settings read leaves the next correction free to refresh", async 
   await preview.suspend(request, ["one"], () =>
     assert.fail("unexpected resume"),
   );
-  await preview.edit();
+  const edit = await preview.edit();
   const get = store.get;
   store.get = async () => {
     throw new Error("read failed");
   };
-  await assert.rejects(preview.handle(save("64000")), /read failed/);
+  await assert.rejects(
+    preview.handle(buttonValues(edit, "Save", "64000")),
+    /read failed/,
+  );
   store.get = get;
   await store.set(key, 48_000);
-  const correction = await preview.handle(save("999"));
+  const correction = await preview.handle(buttonValues(edit, "Save", "999"));
   assert.equal(correction.resumed, false);
   assert.equal(correction.state.view.attempted.value, "999");
   assert.equal(correction.state.saved.tokens, 48_000);
@@ -686,7 +693,7 @@ test("a preview submits the values it checked before the settings read", async (
   const read = Promise.withResolvers();
   const get = store.get;
   store.get = () => read.promise;
-  const values = save("64000");
+  const values = buttonValues(edit, "Save", "64000");
   const active = {
     ...request,
     phase: "mid-session",
@@ -725,9 +732,7 @@ for (const action of ["Cancel", "Save"]) {
     store.get = ({ model }) =>
       model === key.model ? first.promise : second.promise;
 
-    const submitting = preview.handle(
-      action === "Cancel" ? buttonValues(edit, action) : save("64000"),
-    );
+    const submitting = preview.handle(buttonValues(edit, action, "64000"));
     const opening = preview.suspend(secondRequest, ["two"], (value) =>
       resumed.push(value),
     );
@@ -764,9 +769,7 @@ for (const action of ["Save", "Not sure"]) {
     const read = Promise.withResolvers();
     const get = store.get;
     store.get = () => read.promise;
-    const pending = preview.handle(
-      action === "Save" ? save("64000") : buttonValues(edit, action),
-    );
+    const pending = preview.handle(buttonValues(edit, action, "64000"));
     const cancelling = preview.handle(buttonValues(edit, "Cancel"));
     await started.promise;
     store.get = get;
@@ -798,7 +801,7 @@ test("a failed Cancel callback allows retry without reviving a pending Save", as
   const edit = await preview.edit();
   const read = Promise.withResolvers();
   store.get = () => read.promise;
-  const pending = preview.handle(save("64000"));
+  const pending = preview.handle(buttonValues(edit, "Save", "64000"));
   await assert.rejects(preview.cancel(), /preview unavailable/);
   read.resolve({ state: "set", tokens: 48_000 });
   assert.equal(await pending, null);
@@ -855,7 +858,7 @@ for (const action of ["Save", "Not sure"]) {
       flow,
       key,
       state,
-      values: action === "Save" ? save("64000") : buttonValues(edit, action),
+      values: buttonValues(edit, action, "64000"),
     });
     await writing.promise;
     const cancelled = await handleContextPromptEdit({
@@ -906,7 +909,8 @@ test("Cancel cannot resume a preview once its Save has started writing", async (
   const preview = createContextPromptReturnToPreview(store);
   const resumed = [];
   await preview.suspend(request, ["one"], (value) => resumed.push(value));
-  const cancel = buttonValues(await preview.edit(), "Cancel");
+  const edit = await preview.edit();
+  const cancel = buttonValues(edit, "Cancel");
   const writing = Promise.withResolvers();
   const finish = Promise.withResolvers();
   const set = store.set;
@@ -915,7 +919,7 @@ test("Cancel cannot resume a preview once its Save has started writing", async (
     await finish.promise;
     return set(...args);
   };
-  const saving = preview.handle(save("64000"));
+  const saving = preview.handle(buttonValues(edit, "Save", "64000"));
   await writing.promise;
   const lateCancel = await preview.handle(cancel);
   finish.resolve();
@@ -955,7 +959,7 @@ test("cancelling a preview edit directly discards its draft without reading sett
     resumed = state;
   });
   const edit = await preview.edit();
-  await preview.handle(save("999"));
+  await preview.handle(buttonValues(edit, "Save", "999"));
   file.read = async () => {
     throw new Error("read failed");
   };
@@ -1002,3 +1006,410 @@ for (const operation of ["open", "edit", "refresh after save"]) {
     assert.deepEqual(resumed, [{ selectedItemIds: ["two"], state }]);
   });
 }
+
+function loadRequest(freeSpace = null) {
+  return {
+    ...request,
+    phase: "mid-session",
+    report: { totalWindow: null, freeSpace },
+    change: {
+      type: "load",
+      items: [{ id: "one", kind: "skill", tokens: 2_400 }],
+    },
+  };
+}
+
+function assertMeasured(state) {
+  assert.equal(state.freeSpaceLabel, "Free space: 7000 tokens");
+  assert.equal(state.estimate, false);
+  assert.equal(state.scoreInput.freeContext, 7_000);
+  const score = calculateLoadScore(state.scoreInput);
+  assert.equal(score.display, "86.2");
+  assert.equal(score.level, "strong-warning");
+}
+
+for (const label of ["Save", "Not sure"]) {
+  test(`a cancelled selection's ${label} cannot replace the next draft or its pending Save`, async () => {
+    const { store, file } = setup();
+    await store.set(key, 32_000);
+    const preview = createContextPromptReturnToPreview(store);
+    await preview.suspend(request, ["one"], () => {});
+    const first = await preview.edit();
+    const delayed = buttonValues(first, label, "48000");
+    const cancel = buttonValues(first, "Cancel");
+    assert.equal((await preview.handle(cancel)).resumed, true);
+
+    const resumed = [];
+    await preview.suspend(request, ["two"], (value) => resumed.push(value));
+    const edit = await preview.edit();
+    const draft = await preview.handle(buttonValues(edit, "Save", "999"));
+    const current = buttonValues(edit, "Cancel");
+    const get = store.get;
+    let reads = 0;
+    store.get = (pair) => {
+      reads++;
+      return get(pair);
+    };
+    for (const values of [
+      delayed,
+      { ...delayed, editId: undefined },
+      { ...delayed, editId: [] },
+      { ...delayed, editId: [...current.editId, ...current.editId] },
+    ]) {
+      const result = await preview.handle(values);
+      assert.equal(result.resumed, false);
+      assert.match(result.state.problem, /edit/i);
+      assert.deepEqual(result.state.view.attempted, draft.state.view.attempted);
+      assert.deepEqual(buttonValues(result.state, "Cancel"), current);
+    }
+    assert.deepEqual(delayed.editId, cancel.editId);
+    assert.notDeepEqual(current.editId, cancel.editId);
+    assert.equal(reads, 0);
+    assert.equal(file.writes, 1);
+    assert.deepEqual(resumed, []);
+
+    const read = Promise.withResolvers();
+    store.get = (pair) => (++reads === 1 ? read.promise : get(pair));
+    const saving = preview.handle(buttonValues(edit, "Save", "64000"));
+    const rejected = await preview.handle(delayed);
+    store.get = get;
+    read.resolve(edit.saved);
+    const result = await saving;
+    assert.equal(rejected.resumed, false);
+    assert.equal(reads, 1);
+    assert.equal(result.resumed, true);
+    assert.equal((await store.get(key)).tokens, 64_000);
+    assert.equal(file.writes, 2);
+    assert.deepEqual(resumed, [
+      { selectedItemIds: ["two"], state: result.state },
+    ]);
+  });
+
+  test(`keyboard ${label} carries the displayed edit ID across a same-pair reopen`, async () => {
+    const { store, flow, file } = setup();
+    await store.skip(key);
+    const keyboard = createPiContextPromptKeyboard(flow);
+    const first = await keyboard.edit(request);
+    const delayed = buttonValues(first.prompt, label, "48000");
+    flow.dismiss();
+    const active = await flow.edit();
+    const result =
+      label === "Save"
+        ? await keyboard.save("48000")
+        : await keyboard.notSure();
+    assert.match(result.prompt.problem, /edit/i);
+    assert.deepEqual(
+      buttonValues(result.prompt, "Cancel"),
+      buttonValues(active, "Cancel"),
+    );
+    assert.ok((await flow.handle(delayed)).problem);
+    assert.equal(file.writes, 1);
+    assert.deepEqual(await store.get(key), { state: "skipped" });
+  });
+}
+
+for (const form of ["another model", "an old edit"]) {
+  test(`rejecting a form for ${form} refreshes both the error and direct resume`, async () => {
+    const { store, file } = setup();
+    await store.set(key, 32_000);
+    const preview = createContextPromptReturnToPreview(store);
+    const resumed = [];
+    await preview.suspend(loadRequest(), ["one"], (value) =>
+      resumed.push(value),
+    );
+    const old = buttonValues(await preview.edit(), "Cancel");
+    const edit = await preview.edit();
+    const draft = await preview.handle(buttonValues(edit, "Save", "999"));
+    const wrong = { ...buttonValues(edit, "Save", "48000"), model: ["second"] };
+    await store.set(key, 48_000);
+    const latest = loadRequest(7_000);
+    const rejected = await preview.handle(
+      form === "another model" ? wrong : old,
+      latest,
+    );
+    latest.report.freeSpace = 0;
+    latest.change.items[0].tokens = 1;
+    assert.equal(rejected.resumed, false);
+    assert.ok(rejected.state.problem);
+    assert.deepEqual(resumed, []);
+    assert.equal(await preview.resume(), true);
+    assert.equal(resumed.length, 1);
+    for (const state of [rejected.state, resumed[0].state]) {
+      assertMeasured(state);
+      assert.deepEqual(state.saved, edit.saved);
+      assert.deepEqual(state.view.attempted, draft.state.view.attempted);
+      assert.deepEqual(
+        buttonValues(state, "Cancel"),
+        buttonValues(edit, "Cancel"),
+      );
+    }
+    assert.equal(file.writes, 2);
+  });
+}
+
+for (const target of ["standalone", "preview"]) {
+  for (const outcome of ["fails", "succeeds"]) {
+    test(`a refused Cancel keeps its report when a ${target} Save ${outcome}`, async () => {
+      const { store, flow, file } = setup();
+      await store.set(key, 32_000);
+      const resumed = [];
+      const preview =
+        target === "preview" ? createContextPromptReturnToPreview(store) : null;
+      const editor = preview ?? flow;
+      if (preview)
+        await preview.suspend(loadRequest(), ["one"], (value) =>
+          resumed.push(value),
+        );
+      const edit = await editor.edit(loadRequest());
+      assert.equal(edit.freeSpaceLabel, "Free space: 29600 tokens (estimate)");
+      const writing = Promise.withResolvers();
+      const finish = Promise.withResolvers();
+      const replace = file.replace;
+      file.replace = async (text) => {
+        writing.resolve();
+        await finish.promise;
+        return replace.call(file, text);
+      };
+      file.fail = outcome === "fails";
+      const saving = editor.handle(buttonValues(edit, "Save", "64000"));
+      await writing.promise;
+      const cancel = buttonValues(edit, "Cancel");
+      const latest = loadRequest(7_000);
+      const refused = await editor.handle(cancel, latest);
+      latest.report.freeSpace = 0;
+      latest.change.items[0].tokens = 1;
+      if (preview) assert.equal(refused, null);
+      else assert.match(refused.problem, /already being saved/);
+      assert.deepEqual(resumed, []);
+      finish.resolve();
+      const result = await saving;
+      const state = preview ? result.state : result;
+      assertMeasured(state);
+      if (file.fail) {
+        assert.ok(state.problem);
+        assert.equal(state.view.attempted.status, "save unconfirmed");
+        assert.deepEqual(resumed, []);
+        const retry = await editor.handle(cancel);
+        const cancelled = preview ? retry.state : retry;
+        assertMeasured(cancelled);
+        assert.equal(cancelled.cancelled, true);
+        assert.deepEqual(cancelled.saved, edit.saved);
+      } else {
+        assert.equal(state.problem, null);
+        assert.equal(state.saved.tokens, 64_000);
+      }
+      if (preview) {
+        assert.equal(resumed.length, 1);
+        assertMeasured(resumed[0].state);
+      }
+      assert.equal(file.writes, 2);
+    });
+  }
+}
+
+test("a direct cancellation during the refresh after Not sure keeps the newest report", async () => {
+  const { store, file } = setup();
+  await store.set(key, 32_000);
+  const preview = createContextPromptReturnToPreview(store);
+  const resumed = [];
+  await preview.suspend(loadRequest(), ["one"], (value) => resumed.push(value));
+  const edit = await preview.edit();
+  const refreshing = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const get = store.get;
+  let reads = 0;
+  store.get = async (pair) => {
+    if (++reads === 2) {
+      refreshing.resolve();
+      await finish.promise;
+    }
+    return get(pair);
+  };
+  const saving = preview.handle(buttonValues(edit, "Not sure"));
+  await refreshing.promise;
+  assert.equal(await preview.cancel(loadRequest(8_000)), false);
+  assert.equal(await preview.cancel(loadRequest(7_000)), false);
+  assert.equal(await preview.resume(), false);
+  finish.resolve();
+  const result = await saving;
+  assert.equal(result.resumed, true);
+  assert.deepEqual(result.state.saved, { state: "skipped" });
+  assertMeasured(result.state);
+  assert.deepEqual(resumed, [
+    { selectedItemIds: ["one"], state: result.state },
+  ]);
+  assert.equal(file.writes, 2);
+  assert.equal(reads, 2);
+});
+
+test("dismissing the first question closes it until open or edit", async () => {
+  const { store, flow, file } = setup();
+  const initial = await flow.open(request);
+  const saveForm = buttonValues(initial, "Save", "64000");
+  const skipForm = buttonValues(initial, "Not sure");
+  assert.equal(saveForm.editId, undefined);
+  assert.equal(skipForm.editId, undefined);
+  const dismissed = flow.dismiss();
+  assert.equal(dismissed.cancelled, true);
+  assert.equal(dismissed.view, null);
+  assert.equal(dismissed.shouldPrompt, false);
+  for (const values of [saveForm, skipForm]) {
+    const rejected = await flow.handle(values);
+    assert.match(rejected.problem, /no context size prompt/i);
+    assert.equal(rejected.view, null);
+  }
+  assert.equal(file.writes, 0);
+  assert.deepEqual(await store.get(key), { state: "unasked" });
+  assert.deepEqual(await flow.open(request), initial);
+  flow.dismiss();
+  const edit = await flow.edit();
+  const saved = await flow.handle(buttonValues(edit, "Save", "64000"));
+  assert.equal(saved.saved.tokens, 64_000);
+  assert.equal(file.writes, 1);
+});
+
+test("a failed first dismissal callback can retry without accepting a late answer", async () => {
+  const { store, file } = setup();
+  const preview = createContextPromptReturnToPreview(store);
+  const attempts = [];
+  const initial = await preview.suspend(loadRequest(), ["one"], (value) => {
+    attempts.push(value);
+    if (attempts.length === 1) throw new Error("preview unavailable");
+  });
+  await assert.rejects(preview.cancel(), /preview unavailable/);
+  const late = await preview.handle(
+    buttonValues(initial, "Save", "64000"),
+    loadRequest(7_000),
+  );
+  assert.equal(late.resumed, false);
+  assert.ok(late.state.problem);
+  assert.equal(late.state.view, null);
+  assert.equal(attempts.length, 1);
+  assert.equal(await preview.resume(), true);
+  assert.equal(attempts.length, 2);
+  for (const { state } of attempts) {
+    assert.equal(state.cancelled, true);
+    assert.equal(state.view, null);
+    assert.equal(state.problem, null);
+    assert.deepEqual(state.saved, { state: "unasked" });
+  }
+  assertMeasured(attempts[1].state);
+  assert.equal(file.writes, 0);
+  assert.deepEqual(await store.get(key), { state: "unasked" });
+});
+
+test("a new total window on a rejected form cannot interrupt the first answer", async () => {
+  const { store, file } = setup();
+  const preview = createContextPromptReturnToPreview(store);
+  const resumed = [];
+  const initial = await preview.suspend(loadRequest(), ["one"], (value) =>
+    resumed.push(value),
+  );
+  const read = Promise.withResolvers();
+  const get = store.get;
+  store.get = () => read.promise;
+  const firstSave = buttonValues(initial, "Save", "64000");
+  const pending = preview.handle(firstSave);
+  store.get = get;
+  const latest = loadRequest(7_000);
+  latest.report.totalWindow = 96_000;
+  const refused = await preview.handle(
+    { ...firstSave, model: ["other"] },
+    latest,
+  );
+  read.resolve(initial.saved);
+  const result = await pending;
+  assert.equal(refused.resumed, false);
+  assertMeasured(refused.state);
+  assert.equal(result.resumed, true);
+  assertMeasured(result.state);
+  assert.deepEqual(result.state.saved, { state: "set", tokens: 64_000 });
+  assert.deepEqual(resumed, [
+    { selectedItemIds: ["one"], state: result.state },
+  ]);
+  assert.equal(file.writes, 1);
+});
+
+test("a rejected form during an edit read keeps the latest report when editing starts", async () => {
+  const { store, file } = setup();
+  await store.set(key, 32_000);
+  const preview = createContextPromptReturnToPreview(store);
+  const resumed = [];
+  const initial = await preview.suspend(loadRequest(), ["one"], (value) =>
+    resumed.push(value),
+  );
+  const read = Promise.withResolvers();
+  store.get = () => read.promise;
+  const pending = preview.edit();
+  const refused = await preview.handle(save("48000"), loadRequest(7_000));
+  read.resolve(initial.saved);
+  const edit = await pending;
+  assert.equal(refused.resumed, false);
+  assertMeasured(refused.state);
+  assertMeasured(edit);
+  assert.equal(await preview.cancel(), true);
+  assertMeasured(resumed[0].state);
+  assert.equal(file.writes, 1);
+});
+
+for (const action of ["save", "notSure"]) {
+  test(`a queued keyboard ${action} cannot answer an edit that is still opening`, async () => {
+    const { store, flow, file } = setup();
+    await store.set(key, 32_000);
+    const keyboard = createPiContextPromptKeyboard(flow);
+    await keyboard.edit(request);
+    keyboard.close();
+    const opening = keyboard.edit();
+    const delayed = keyboard[action]("48000");
+    const edit = await opening;
+    const after = await delayed;
+    assert.deepEqual(after, edit);
+    assert.equal(file.writes, 1);
+  });
+}
+
+test("a keyboard first answer cannot overwrite the draft of a newly opened edit", async () => {
+  const { store, flow, file } = setup();
+  const keyboard = createPiContextPromptKeyboard(flow);
+  await keyboard.open(request);
+  await store.set(key, 32_000);
+  const edit = await flow.edit();
+  await flow.handle(buttonValues(edit, "Save", "999"));
+  const result = await keyboard.save("48000");
+  assert.match(result.prompt.problem, /edit/i);
+  assert.equal(result.view.tokens, "999");
+  assert.equal(file.writes, 1);
+  assert.deepEqual(await store.get(key), edit.saved);
+});
+
+test("a queued keyboard correction can still save the same edit", async () => {
+  const { store, flow, file } = setup();
+  await store.set(key, 32_000);
+  const keyboard = createPiContextPromptKeyboard(flow);
+  await keyboard.edit(request);
+  const invalid = keyboard.save("999");
+  const corrected = keyboard.save("48000");
+  assert.ok((await invalid).prompt.problem);
+  assert.equal((await corrected).prompt.problem, null);
+  assert.equal((await store.get(key)).tokens, 48_000);
+  assert.equal(file.writes, 2);
+});
+
+test("a first question stays answerable without an edit ID after a correction", async () => {
+  const { store, file } = setup();
+  const preview = createContextPromptReturnToPreview(store);
+  const resumed = [];
+  const first = await preview.suspend(request, ["one"], (value) =>
+    resumed.push(value),
+  );
+  const correction = await preview.handle(buttonValues(first, "Save", "999"));
+  assert.ok(correction.state.problem);
+  assert.equal(correction.state.shouldPrompt, true);
+  const skip = buttonValues(correction.state, "Not sure");
+  assert.equal(skip.editId, undefined);
+  const result = await preview.handle(skip);
+  assert.equal(result.resumed, true);
+  assert.deepEqual(result.state.saved, { state: "skipped" });
+  assert.equal(file.writes, 1);
+  assert.equal(resumed.length, 1);
+});

@@ -20,6 +20,7 @@ export type ContextSizeDraft = {
 
 export type ContextSizeView = PickerView & {
   attempted?: ContextSizeDraft;
+  editId?: string;
 };
 
 function draftStatus(
@@ -51,7 +52,11 @@ export function contextSizeView(
     currentValue ??
     draft?.value ??
     (saved.state === "set" ? String(saved.tokens) : "");
-  const pair = { agent: key.agent, model: key.model };
+  const fields = {
+    agent: key.agent,
+    model: key.model,
+    ...(editId === undefined ? {} : { editId }),
+  };
   const body = [
     el("p", {}, "Tell Tool Belts the context size for this agent and model."),
     ...(saved.state === "skipped"
@@ -83,7 +88,7 @@ export function contextSizeView(
         ]),
     actionForm(
       "save-context-size",
-      pair,
+      fields,
       el(
         "label",
         { for: "context-size" },
@@ -112,7 +117,7 @@ export function contextSizeView(
     ),
     actionForm(
       "skip-context-size",
-      pair,
+      fields,
       el("button", { type: "submit" }, "Not sure"),
     ),
   ];
@@ -120,13 +125,14 @@ export function contextSizeView(
     body.push(
       actionForm(
         "cancel-context-size",
-        { ...pair, editId },
+        fields,
         el("button", { type: "submit" }, "Cancel"),
       ),
     );
   }
   return {
     title: "Set context size",
+    ...(editId === undefined ? {} : { editId }),
     ...(draft === undefined ? {} : { attempted: { ...draft } }),
     body,
     announcement: problem ?? null,

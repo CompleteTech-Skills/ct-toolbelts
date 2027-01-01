@@ -62,13 +62,16 @@ export type ContextPromptState = {
 export type ContextPromptFlow = {
   open(request: ContextPromptRequest): Promise<ContextPromptState>;
   edit(request?: ContextPromptRequest): Promise<ContextPromptState>;
+  /** Recompute the displayed state without reading settings or starting an edit. */
+  refresh(request: ContextPromptRequest): ContextPromptState;
   /** Dismiss the preview without submitting an answer, including the first question. */
   dismiss(latestRequest?: ContextPromptRequest): ContextPromptState;
-  /** Check tokens too if a new submission would displace a pending read. */
+  /** Require the displayed form's ID and check tokens before displacing a pending read. */
   validate(
     values: ActionValues,
     checkTokens?: boolean,
   ): ContextPromptState | null;
+  /** Direct callers may omit the edit ID. Adapters validate displayed forms first. */
   handle(
     values: ActionValues,
     latestRequest?: ContextPromptRequest,
@@ -157,6 +160,16 @@ export function contextSizeAction(values: ActionValues): string | undefined {
   return singleValue(values, "action");
 }
 
+function matchesEdit(
+  values: ActionValues,
+  editId: string | undefined,
+  requireId: boolean,
+): boolean {
+  if (!Object.hasOwn(values, "editId"))
+    return editId === undefined || !requireId;
+  return editId !== undefined && singleValue(values, "editId") === editId;
+}
+
 function readSave(values: ActionValues) {
   const attempted = singleValue(values, "tokens") ?? "";
   return { attempted, ...readContextSize({ tokens: [attempted] }) };
@@ -181,24 +194,23 @@ type Prompt = {
   request: ContextPromptRequest;
   saved: ContextSizeAnswer;
   editId?: string;
-  draft?: ContextSizeDraft;
+  correction?: { problem: string; draft?: ContextSizeDraft };
+  status: "open" | "closed" | "dismissed";
   writing: boolean;
 };
 
 function buildState(
-  { request, saved, editId, draft }: Prompt,
-  problem: string | null = null,
+  { request, saved, editId, correction, status }: Prompt,
+  problem: string | null = correction?.problem ?? null,
 ): ContextPromptState {
   const key = copyKey(request.key);
   const report = copyReport(request.report);
   const answer = copyAnswer(saved);
   const userSetting = answer.state === "set" ? answer.tokens : null;
   const chosen = chooseContextSize(report.totalWindow, answer);
-  const shouldPrompt = shouldAskContextSize(
-    report.totalWindow,
-    answer,
-    request.personPresent,
-  );
+  const shouldPrompt =
+    status === "open" &&
+    shouldAskContextSize(report.totalWindow, answer, request.personPresent);
   const context = buildContext(request, userSetting);
   const estimate = context.available.estimate;
   let freeSpaceTokens =
@@ -222,17 +234,17 @@ function buildState(
       Number.isFinite(remaining) && remaining >= 0 ? remaining : null;
   }
   const freeSpaceLabel = freeSpaceText(freeSpaceTokens, estimate);
-  const showView = editId !== undefined || shouldPrompt;
-  const view = showView
-    ? contextSizeView(
-        key,
-        answer,
-        problem ?? undefined,
-        draft,
-        undefined,
-        editId,
-      )
-    : null;
+  const view =
+    status === "open"
+      ? contextSizeView(
+          key,
+          answer,
+          problem ?? undefined,
+          correction?.draft,
+          undefined,
+          editId,
+        )
+      : null;
 
   return {
     key,
@@ -247,6 +259,7 @@ function buildState(
     freeSpaceLabel,
     view,
     problem,
+    ...(status === "dismissed" && problem === null ? { cancelled: true } : {}),
   };
 }
 
@@ -267,13 +280,27 @@ export function createContextPromptFlow(
     const id = ++promptId;
     const request = copyContextPromptRequest(source);
     const saved = await store.get(request.key);
-    const prompt = { request, saved, editId, writing: false };
+    // A report can change the available space while the displayed form
+    // is being submitted. Only a new activation can reopen a closed form.
+    const show =
+      editId !== undefined ||
+      shouldAskContextSize(
+        request.report.totalWindow,
+        saved,
+        request.personPresent,
+      );
+    const prompt: Prompt = {
+      request,
+      saved,
+      editId,
+      writing: false,
+      status: show ? "open" : "closed",
+    };
     if (id === promptId) current = prompt;
     return buildState(prompt);
   }
 
   function updateRequest(prompt: Prompt, latestRequest?: ContextPromptRequest) {
-    if (prompt.writing) return saving;
     if (latestRequest && !matchesKey(prompt.request.key, latestRequest.key)) {
       return wrongPair;
     }
@@ -285,9 +312,11 @@ export function createContextPromptFlow(
     const prompt = requireCurrent();
     const problem = updateRequest(prompt, latestRequest);
     if (problem) return buildState(prompt, problem);
+    if (prompt.writing) return buildState(prompt, saving);
+    prompt.status = "dismissed";
     prompt.editId = undefined;
-    prompt.draft = undefined;
-    return { ...buildState(prompt), cancelled: true };
+    prompt.correction = undefined;
+    return buildState(prompt);
   }
 
   async function write(
@@ -295,8 +324,11 @@ export function createContextPromptFlow(
     size?: ReturnType<typeof readSave>,
   ): Promise<ContextPromptState> {
     if (size && !size.ok) {
-      prompt.draft = { value: size.attempted, status: "unsaved" };
-      return buildState(prompt, size.message);
+      prompt.correction = {
+        problem: size.message,
+        draft: { value: size.attempted, status: "unsaved" },
+      };
+      return buildState(prompt);
     }
     const answer: ContextSizeAnswer = size
       ? { state: "set", tokens: size.tokens }
@@ -308,21 +340,26 @@ export function createContextPromptFlow(
       if (answer.state === "skipped") await store.skip(prompt.request.key);
       else await store.set(prompt.request.key, answer.tokens);
     } catch {
-      prompt.draft = size
-        ? { value: size.attempted, status: "save unconfirmed" }
-        : undefined;
-      return buildState(prompt, saveError(size?.attempted));
+      prompt.correction = {
+        problem: saveError(size?.attempted),
+        draft: size
+          ? { value: size.attempted, status: "save unconfirmed" }
+          : undefined,
+      };
+      return buildState(prompt);
     } finally {
       prompt.writing = false;
     }
     prompt.saved = answer;
+    prompt.status = "closed";
     prompt.editId = undefined;
-    prompt.draft = undefined;
+    prompt.correction = undefined;
     return buildState(prompt);
   }
 
   function checkSubmission(
     values: ActionValues,
+    source: "form" | "direct",
     latestRequest?: ContextPromptRequest,
     checkTokens = false,
   ): ContextPromptState | null {
@@ -331,22 +368,14 @@ export function createContextPromptFlow(
     function invalid(message: string) {
       return buildState(prompt, message);
     }
-    if (
-      editId === undefined &&
-      !shouldAskContextSize(
-        request.report.totalWindow,
-        saved,
-        request.personPresent,
-      )
-    ) {
+    // Even a rejected submission can carry a matching capacity report.
+    const requestProblem = updateRequest(prompt, latestRequest);
+    if (prompt.status !== "open") {
       return invalid(
         "No context size prompt is open for this agent and model.",
       );
     }
 
-    // Check the displayed prompt first, then keep a matching report even
-    // when the submitted form belongs to a different edit.
-    const requestProblem = updateRequest(prompt, latestRequest);
     const action = contextSizeAction(values);
     if (
       action !== "save-context-size" &&
@@ -363,15 +392,15 @@ export function createContextPromptFlow(
     ) {
       return invalid(wrongPair);
     }
+    const cancel = action === "cancel-context-size";
     if (
-      action === "cancel-context-size" &&
-      (editId === undefined ||
-        saved.state === "unasked" ||
-        singleValue(values, "editId") !== editId)
+      (cancel && (editId === undefined || saved.state === "unasked")) ||
+      !matchesEdit(values, editId, source === "form" || cancel)
     ) {
-      return invalid("This Cancel button does not match the current edit.");
+      return invalid("This answer does not match the current edit.");
     }
     if (requestProblem) return invalid(requestProblem);
+    if (prompt.writing) return invalid(saving);
     // Ordinary corrections refresh the saved answer before showing the draft.
     if (checkTokens && action === "save-context-size") {
       const size = readSave(values);
@@ -382,8 +411,13 @@ export function createContextPromptFlow(
 
   return {
     dismiss,
+    refresh(request) {
+      const prompt = requireCurrent();
+      const problem = updateRequest(prompt, request);
+      return problem ? buildState(prompt, problem) : buildState(prompt);
+    },
     validate(values, checkTokens) {
-      return checkSubmission(values, undefined, checkTokens);
+      return checkSubmission(values, "form", undefined, checkTokens);
     },
     open(request) {
       return activate(request);
@@ -392,15 +426,15 @@ export function createContextPromptFlow(
       return activate(request ?? requireCurrent().request, randomUUID());
     },
     async handle(values, latestRequest, refreshedAnswer) {
-      const problem = checkSubmission(values, latestRequest);
+      const problem = checkSubmission(values, "direct", latestRequest);
       if (problem) return problem;
       const action = contextSizeAction(values);
       if (action === "cancel-context-size") return dismiss();
 
       const prompt = requireCurrent();
       if (refreshedAnswer) prompt.saved = copyAnswer(refreshedAnswer);
-      if (latestRequest || refreshedAnswer) {
-        // A refresh continues this edit, including any correction.
+      if (prompt.saved.state !== "unasked") {
+        // A refresh can discover a saved answer behind a first question.
         prompt.editId ??= randomUUID();
       }
       return write(
