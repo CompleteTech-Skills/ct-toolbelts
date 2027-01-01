@@ -1,0 +1,149 @@
+/** Reconcile proposed server requests across independent local import reviews. */
+
+import {
+  planServerOffers,
+  type KnownServer,
+  type OfferServer,
+  type ServerOffer,
+  type ServerPlan,
+} from "../../core/src/missing-server-offer.ts";
+
+export type ParallelServerImportReview = {
+  /** Stable identity for the file review; decisions are deliberately not accepted here. */
+  readonly reviewId: string;
+  readonly items: readonly OfferServer[];
+};
+
+export type ParallelServerImportEntry = {
+  readonly position: number;
+  readonly server: string;
+  readonly tools: readonly string[];
+  readonly status: "present" | "offer" | "blocked";
+  readonly offer?: ServerOffer;
+  readonly reason?: ServerPlan["blocked"][number]["reason"];
+};
+
+export type ParallelServerImportComparison = {
+  readonly left: { readonly reviewId: string; readonly position: number };
+  readonly right: { readonly reviewId: string; readonly position: number };
+  readonly relation:
+    "identical-request" | "same-name-different-origin" | "disjoint-requests";
+  readonly leftTools: readonly string[];
+  readonly rightTools: readonly string[];
+};
+
+export type ParallelServerImportReviewResult = {
+  readonly reviewId: string;
+  readonly plan: ServerPlan;
+  readonly entries: readonly ParallelServerImportEntry[];
+};
+
+export type ParallelServerImportResult = {
+  readonly reviews: readonly ParallelServerImportReviewResult[];
+  readonly comparisons: readonly ParallelServerImportComparison[];
+};
+
+function requestIdentity(item: OfferServer): string | undefined {
+  if (item.package !== undefined) return `package:${item.package}`;
+  if (item.url !== undefined) {
+    try {
+      return `url:${new URL(item.url).href}`;
+    } catch {
+      return `url:${item.url}`;
+    }
+  }
+  return undefined;
+}
+
+function planReview(
+  review: ParallelServerImportReview,
+  known: readonly KnownServer[],
+): ParallelServerImportReviewResult {
+  const plan = planServerOffers(review.items, known);
+  const offers = [...plan.offers];
+  const blocked = [...plan.blocked];
+  const present = [...plan.present];
+  const entries = review.items.map((item, index): ParallelServerImportEntry => {
+    const offerIndex = offers.findIndex(
+      (offer) => offer.server === item.server,
+    );
+    if (offerIndex >= 0) {
+      const [offer] = offers.splice(offerIndex, 1);
+      return {
+        position: index + 1,
+        server: item.server,
+        tools: item.tools.map((tool) => tool.name),
+        status: "offer",
+        offer,
+      };
+    }
+    const blockedIndex = blocked.findIndex(
+      (entry) => entry.server === item.server,
+    );
+    if (blockedIndex >= 0) {
+      const [entry] = blocked.splice(blockedIndex, 1);
+      return {
+        position: index + 1,
+        server: item.server,
+        tools: item.tools.map((tool) => tool.name),
+        status: "blocked",
+        reason: entry.reason,
+      };
+    }
+    const presentIndex = present.indexOf(item.server);
+    if (presentIndex >= 0) present.splice(presentIndex, 1);
+    return {
+      position: index + 1,
+      server: item.server,
+      tools: item.tools.map((tool) => tool.name),
+      status: "present",
+    };
+  });
+  return { reviewId: review.reviewId, plan, entries };
+}
+
+/**
+ * Plan every open file against the same inventory and compare its original
+ * positions. Re-running with a fresh inventory recomputes all open plans; no
+ * choice from one review can be carried into another.
+ */
+export function reconcileParallelServerImports(
+  reviews: readonly ParallelServerImportReview[],
+  known: readonly KnownServer[],
+): ParallelServerImportResult {
+  const planned = reviews.map((review) => planReview(review, known));
+  const comparisons: ParallelServerImportComparison[] = [];
+
+  for (let leftIndex = 0; leftIndex < planned.length; leftIndex++) {
+    const leftReview = planned[leftIndex];
+    for (
+      let rightIndex = leftIndex + 1;
+      rightIndex < planned.length;
+      rightIndex++
+    ) {
+      const rightReview = planned[rightIndex];
+      const leftItems = reviews[leftIndex].items;
+      const rightItems = reviews[rightIndex].items;
+      for (const left of leftReview.entries) {
+        for (const right of rightReview.entries) {
+          const leftItem = leftItems[left.position - 1];
+          const rightItem = rightItems[right.position - 1];
+          const relation =
+            left.server !== right.server
+              ? "disjoint-requests"
+              : requestIdentity(leftItem) === requestIdentity(rightItem)
+                ? "identical-request"
+                : "same-name-different-origin";
+          comparisons.push({
+            left: { reviewId: leftReview.reviewId, position: left.position },
+            right: { reviewId: rightReview.reviewId, position: right.position },
+            relation,
+            leftTools: left.tools,
+            rightTools: right.tools,
+          });
+        }
+      }
+    }
+  }
+  return { reviews: planned, comparisons };
+}

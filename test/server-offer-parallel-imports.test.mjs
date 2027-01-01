@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { reconcileParallelServerImports } from "../packages/picker/src/server-offer-parallel-imports.ts";
+
+function item(server, packageSpec, ...tools) {
+  return {
+    server,
+    ...(packageSpec === undefined ? {} : { package: packageSpec }),
+    tools: tools.map((name) => ({ name })),
+  };
+}
+
+test("compares two plans on one inventory while retaining each file position and tool subset", () => {
+  const reviews = [
+    {
+      reviewId: "alpha",
+      items: [
+        item("shared", "npm:maps@1.2.3", "lookup", "route"),
+        item("versioned", "npm:maps@1.2.3", "read"),
+        item("local-only", undefined, "local"),
+      ],
+    },
+    {
+      reviewId: "beta",
+      items: [
+        item("shared", "npm:maps@1.2.3", "lookup"),
+        item("versioned", "npm:maps@2.0.0", "write", "publish"),
+        item("other", "npm:other@4.0.0", "inspect"),
+      ],
+    },
+  ];
+
+  const result = reconcileParallelServerImports(reviews, []);
+  assert.deepEqual(
+    result.reviews.map(({ plan }) => plan.offers.length),
+    [2, 3],
+  );
+  assert.deepEqual(
+    result.reviews[0].entries.map(({ position, status }) => [position, status]),
+    [
+      [1, "offer"],
+      [2, "offer"],
+      [3, "blocked"],
+    ],
+  );
+  assert.deepEqual(result.reviews[0].entries[0].tools, ["lookup", "route"]);
+  assert.deepEqual(result.reviews[1].entries[0].tools, ["lookup"]);
+  assert.deepEqual(
+    result.comparisons
+      .filter(({ left }) => left.position === 1)
+      .map(({ right, relation }) => [right.reviewId, right.position, relation]),
+    [
+      ["beta", 1, "identical-request"],
+      ["beta", 2, "disjoint-requests"],
+      ["beta", 3, "disjoint-requests"],
+    ],
+  );
+  assert.equal(
+    result.comparisons.find(
+      ({ left, right }) => left.position === 2 && right.position === 2,
+    ).relation,
+    "same-name-different-origin",
+  );
+  assert.equal(result.reviews[0].entries[2].reason, "no-address");
+});
+
+test("fresh inventory replans both reviews and resolving either review first transfers no choice", () => {
+  const reviews = [
+    { reviewId: "first", items: [item("shared", "npm:maps@1.2.3", "read")] },
+    { reviewId: "second", items: [item("shared", "npm:maps@1.2.3", "write")] },
+  ];
+  const inventory = [{ server: "shared", package: "npm:maps@1.2.3" }];
+  const refreshed = reconcileParallelServerImports(reviews, inventory);
+  assert.deepEqual(
+    refreshed.reviews.map(({ plan }) => plan),
+    [
+      { present: ["shared"], offers: [], blocked: [] },
+      { present: ["shared"], offers: [], blocked: [] },
+    ],
+  );
+  assert.deepEqual(
+    refreshed.reviews.map(({ entries }) => entries[0].status),
+    ["present", "present"],
+  );
+
+  const firstClosed = reconcileParallelServerImports(
+    reviews.slice(1),
+    inventory,
+  );
+  const secondClosed = reconcileParallelServerImports(
+    reviews.slice(0, 1),
+    inventory,
+  );
+  assert.equal(firstClosed.reviews[0].reviewId, "second");
+  assert.equal(secondClosed.reviews[0].reviewId, "first");
+  assert.deepEqual(firstClosed.reviews[0].entries[0].tools, ["write"]);
+  assert.deepEqual(secondClosed.reviews[0].entries[0].tools, ["read"]);
+  assert.equal(Object.hasOwn(refreshed, "choices"), false);
+});
+
+test("a refreshed present destination leaves a conflicting version visible and needing no inherited answer", () => {
+  const result = reconcileParallelServerImports(
+    [
+      { reviewId: "one", items: [item("shared", "npm:maps@1.2.3", "read")] },
+      { reviewId: "two", items: [item("shared", "npm:maps@2.0.0", "write")] },
+    ],
+    [{ server: "shared", package: "npm:maps@1.2.3" }],
+  );
+  assert.equal(result.reviews[0].entries[0].status, "present");
+  assert.equal(result.reviews[1].entries[0].status, "blocked");
+  assert.equal(result.reviews[1].entries[0].reason, "name-in-use");
+  assert.equal(result.reviews[1].plan.offers.length, 0);
+});
