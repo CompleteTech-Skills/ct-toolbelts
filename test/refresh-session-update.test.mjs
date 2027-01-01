@@ -125,6 +125,102 @@ function dialogFor(f, prompt, beltItems = []) {
   });
 }
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+for (const status of ["no-gains", "missing-metadata"]) {
+  test(`opening retries a ${status} result when the session changes during the library read`, async () => {
+    const f = fixture();
+    if (status === "no-gains") f.session = { ...f.session, events: [] };
+    else f.session = { ...f.session, candidates: [] };
+    const entered = deferred();
+    const release = deferred();
+    const get = f.library.get;
+    let reads = 0;
+    f.library.get = async (id) => {
+      if (++reads === 1) {
+        entered.resolve();
+        await release.promise;
+      }
+      return get(id);
+    };
+    let prompts = 0;
+    const pending = dialogFor(f, () => {
+      prompts++;
+      return null;
+    }).present();
+    await entered.promise;
+    f.session = fixture().session;
+    release.resolve();
+
+    const result = await pending;
+    assert.equal(result.status, "cancelled");
+    assert.equal(prompts, 1);
+    assert.ok(reads >= 2);
+  });
+}
+
+for (const status of ["no-gains", "missing-metadata"]) {
+  test(`submission retries a ${status} result when the session changes during the library read`, async () => {
+    const f = fixture();
+    const next = ref("b");
+    const entered = deferred();
+    const release = deferred();
+    const get = f.library.get;
+    let reads = 0;
+    f.library.get = async (id) => {
+      if (++reads === 2) {
+        entered.resolve();
+        await release.promise;
+        f.session =
+          status === "no-gains"
+            ? {
+                ...f.session,
+                events: [itemEvent("load", next)],
+                candidates: [
+                  {
+                    ref: next,
+                    item: skill("newly-added", "skills/newly-added"),
+                  },
+                ],
+              }
+            : {
+                ...f.session,
+                candidates: [
+                  {
+                    ref: next,
+                    item: skill("newly-added", "skills/newly-added"),
+                  },
+                ],
+              };
+      }
+      return get(id);
+    };
+    let prompts = 0;
+    const pending = dialogFor(f, () => {
+      prompts++;
+      if (prompts === 1) return promptChoice("update");
+      return null;
+    }).present();
+    await entered.promise;
+    f.session =
+      status === "no-gains"
+        ? { ...f.session, events: [] }
+        : { ...f.session, events: [itemEvent("load", next)], candidates: [] };
+    release.resolve();
+
+    const result = await pending;
+    assert.equal(result.status, "cancelled");
+    assert.equal(prompts, 2);
+    assert.ok(reads >= 3);
+  });
+}
+
 test("candidate changes are detected when session and offer belt baselines differ", async () => {
   const f = fixture();
   f.session = {

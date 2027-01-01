@@ -97,14 +97,14 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
         events: session.events,
         candidates: session.candidates,
       });
-      if (state.status !== "offered") return state;
-      const currentSession = verifyAfterRead
-        ? await options.getSession()
-        : session;
+      const snapshotAfterRead =
+        verifyAfterRead || state.status !== "offered"
+          ? additionsSnapshot(await options.getSession(), options.beltItems)
+          : snapshot;
       return {
         ...state,
         snapshot,
-        snapshotAfterRead: additionsSnapshot(currentSession, options.beltItems),
+        snapshotAfterRead,
       };
     } catch {
       return {
@@ -118,7 +118,13 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
 
   return {
     async present(): Promise<SessionUpdateDialogResult> {
-      const state = await readOffer();
+      let state = await readOffer();
+      while (
+        "snapshot" in state &&
+        state.snapshot !== state.snapshotAfterRead
+      ) {
+        state = await readOffer();
+      }
       if (state.status === "not-saved") return state;
       if (state.status !== "offered") {
         return { status: state.status, view: null };
@@ -151,7 +157,7 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
 
         let refreshed = await readOffer(true);
         while (
-          refreshed.status === "offered" &&
+          "snapshot" in refreshed &&
           refreshed.snapshot !== refreshed.snapshotAfterRead
         ) {
           refreshed = await readOffer(true);
