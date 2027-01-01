@@ -59,6 +59,10 @@ function formatVersion(version: unknown): string {
   }
 }
 
+function isValidScopeName(scope: unknown): scope is string {
+  return typeof scope === "string" && scope.trim().length > 0;
+}
+
 function readScopes(text: string | undefined): ReadResult {
   const scopes = new Map<string, Map<string, IndexEntry>>();
   try {
@@ -91,11 +95,7 @@ function readScopes(text: string | undefined): ReadResult {
               )
                 continue;
               const candidate = record as { scope?: unknown; entry?: unknown };
-              if (
-                typeof candidate.scope !== "string" ||
-                candidate.scope.length === 0
-              )
-                continue;
+              if (!isValidScopeName(candidate.scope)) continue;
               const entry = checkIndexEntry(candidate.entry);
               if (!entry.mayBeSaved) continue;
               let byId = scopes.get(candidate.scope);
@@ -236,7 +236,7 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
         throw new TypeError("replacement must be an object");
       }
       const { scope, entries } = replacement;
-      if (typeof scope !== "string" || scope.trim().length === 0)
+      if (!isValidScopeName(scope))
         throw new TypeError("scope must be a non-empty string");
       if (seen.has(scope))
         throw new TypeError(`duplicate scope in batch: ${scope}`);
