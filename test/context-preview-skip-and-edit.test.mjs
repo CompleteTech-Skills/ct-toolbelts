@@ -11,6 +11,7 @@ function memoryFile() {
   let failNextReadAfterReplace = false;
   let failReadAfterReplace = false;
   let readGate;
+  const queuedReadGates = [];
   let writeGate;
   return {
     get writes() {
@@ -28,11 +29,15 @@ function memoryFile() {
     set readGate(value) {
       readGate = value;
     },
+    queueReadGate(value) {
+      queuedReadGates.push(value);
+    },
     set writeGate(value) {
       writeGate = value;
     },
     async read() {
-      if (readGate) await readGate;
+      const gate = queuedReadGates.shift() ?? readGate;
+      if (gate) await gate;
       if (failReadAfterReplace) {
         failReadAfterReplace = false;
         throw new Error("synthetic read failure after replace");
@@ -225,6 +230,44 @@ test("refresh during the edit settings read is reconciled before the save", asyn
   });
   assert.equal(result.state.estimate, false);
   assert.deepEqual(result.state.chosen, { tokens: 180_000, estimate: false });
+  assert.equal(resumed.length, 1);
+});
+
+test("a pending suspend read cannot close a newer explicit edit", async () => {
+  const file = memoryFile();
+  const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
+  const resumed = [];
+  const initialRead = deferred();
+  const editRead = deferred();
+  const suspendRefreshRead = deferred();
+  file.queueReadGate(initialRead.promise);
+  file.queueReadGate(editRead.promise);
+  file.queueReadGate(suspendRefreshRead.promise);
+
+  const suspending = controller.suspend(request(), ids, (preview) =>
+    resumed.push(preview),
+  );
+  await Promise.resolve();
+  const report = request({
+    report: { totalWindow: 180_000, freeSpace: 8_000 },
+    phase: "mid-session",
+  });
+  controller.refresh(report);
+  const editing = controller.edit(report);
+  editRead.resolve();
+  const edit = await editing;
+  assert.deepEqual(edit.chosen, { tokens: 180_000, estimate: false });
+
+  initialRead.resolve();
+  await Promise.resolve();
+  suspendRefreshRead.resolve();
+  await suspending;
+  const result = await controller.handle({
+    ...save(64_000),
+    editId: [edit.view.editId],
+  });
+  assert.equal(result.resumed, true);
+  assert.equal(file.writes, 1);
   assert.equal(resumed.length, 1);
 });
 

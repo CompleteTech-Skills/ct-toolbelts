@@ -98,7 +98,7 @@ export function createContextPreviewSkipAndEdit(
       if (preview === current) {
         if (current.request !== request) await flow.open(current.request);
       }
-      if (preview === current) {
+      if (preview === current && current.flow === flow) {
         current.state = flow.refresh(current.request);
         current.promptOpen = current.state.shouldPrompt;
       }
