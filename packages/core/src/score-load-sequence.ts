@@ -78,16 +78,20 @@ function wholeTokenItemValue(item: LoadItem): number | null {
 function scoreWholeTokenSequence(
   input: LoadScoreSequenceInput,
 ): LoadScoreSequence["steps"] | null {
+  const startingItems = input.initial.items;
+  const aggregateCount = input.initial.residentCount ?? 0;
+  const aggregateTokens = input.initial.residentTokens ?? 0;
   if (
-    input.initial.residentTokens !== undefined ||
-    input.initial.residentCount !== undefined
+    !Number.isSafeInteger(aggregateCount) ||
+    aggregateCount < 0 ||
+    !Number.isSafeInteger(aggregateTokens) ||
+    aggregateTokens < 0
   ) {
     return null;
   }
-  const startingItems = input.initial.items;
-  let itemCount = 0;
-  let tokens = 0;
-  let residentTokens = 0;
+  let itemCount = aggregateCount;
+  let tokens = aggregateTokens;
+  let residentTokens = aggregateTokens;
 
   for (const item of startingItems) {
     const itemTokens = wholeTokenItemValue(item);
