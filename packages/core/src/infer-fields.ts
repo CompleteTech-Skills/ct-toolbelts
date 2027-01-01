@@ -565,6 +565,7 @@ export const MAX_USE_CASE_LENGTH = 120;
 /** Maximum number of worked-out useCase labels emitted per entry. */
 export const MAX_INFERRED_USE_CASES = 5;
 
+const USE_CASE_LINE_SEPARATOR_PATTERN = /\r\n|\r|\u0085|\u2028|\u2029/gu;
 const USE_CASE_PATTERN =
   /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+([^.!?\n]+)/giu;
 const NEGATION_BEFORE_PATTERN =
@@ -579,9 +580,10 @@ export function inferUseCasesWithoutCutoff(
   description: string | undefined,
 ): string[] | undefined {
   if (!description) return undefined;
+  const normalized = description.replace(USE_CASE_LINE_SEPARATOR_PATTERN, "\n");
   const result: string[] = [];
-  for (const match of description.matchAll(USE_CASE_PATTERN)) {
-    const before = description.slice(0, match.index).trimEnd();
+  for (const match of normalized.matchAll(USE_CASE_PATTERN)) {
+    const before = normalized.slice(0, match.index).trimEnd();
     if (NEGATION_BEFORE_PATTERN.test(before)) continue;
     const value = (match[1] ?? "").trim();
     if (!value || value.length > MAX_USE_CASE_LENGTH) continue;
