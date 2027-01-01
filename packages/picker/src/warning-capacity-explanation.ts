@@ -10,6 +10,8 @@ export type WarningCapacityExplanationInput = {
   readonly warning: ScoreWarning;
   readonly score: LoadScore;
   readonly input: LoadScoreInput;
+  /** Adjustment passed to calculateLoadScore for a synthetic listing. */
+  readonly itemCountAdjustment?: -1 | 0;
   readonly usageEstimate?: boolean;
   readonly contextEstimate?: boolean;
   readonly expanded?: boolean;
@@ -37,7 +39,10 @@ function explanationText(input: WarningCapacityExplanationInput): string {
   ];
 
   if (input.input.freeContext !== undefined) {
-    const resident = calculateResidentTokenTotal(input.input);
+    const resident = calculateResidentTokenTotal(
+      input.input,
+      input.itemCountAdjustment,
+    );
     const capacity =
       input.score.contextCapacity ?? input.input.freeContext + resident;
     lines.push(

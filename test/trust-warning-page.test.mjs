@@ -9,6 +9,10 @@ import {
   submitTrustWarningPage,
 } from "../packages/picker/src/trust-warning-page.ts";
 import { TRUST_CHOICE_BACK_ACTION } from "../packages/picker/src/trust-choice-handoff.ts";
+import {
+  APPROVAL_SCOPE_CANCEL_ACTION,
+  APPROVAL_SCOPE_SUBMIT_ACTION,
+} from "../packages/picker/src/approval-scope-form.ts";
 
 function nodes(view) {
   const result = [];
@@ -65,6 +69,15 @@ test("walks a merged listing through source choices with the strong warning on e
     /failed security scan still pauses the item/,
   );
   assert.equal(selected.proposal, null);
+});
+
+test("unreadable submissions remain invalid", () => {
+  const state = trustWarningPage(target());
+
+  for (const values of [null, undefined]) {
+    const result = submitTrustWarningPage(state, values);
+    assert.equal(result.status, "invalid");
+  }
 });
 
 test("missing publisher evidence leaves provider unavailable while skill scope remains selectable", () => {
@@ -137,4 +150,57 @@ test("the approval back action returns to scope review where skill can be chosen
   });
   assert.equal(skill.status, "awaiting-approval");
   assert.equal(skill.state.handoff.selection.scope, "skill");
+});
+
+test("approval submissions with listings stay in the approval handoff", () => {
+  for (const scope of ["skill", "provider"]) {
+    const state = trustWarningPage(target());
+    const approval = submitTrustWarningPage(state, {
+      action: [TRUST_SCOPE_REVIEW_ACTION],
+      reviewId: ["trust-walk-1"],
+      scope: [scope],
+    });
+    assert.equal(approval.status, "awaiting-approval");
+
+    const proposed = submitTrustWarningPage(
+      approval.state,
+      {
+        action: [APPROVAL_SCOPE_SUBMIT_ACTION],
+        reviewId: ["trust-walk-1"],
+        scope: [scope],
+        subjectId: [approval.state.handoff.selection.subjectId],
+        setting: ["one-time"],
+      },
+      approval.state.target,
+      [],
+    );
+    assert.equal(proposed.status, "proposed");
+
+    const cancelled = submitTrustWarningPage(
+      approval.state,
+      {
+        action: [APPROVAL_SCOPE_CANCEL_ACTION],
+        reviewId: ["trust-walk-1"],
+        scope: [scope],
+        subjectId: [approval.state.handoff.selection.subjectId],
+      },
+      approval.state.target,
+      [],
+    );
+    assert.equal(cancelled.status, "cancelled");
+
+    const returned = submitTrustWarningPage(
+      approval.state,
+      {
+        action: [TRUST_CHOICE_BACK_ACTION],
+        reviewId: ["trust-walk-1"],
+        scope: [scope],
+        subjectId: [approval.state.handoff.selection.subjectId],
+      },
+      approval.state.target,
+      [],
+    );
+    assert.equal(returned.status, "review");
+    assert.equal(returned.state.handoff.stage, "review");
+  }
 });
