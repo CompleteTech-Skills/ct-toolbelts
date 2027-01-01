@@ -879,31 +879,72 @@ type Entry = {
 
 function detachedSnapshot(
   value: unknown,
-  copies = new Map<object, unknown>(),
+  copies = new Map<object, object>(),
 ): unknown {
   if (value === null || typeof value !== "object") return value;
   const existing = copies.get(value);
   if (existing !== undefined) return existing;
-  const copy: object = Array.isArray(value)
-    ? []
-    : Object.create(Object.getPrototypeOf(value));
-  copies.set(value, copy);
-  for (const key of Reflect.ownKeys(value)) {
-    if (Array.isArray(value) && key === "length") continue;
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (!descriptor) continue;
-    if ("value" in descriptor)
-      descriptor.value = detachedSnapshot(descriptor.value, copies);
-    Object.defineProperty(copy, key, descriptor);
+  const makeCopy = (source: object): object =>
+    Array.isArray(source) ? [] : Object.create(Object.getPrototypeOf(source));
+  const root = makeCopy(value);
+  copies.set(value, root);
+  const pending: [object, object][] = [[value, root]];
+  while (pending.length > 0) {
+    const [source, target] = pending.pop() as [object, object];
+    for (const key of Reflect.ownKeys(source)) {
+      if (Array.isArray(source) && key === "length") continue;
+      const descriptor = Object.getOwnPropertyDescriptor(source, key);
+      if (!descriptor) continue;
+      if (
+        "value" in descriptor &&
+        descriptor.value !== null &&
+        typeof descriptor.value === "object"
+      ) {
+        const objectValue = descriptor.value as object;
+        let child = copies.get(objectValue);
+        if (child === undefined) {
+          child = makeCopy(objectValue);
+          copies.set(objectValue, child);
+          pending.push([objectValue, child]);
+        }
+        descriptor.value = child;
+      }
+      Object.defineProperty(target, key, descriptor);
+    }
+    if (Array.isArray(source))
+      Object.defineProperty(target, "length", {
+        value: source.length,
+        writable: true,
+        enumerable: false,
+        configurable: false,
+      });
   }
-  if (Array.isArray(value))
-    Object.defineProperty(copy, "length", {
-      value: value.length,
-      writable: true,
-      enumerable: false,
-      configurable: false,
-    });
-  return copy;
+  return root;
+}
+
+const fingerprintFields = [
+  "name",
+  "description",
+  "inputSchema",
+  "outputSchema",
+  "annotations",
+] as const;
+
+function snapshotTools(tools: readonly ApiTool[]): readonly ApiTool[] {
+  const copies = new Map<object, object>();
+  return tools.map(({ server, tool }) => {
+    const selected = Object.create(
+      Object.getPrototypeOf(tool),
+    ) as ToolDefinition;
+    for (const field of fingerprintFields) {
+      const descriptor = Object.getOwnPropertyDescriptor(tool, field);
+      if (!descriptor) continue;
+      if ("value" in descriptor)
+        descriptor.value = detachedSnapshot(descriptor.value, copies);
+      Object.defineProperty(selected, field, descriptor);
+    }
+    return { server, tool: selected };
+  });
 }
 
 export function createToolCodeApi(): {
@@ -930,7 +971,12 @@ export function createToolCodeApi(): {
   };
   return {
     update(tools) {
-      const snapshot = detachedSnapshot(tools) as readonly ApiTool[];
+      let snapshot: readonly ApiTool[];
+      try {
+        snapshot = snapshotTools(tools);
+      } catch (error) {
+        return Promise.reject(error);
+      }
       const operation = updateQueue.then(async () => {
         const keys = new Set<string>();
         for (const item of snapshot) {

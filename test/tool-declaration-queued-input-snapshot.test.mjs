@@ -111,3 +111,25 @@ test("queued updates use detached tool snapshots through failure, collisions, an
   assert.deepEqual(api.list(), []);
   assert.throws(() => api.lookUp("a-b/same-tool"), /is not loaded/);
 });
+
+test("ignored tool properties are not traversed and deep snapshot failures stay asynchronous", async () => {
+  const api = createToolCodeApi();
+  let extra = {};
+  for (let i = 0; i < 12000; i += 1) extra = { nested: extra };
+  const ignored = { ...revision("plain", "value"), extra };
+  const update = api.update([{ server: "s", tool: ignored }]);
+  assert.deepEqual(await update, {
+    created: ["s/same-tool"],
+    removed: [],
+  });
+
+  let annotations = {};
+  for (let i = 0; i < 12000; i += 1) annotations = { nested: annotations };
+  const deep = { ...revision("deep", "value"), annotations };
+  let deepUpdate;
+  assert.doesNotThrow(() => {
+    deepUpdate = api.update([{ server: "s", tool: deep }]);
+  });
+  await assert.rejects(deepUpdate, RangeError);
+  assert.equal(api.list()[0].summary, "plain");
+});
