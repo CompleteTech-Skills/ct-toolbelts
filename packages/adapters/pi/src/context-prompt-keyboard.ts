@@ -52,6 +52,7 @@ export function createPiContextPromptKeyboard(
   let tokens = "";
   let visible = false;
   let generation = 0;
+  let displayedGeneration = 0;
   let pending: Promise<unknown> = Promise.resolve();
 
   function enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -86,12 +87,42 @@ export function createPiContextPromptKeyboard(
     return { prompt: next, visible: false, view: null };
   }
 
+  function submit(
+    action: "save-context-size" | "skip-context-size",
+    value?: string,
+  ) {
+    // Capture the displayed form before joining the queue. An earlier open
+    // or edit can finish before this operation gets to run.
+    const owner = displayedGeneration;
+    const editId = prompt?.view?.editId;
+    return enqueue(async () => {
+      if (prompt === undefined) {
+        throw new Error("Context keyboard must be opened before use");
+      }
+      if (!visible || owner !== displayedGeneration) return current();
+      const started = generation;
+      const values = {
+        action: [action],
+        agent: [prompt.key.agent],
+        model: [prompt.key.model],
+        ...(editId === undefined ? {} : { editId: [editId] }),
+        ...(value === undefined ? {} : { tokens: [value] }),
+      };
+      const next = flow.validate(values) ?? (await flow.handle(values));
+      if (started !== generation) return current();
+      const draft =
+        next.view?.editId === editId ? value : next.view?.attempted?.value;
+      return update(next, next.problem === null ? undefined : draft);
+    });
+  }
+
   return {
     open(request) {
       const started = ++generation;
       return enqueue(async () => {
         const next = await flow.open(request);
         if (started !== generation) return dismissed(next);
+        displayedGeneration = started;
         return update(next);
       });
     },
@@ -100,43 +131,15 @@ export function createPiContextPromptKeyboard(
       return enqueue(async () => {
         const next = await flow.edit(request);
         if (started !== generation) return dismissed(next);
+        displayedGeneration = started;
         return update(next);
       });
     },
     save(value) {
-      return enqueue(async () => {
-        const active = prompt;
-        if (active === undefined) {
-          throw new Error("Context keyboard must be opened before use");
-        }
-        if (!visible) return current();
-        const started = generation;
-        const next = await flow.handle({
-          action: ["save-context-size"],
-          agent: [active.key.agent],
-          model: [active.key.model],
-          tokens: [value],
-        });
-        if (started !== generation) return current();
-        return update(next, next.problem === null ? undefined : value);
-      });
+      return submit("save-context-size", value);
     },
     notSure() {
-      return enqueue(async () => {
-        const active = prompt;
-        if (active === undefined) {
-          throw new Error("Context keyboard must be opened before use");
-        }
-        if (!visible) return current();
-        const started = generation;
-        const next = await flow.handle({
-          action: ["skip-context-size"],
-          agent: [active.key.agent],
-          model: [active.key.model],
-        });
-        if (started !== generation) return current();
-        return update(next);
-      });
+      return submit("skip-context-size");
     },
     close() {
       generation += 1;

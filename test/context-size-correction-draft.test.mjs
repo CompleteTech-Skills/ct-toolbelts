@@ -154,11 +154,15 @@ test("a suspended preview describes the size reread on submission after another 
   await preview.suspend(request, ["one"], () =>
     assert.fail("unexpected resume"),
   );
-  assert.equal(field(await preview.edit()).value, "32000");
+  const edit = await preview.edit();
+  assert.equal(field(edit).value, "32000");
 
   await flow.edit(request);
   await flow.handle(save("64000"));
-  const { state, resumed } = await preview.handle(save("999"));
+  const { state, resumed } = await preview.handle({
+    ...save("999"),
+    editId: [edit.view.editId],
+  });
   assert.equal(resumed, false);
   assert.equal(field(state).value, "999");
   assert.equal(state.freeSpaceLabel, "Free space: 64000 tokens (estimate)");

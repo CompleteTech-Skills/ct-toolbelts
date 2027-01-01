@@ -61,13 +61,14 @@ test("exact boundary lengths: 120 accepted, 121 abstained, whitespace trimmed", 
   const exact120WithEmoji = `${"c".repeat(118)}🚀`;
   assert.equal(exact120WithEmoji.length, 120);
   const entry = makeEntry({ description: `Use when ${exact120WithEmoji}.` });
-  const enriched = inferFieldsWithoutUseCaseCutoff(entry);
+  const enriched = inferFields(entry);
   assert.deepEqual(enriched.useCases, {
     value: [exact120WithEmoji],
     origin: "worked-out",
   });
   assert.equal(hasLoneSurrogate(enriched.useCases.value[0]), false);
   assert.doesNotThrow(() => checkIndexEntry(enriched));
+  assert.deepEqual(inferFieldsWithoutUseCaseCutoff(entry), enriched);
 });
 
 test("split supplementary character is abstained instead of producing a lone surrogate", () => {
@@ -77,15 +78,14 @@ test("split supplementary character is abstained instead of producing a lone sur
     description: `Use this skill when ${phrase}.`,
   });
 
-  // Existing inferFields clips right between the surrogate pair.
-  const clipped = inferFields(entry);
-  assert.equal(clipped.useCases?.value[0]?.length, 120);
-  assert.equal(hasLoneSurrogate(clipped.useCases.value[0]), true);
+  // Default inferFields abstains cleanly instead of splitting the surrogate pair.
+  const defaultResult = inferFields(entry);
+  assert.equal(defaultResult.useCases, undefined);
+  assert.doesNotThrow(() => checkIndexEntry(defaultResult));
 
-  // Cutoff-free inference abstains cleanly.
+  // Helper export matches the default path.
   const safe = inferFieldsWithoutUseCaseCutoff(entry);
-  assert.equal(safe.useCases, undefined);
-  assert.doesNotThrow(() => checkIndexEntry(safe));
+  assert.deepEqual(safe, defaultResult);
 });
 
 test("two overlong phrases sharing a long prefix are both abstained", () => {
@@ -104,18 +104,16 @@ test("two overlong phrases sharing a long prefix are both abstained", () => {
     ].join(" "),
   });
 
-  // Existing inferFields collapses both distinct overlong phrases into one prefix.
-  const clipped = inferFields(entry);
-  assert.equal(clipped.useCases?.value.length, 2);
-  assert.equal(clipped.useCases?.value[0], sharedPrefix.slice(0, 120));
-
-  // Cutoff-free inference abstains on both overlong phrases and keeps the complete match.
-  const safe = inferFieldsWithoutUseCaseCutoff(entry);
-  assert.deepEqual(safe.useCases, {
+  // Default inferFields abstains on both overlong phrases and keeps the complete match.
+  const defaultResult = inferFields(entry);
+  assert.deepEqual(defaultResult.useCases, {
     value: [shortFollowup],
     origin: "worked-out",
   });
-  assert.doesNotThrow(() => checkIndexEntry(safe));
+  assert.doesNotThrow(() => checkIndexEntry(defaultResult));
+
+  // Helper export matches the default path.
+  assert.deepEqual(inferFieldsWithoutUseCaseCutoff(entry), defaultResult);
 });
 
 test("long condition ending with a qualification is abstained rather than truncated", () => {
@@ -130,14 +128,13 @@ test("long condition ending with a qualification is abstained rather than trunca
     description: `Use this skill when ${qualifiedCondition}.`,
   });
 
-  // Existing inferFields drops the qualification.
-  const clipped = inferFields(entry);
-  assert.equal(clipped.useCases?.value.length, 1);
-  assert.equal(clipped.useCases?.value[0].includes("approved"), false);
+  // Default inferFields abstains completely instead of dropping the qualification.
+  const defaultResult = inferFields(entry);
+  assert.equal(defaultResult.useCases, undefined);
+  assert.doesNotThrow(() => checkIndexEntry(defaultResult));
 
-  // Cutoff-free inference abstains completely.
-  const safe = inferFieldsWithoutUseCaseCutoff(entry);
-  assert.equal(safe.useCases, undefined);
+  // Helper export matches the default path.
+  assert.deepEqual(inferFieldsWithoutUseCaseCutoff(entry), defaultResult);
 });
 
 test("continues considering later complete matches and does not waste slots on abstentions", () => {
@@ -165,12 +162,13 @@ test("continues considering later complete matches and does not waste slots on a
     ].join(" "),
   });
 
-  const safe = inferFieldsWithoutUseCaseCutoff(entry);
-  assert.deepEqual(safe.useCases, {
+  const defaultResult = inferFields(entry);
+  assert.deepEqual(defaultResult.useCases, {
     value: valid.slice(0, 5),
     origin: "worked-out",
   });
-  assert.doesNotThrow(() => checkIndexEntry(safe));
+  assert.doesNotThrow(() => checkIndexEntry(defaultResult));
+  assert.deepEqual(inferFieldsWithoutUseCaseCutoff(entry), defaultResult);
 });
 
 test("stated labels survive unchanged and negated matches remain skipped", () => {
@@ -181,18 +179,20 @@ test("stated labels survive unchanged and negated matches remain skipped", () =>
     useCases: { value: stated, origin: "stated" },
   });
 
-  const result = inferFieldsWithoutUseCaseCutoff(withStated);
+  const result = inferFields(withStated);
   assert.deepEqual(result.useCases, {
     value: stated,
     origin: "stated",
   });
   assert.doesNotThrow(() => checkIndexEntry(result));
+  assert.deepEqual(inferFieldsWithoutUseCaseCutoff(withStated), result);
 
   // Previously worked-out labels on the input are recomputed and cleared when overlong.
   const withStaleWorkedOut = makeEntry({
     description: `Do not use when skipping review. Use when ${overlong}.`,
     useCases: { value: ["stale fragment"], origin: "worked-out" },
   });
+  assert.equal(inferFields(withStaleWorkedOut).useCases, undefined);
   assert.equal(
     inferFieldsWithoutUseCaseCutoff(withStaleWorkedOut).useCases,
     undefined,
@@ -210,23 +210,18 @@ test("discarded fragments cannot become useCase filter matches", () => {
     description: `Use when ${overlong}. Use when ${shortComplete}.`,
   });
 
-  const withCutoff = inferFields(rawEntry);
+  const defaultResult = inferFields(rawEntry);
   const withoutCutoff = inferFieldsWithoutUseCaseCutoff(rawEntry);
+  assert.deepEqual(withoutCutoff, defaultResult);
 
-  // Confirm the buggy clipped output would match the fragment word "purging".
+  // Default inferFields output does not match the discarded fragment "purging".
   assert.equal(
-    searchIndex([withCutoff], { filters: { useCase: "purging" } }).total,
-    1,
-  );
-
-  // Cutoff-free output does not match the discarded fragment.
-  assert.equal(
-    searchIndex([withoutCutoff], { filters: { useCase: "purging" } }).total,
+    searchIndex([defaultResult], { filters: { useCase: "purging" } }).total,
     0,
   );
 
   // The later complete match still matches as a useCase filter.
-  const completeHit = searchIndex([withoutCutoff], {
+  const completeHit = searchIndex([defaultResult], {
     filters: { useCase: "manifest" },
   });
   assert.equal(completeHit.total, 1);

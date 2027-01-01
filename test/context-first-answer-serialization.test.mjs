@@ -148,7 +148,7 @@ test("overlapping first answers share one locked replacement and both adopt the 
   }
 });
 
-test("a first answer from a suspended load preview remains conditional", async () => {
+test("a stale first answer remains conditional after another flow skips", async () => {
   const file = memoryFile(undefined);
   const store = openContextSizes(file);
   const key = { agent: "codex", model: "model-a" };
@@ -158,7 +158,6 @@ test("a first answer from a suspended load preview remains conditional", async (
   await other.open({ key, report, personPresent: true });
   await other.handle(input(key, "skip-context-size"));
 
-  await stale.edit(undefined, { preserveFirstAnswer: true });
   const result = await stale.handle(input(key, "save-context-size", 48_000));
   assert.deepEqual(result.saved, { state: "skipped" });
   assert.match(result.problem ?? "", /48000 tokens was not saved/);
