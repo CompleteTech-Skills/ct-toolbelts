@@ -100,7 +100,7 @@ export function approvalChoiceRecapSection(
   }
   const heading = options?.heading ?? "Review proposed choices";
   assertText(heading, "heading");
-  const cleanHeading = cleanText(heading.trim());
+  const cleanHeading = cleanText(heading).trim();
   if (cleanHeading.length === 0) {
     throw new TypeError("Approval recap heading must be a non-empty string");
   }

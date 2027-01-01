@@ -118,7 +118,7 @@ test("keeps the existing one argument heading and validates section options", ()
       TypeError,
     );
   }
-  for (const headingText of ["", "  ", "\u202e\u200f"]) {
+  for (const headingText of ["", "  ", "\u202e\u200f", "\u202e \u202e"]) {
     assert.throws(
       () => approvalChoiceRecapSection([], { heading: headingText }),
       TypeError,
