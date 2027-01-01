@@ -156,6 +156,26 @@ export function selectionSnapshot(
   };
 }
 
+/** Preserve the exact rows represented by a posted checkbox answer. */
+export function snapshotSaveReviewAnswer(
+  question: SaveQuestion,
+  indexes: readonly string[],
+) {
+  const checked = question.items.map((_, index) =>
+    indexes.includes(String(index)),
+  );
+  const selected = question.items
+    .filter((_, index) => checked[index])
+    .map((row) => row.ref);
+  return selectionSnapshot(
+    question,
+    reviewRowKeys(question),
+    new Set(),
+    checked,
+    selected,
+  );
+}
+
 // Save expands compatible references as a unit. A partial match cannot be
 // posted safely, even when one of its members was explicitly selected.
 function withheldReferences(

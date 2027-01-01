@@ -23,6 +23,7 @@ import {
   selectionSnapshot,
   type SaveReviewContext,
 } from "./save-review-selection-rebase.ts";
+import { saveReferenceGroups } from "./save-belt-screen.ts";
 import type { SaveSelectionGroupChange } from "./save-selection-keyboard-groups.ts";
 import {
   applySaveSelectionMixedGroupState,
@@ -46,6 +47,8 @@ export type SaveGroupPortabilityState = SaveQuestionViewState &
       readonly snapshot: string;
       readonly announcement: string;
     };
+    /** Checkbox state in the most recently rendered form, by displayed row. */
+    readonly shownChecks?: readonly boolean[];
   };
 
 export type SaveGroupPortabilityChange = SaveSelectionGroupChange & {
@@ -238,13 +241,29 @@ function currentFormMessage(
     return name === rejectedName ? message : undefined;
 
   const errors: string[] = [];
+  let remainder = message;
   if (message.startsWith(INVALID_NAME_MESSAGE) && !VALID_NAME.test(name))
     errors.push(INVALID_NAME_MESSAGE);
-  if (message.startsWith(MULTIPLE_NAMES_MESSAGE) && name === rejectedName)
+  if (message.startsWith(INVALID_NAME_MESSAGE))
+    remainder = remainder.slice(INVALID_NAME_MESSAGE.length).trim();
+  if (remainder.startsWith(MULTIPLE_NAMES_MESSAGE) && name === rejectedName)
     errors.push(MULTIPLE_NAMES_MESSAGE);
+  if (remainder.startsWith(MULTIPLE_NAMES_MESSAGE))
+    remainder = remainder.slice(MULTIPLE_NAMES_MESSAGE.length).trim();
   if (!next && message.endsWith(INVALID_SELECTION_MESSAGE))
     errors.push(INVALID_SELECTION_MESSAGE);
-  return errors.join(" ") || undefined;
+  if (remainder.endsWith(INVALID_SELECTION_MESSAGE))
+    remainder = remainder.slice(0, -INVALID_SELECTION_MESSAGE.length).trim();
+  remainder = remainder.replace("Select at least one item to save.", "").trim();
+  if (
+    /^(?:Conflict:|Selected item |Origin conflict |Revision conflict |Invalid URL |Invalid package |Invalid origin |Invalid belt field |Conflicting origins\.|Text does not match the belt format|The belt can contain at most|[A-Za-z0-9_-]+ must have between)/.test(
+      remainder,
+    )
+  )
+    remainder = "";
+  // Preserve errors returned by the library. The review only replaces the
+  // name and submitted-selection diagnostics it can recompute itself.
+  return [errors.join(" "), remainder].filter(Boolean).join(" ") || undefined;
 }
 
 /** A posted name with no checkboxes means the user unchecked every item. */
@@ -260,6 +279,26 @@ function selectionBeforeEdit(
   return question.items
     .filter((_, index) => indexes.has(String(index)))
     .map(({ ref }) => ref);
+}
+
+function displayedChecks(
+  question: SaveQuestion,
+  state: SaveQuestionViewState,
+): boolean[] {
+  const selected = new Set(
+    (
+      state.selected ??
+      question.items.filter((row) => row.checked).map((row) => row.ref)
+    ).map(refKey),
+  );
+  const { byRef, conflicts, exact } = saveReferenceGroups(question);
+  return question.items.map(({ ref, checked }, index) => {
+    const key = refKey(ref);
+    if (!conflicts.has(key) || byRef.get(key)?.length === 1)
+      return selected.has(key);
+    if (!state.selected) return checked;
+    return exact.get(ref) === index && new Set(state.selected).has(ref);
+  });
 }
 
 const FORM_VERSION = "save-review-version";
@@ -307,6 +346,7 @@ export function applySaveGroupPortabilityFeedback(
   const shown = postedQuestion(question, values, state);
   if (!shown) return null;
   const draft = reviewDraft(shown, state);
+  const beforeChecks = state.shownChecks ?? displayedChecks(shown, draft.state);
   const change = applySaveSelectionMixedGroupState(
     draft.question,
     values,
@@ -330,6 +370,12 @@ export function applySaveGroupPortabilityFeedback(
       selected,
     ),
   };
+  const manuallyEdited = new Set<ItemRef>();
+  const posted = new Set(values.selected ?? []);
+  shown.items.forEach((row, index) => {
+    if (beforeChecks[index] !== posted.has(String(index)))
+      manuallyEdited.add(draft.original(row.ref));
+  });
   const rebased =
     shown === question
       ? undefined
@@ -337,13 +383,20 @@ export function applySaveGroupPortabilityFeedback(
           shown,
           {
             ...edited,
-            editedRefs: new Set(change.group.refs.map(draft.original)),
+            editedRefs: new Set([
+              ...change.group.refs.map(draft.original),
+              ...manuallyEdited,
+            ]),
           },
           question,
         );
   const current = rebased ? reviewDraft(question, rebased) : draft;
+  const reviewState = {
+    ...(rebased ? current.state : change.state),
+    name: change.state.name,
+  };
   const { counts, impact, status, snapshot, hasCompatibleSelection } =
-    summarizeDraft(current, rebased ? current.state : change.state);
+    summarizeDraft(current, reviewState);
   const portabilityRestored =
     hasCompatibleSelection &&
     !impact.hasAddresslessTools &&
@@ -374,6 +427,15 @@ export function applySaveGroupPortabilityFeedback(
     : change.announcement;
   const announcement = `${summary} ${portabilityRestored ? "Portability restored." : status}`;
   const message = currentFormMessage(shown, state, change.state);
+  const announceLibraryError =
+    message !== undefined &&
+    message !== NAME_TAKEN_MESSAGE &&
+    !message.startsWith(INVALID_NAME_MESSAGE) &&
+    !message.startsWith(MULTIPLE_NAMES_MESSAGE) &&
+    !message.endsWith(INVALID_SELECTION_MESSAGE);
+  const completeAnnouncement = announceLibraryError
+    ? `${message} ${announcement}`
+    : announcement;
   const choices = rebased ?? edited;
   return {
     group: { ...change.group, refs },
@@ -382,7 +444,7 @@ export function applySaveGroupPortabilityFeedback(
     impact,
     portabilityRestored,
     announcement:
-      announcement + (rebased?.needsFreshReview ? REVIEW_NOTICE : ""),
+      completeAnnouncement + (rebased?.needsFreshReview ? REVIEW_NOTICE : ""),
     state: {
       ...choices,
       name: change.state.name,
@@ -391,6 +453,7 @@ export function applySaveGroupPortabilityFeedback(
         message === NAME_TAKEN_MESSAGE
           ? (change.state.name ?? shown.suggestedName)
           : undefined,
+      shownChecks: displayedChecks(question, reviewState),
       feedbackFor: {
         question,
         selected: choices.selected,
@@ -560,6 +623,10 @@ export function saveGroupPortabilityFeedbackView(
     ...view,
     body,
     announcement,
-    state: { ...state, shownQuestion: structuredClone(question) },
+    state: {
+      ...state,
+      shownQuestion: structuredClone(question),
+      shownChecks: displayedChecks(question, draft.state),
+    },
   };
 }

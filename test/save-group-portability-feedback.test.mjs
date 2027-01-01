@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
+import { mergeBeltItems } from "../packages/core/src/merge-belt-items.ts";
 import { buildSaveQuestion } from "../packages/core/src/save-question.ts";
 import {
   PICKER_SCRIPT,
@@ -1243,6 +1244,180 @@ test("rebasing and editing preserve a write failure and a name conflict for the 
       assert.doesNotMatch(renamed.html, /already taken/);
     }
   }
+});
+
+test("a delayed group edit records manual changes made outside its group", () => {
+  const q = question();
+  q.items.forEach((row) => (row.checked = false));
+  const alpha = edit(q, "server:alpha:select", {}, { selected: [] });
+  // The rendered form is the source of truth for the next posted indexes.
+  const rendered = saveGroupPortabilityFeedbackView(q, alpha.state);
+  const state = rendered.state;
+  q.items[1].checked = true; // a new use arrives before the post is handled
+  const next = edit(q, "server:remote:select", state, {
+    name: ["draft"],
+    selected: ["3"], // manually swap alpha for HTTPS beta
+  });
+  assert.deepEqual(checkedIndexes(next.html), ["3", "6"]);
+});
+
+test("an incoming Save answer keeps selected row definitions through refresh", async () => {
+  const shown = sharedServerRef();
+  const latest = structuredClone(shown);
+  latest.items = [latest.items[1], latest.items[2]];
+  const result = await submitSaveQuestionWithVersionReview(
+    shown,
+    {
+      action: [SAVE_QUESTION_ACTION],
+      choice: ["save"],
+      name: ["draft"],
+      selected: ["0", "2"],
+    },
+    latest,
+    async () => {
+      throw new Error("stale answers must not write");
+    },
+  );
+  assert.equal(result.status, "review-required");
+  const rendered = saveGroupPortabilityFeedbackView(latest, result.rebase);
+  assert.deepEqual(checkedIndexes(renderUpdate(rendered).main), ["1"]);
+  const clear = edit(latest, "server:remote:clear", rendered.state, {
+    name: ["draft"],
+    selected: ["1"],
+  });
+  assert.deepEqual(checkedIndexes(clear.html), []);
+});
+
+test("group review keeps an unrecognized library validation error visible", () => {
+  const q = question();
+  const change = applySaveGroupPortabilityFeedback(
+    q,
+    {
+      action: [SAVE_QUESTION_ACTION],
+      [SAVE_SELECTION_GROUP_FIELD]: ["server:alpha:select"],
+      selected: ["0", "1"],
+    },
+    { message: "Draft rejected.", selected: [q.items[0].ref] },
+  );
+  assert.ok(change);
+  const update = renderUpdate(
+    saveGroupPortabilityFeedbackView(q, change.state),
+  );
+  assert.match(update.main, /Draft rejected\./);
+  assert.match(update.announcement, /Draft rejected\./);
+  assert.match(change.announcement, /Draft rejected\./);
+});
+
+test("restoration checks the posted name against the portable size limit", () => {
+  const candidates = [];
+  for (let server = 0; server < 20; server++) {
+    const name = `remote-${String(server).padStart(2, "0")}`;
+    for (let index = 0; index < 50; index++) {
+      const toolName = `tool-${String(server).padStart(2, "0")}-${String(index).padStart(2, "2")}`;
+      candidates.push({
+        ref: { kind: "tool", id: `${name}/${toolName}` },
+        item: {
+          kind: "tool",
+          server: name,
+          url: `https://example.org/${"a".repeat(2000)}`,
+          tools: [
+            {
+              name: toolName + "x".repeat(128 - toolName.length),
+              fingerprint: `sha256:${"a".repeat(64)}`,
+            },
+          ],
+        },
+      });
+    }
+  }
+  candidates.push({
+    ref: { kind: "tool", id: "local/tool" },
+    item: {
+      kind: "tool",
+      server: "local",
+      tools: [{ name: "tool", fingerprint: `sha256:${"b".repeat(64)}` }],
+    },
+  });
+  candidates.push({
+    ref: { kind: "skill", id: "skill:metadata" },
+    item: {
+      kind: "skill",
+      name: "metadata",
+      repo: "github.com/example/metadata",
+      path: "skills/metadata",
+      commit: "c".repeat(40),
+      found_on: [
+        `https://example.org/${"a".repeat(2000)}`,
+        `https://example.org/${"b".repeat(2000)}`,
+      ],
+    },
+  });
+  const selectedItems = () => [
+    ...candidates.slice(0, 1000).map(({ item }) => item),
+    candidates[1001].item,
+  ];
+  const portableText = (name) =>
+    JSON.stringify(
+      {
+        format_version: 1,
+        name,
+        version: "1.0.0",
+        items: mergeBeltItems([], selectedItems()).items,
+      },
+      null,
+      2,
+    );
+  let excess = Buffer.byteLength(portableText("job")) - 262144;
+  assert.ok(excess > 0, String(excess));
+  while (excess > 0) {
+    const shorten = Math.min(2000, Math.ceil(excess / 20));
+    for (let server = 0; server < 20; server++) {
+      for (let index = 0; index < 50; index++)
+        candidates[server * 50 + index].item.url =
+          `https://example.org/${"a".repeat(2000 - shorten)}`;
+    }
+    excess = Buffer.byteLength(portableText("job")) - 262144;
+  }
+  if (excess < 0) {
+    for (let index = 0; index < 50; index++)
+      candidates[index].item.url += "a".repeat(-excess);
+  }
+  assert.equal(Buffer.byteLength(portableText("job")), 262144);
+  const q = buildSaveQuestion({
+    candidates,
+    events: [
+      {
+        type: "use",
+        item: candidates[1000].ref,
+        time: "2026-12-30T10:00:00.000Z",
+        round: 1,
+      },
+    ],
+    job: "job",
+    takenNames: [],
+  });
+  q.suggestedName = "job";
+  const rows = [
+    ...q.items.map((_, index) => String(index)).slice(0, 1000),
+    "1001",
+  ];
+  const change = applySaveGroupPortabilityFeedback(
+    q,
+    {
+      action: [SAVE_QUESTION_ACTION],
+      [SAVE_SELECTION_GROUP_FIELD]: ["server:local:clear"],
+      name: ["jobs"],
+      selected: rows,
+    },
+    { selected: q.items.map((row) => row.ref) },
+  );
+  assert.ok(change);
+  assert.equal(change.portabilityRestored, false);
+  assert.match(change.announcement, /262,145|256 KB|portable size|exceeds/i);
+  assert.doesNotMatch(
+    change.announcement,
+    /Portability restored|selection is portable/i,
+  );
 });
 
 function checkedIndexes(html) {

@@ -418,6 +418,9 @@ export async function submitSaveQuestion(
   values: ActionValues,
   put: (text: string, origin: "saved") => Promise<PutResult>,
 ): Promise<SaveQuestionSubmission> {
+  // The request may yield while the live candidate list changes. Keep both the
+  // answer and its retry form bound to the rows that were on screen at submit.
+  const shownQuestion = structuredClone(question);
   const action = [...(values.action ?? [])];
   const choice = one(values, "choice");
   const nameEntries = [...(values.name ?? [])];
@@ -431,12 +434,12 @@ export async function submitSaveQuestion(
     : (submittedName ?? question.suggestedName);
   const selectedEntries = [...(values.selected ?? [])];
   const { selected, hasInvalid: hasInvalidSelection } = decodeSelectedIndexes(
-    question,
+    shownQuestion,
     selectedEntries,
   );
   const rejectInvalidSelection =
     isValidAction && choice === "save" && hasInvalidSelection;
-  const answer = saveQuestionAnswer(question, {
+  const answer = saveQuestionAnswer(shownQuestion, {
     action,
     choice: choice === null ? [] : [choice],
     name: nameEntries,
@@ -450,7 +453,7 @@ export async function submitSaveQuestion(
     result = { status: "invalid", problems };
   } else {
     try {
-      result = await answerSaveQuestion(question, answer, put);
+      result = await answerSaveQuestion(shownQuestion, answer, put);
     } catch {
       result = {
         status: "invalid",
@@ -473,7 +476,7 @@ export async function submitSaveQuestion(
   return {
     result,
     view: renderSaveForm(
-      question,
+      shownQuestion,
       {
         name,
         selected: shouldKeepForm ? selected : undefined,
