@@ -79,6 +79,15 @@ export function previewCombinedPublicListSizeLimit(
     };
   }
   const baselineBytes = encoder.encode(baseline.text).byteLength;
+  const baselineTargetIndexes = new Map<string, number>();
+  baselineFiles.forEach((file, index) => {
+    if (isDirectYamlName(file.name)) {
+      const target = lowerStem(file.name);
+      if (!baselineTargetIndexes.has(target)) {
+        baselineTargetIndexes.set(target, index);
+      }
+    }
+  });
 
   const seenTargets = new Set<string>();
   for (const file of [...additions, ...replacements]) {
@@ -120,10 +129,8 @@ export function previewCombinedPublicListSizeLimit(
       };
     }
     const target = lowerStem(proposed.name);
-    const matchIndex = baselineFiles.findIndex(
-      (file) => isDirectYamlName(file.name) && lowerStem(file.name) === target,
-    );
-    if (matchIndex === -1) {
+    const matchIndex = baselineTargetIndexes.get(target);
+    if (matchIndex === undefined) {
       return {
         status: "missing-replacement",
         limitBytes,
