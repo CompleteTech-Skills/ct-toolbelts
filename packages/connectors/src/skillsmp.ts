@@ -11,6 +11,7 @@ import {
 
 const SEARCH_URL = "https://skillsmp.com/api/v1/skills/search";
 const SOURCE = "skillsmp";
+const MAX_REACHABLE_RESULTS = 1_000;
 const LIMIT_CODES = ["RATE_LIMITED", "DAILY_QUOTA_EXCEEDED"] as const;
 
 // Note: No keyed SkillsMP response has been recorded in fixtures yet.
@@ -134,13 +135,18 @@ export function createSkillsmpConnector(options: {
       signal?: AbortSignal,
     ): Promise<ConnectorResult> {
       const checked = checkSearchInput(input);
+      const limit = checked.limit ?? 10;
+      const page = checked.page ?? 1;
+      const lastPage = Math.ceil(MAX_REACHABLE_RESULTS / limit);
+      if (page > lastPage) {
+        return { ok: true, results: [], more: false, dropped: 0 };
+      }
+
       const params = new URLSearchParams();
       params.set("q", checked.text);
-      params.set("limit", String(checked.limit));
+      params.set("limit", String(limit));
       if (checked.owner !== undefined) params.set("creator", checked.owner);
-      if (checked.page !== undefined && checked.page > 1) {
-        params.set("page", String(checked.page));
-      }
+      if (page > 1) params.set("page", String(page));
       const url = `${SEARCH_URL}?${params.toString()}`;
       const headers: Record<string, string> =
         apiKey === undefined ? {} : { Authorization: `Bearer ${apiKey}` };
@@ -174,7 +180,7 @@ export function createSkillsmpConnector(options: {
       const pagination = isRecord(body.data.pagination)
         ? body.data.pagination
         : undefined;
-      const more = pagination?.hasNext === true;
+      const more = page < lastPage && pagination?.hasNext === true;
       const total =
         pagination !== undefined &&
         typeof pagination.total === "number" &&
