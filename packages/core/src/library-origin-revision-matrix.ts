@@ -70,11 +70,20 @@ function read(text: string, origin: BeltOrigin): Belt | undefined {
   return parsed.ok ? parsed.belt : undefined;
 }
 
+function matchesSelection(
+  entry: LibraryEntry,
+  selected: SelectedEntry,
+): boolean {
+  return entry.id === selected.id && entry.origin === selected.origin;
+}
+
 /** Compare pinned skill revisions in saved and imported copies without changing the library. */
 export async function compareLibraryOriginRevisionMatrix(
   library: LibraryOriginRevisionMatrixHandle,
 ): Promise<LibraryOriginRevisionMatrix> {
   const listing = await library.listDetailed();
+  // A library can reuse any of its listing objects during the first get().
+  const selectedEntries = listing.entries.map((entry) => ({ ...entry }));
   const groups = new Map<string, OccurrenceGroup>();
   const problems: LibraryOriginRevisionProblem[] = [
     ...listing.unreadable.map((entry) => ({
@@ -95,18 +104,14 @@ export async function compareLibraryOriginRevisionMatrix(
   }> = [];
 
   // Fetch every selected document separately: detailed listings deliberately omit text.
-  for (const selected of listing.entries) {
+  for (const selected of selectedEntries) {
     let entry: LibraryEntry | undefined;
     try {
       entry = await library.get(selected.id);
     } catch {
       entry = undefined;
     }
-    if (
-      !entry ||
-      entry.id !== selected.id ||
-      entry.origin !== selected.origin
-    ) {
+    if (!entry || !matchesSelection(entry, selected)) {
       problems.push({
         file: `${selected.id}.json`,
         entryId: selected.id,
@@ -132,11 +137,15 @@ export async function compareLibraryOriginRevisionMatrix(
     parsedEntries.push({ selected, text: entry.text, belt });
   }
 
-  // A replacement can keep the same entry ID. Compare the actual text again to flag that race.
+  // A replacement can keep the same ID, and a different copy can have identical text.
   for (const parsed of parsedEntries) {
     try {
       const current = await library.get(parsed.selected.id);
-      if (!current || current.text !== parsed.text) {
+      if (
+        !current ||
+        !matchesSelection(current, parsed.selected) ||
+        current.text !== parsed.text
+      ) {
         problems.push({
           file: `${parsed.selected.id}.json`,
           entryId: parsed.selected.id,

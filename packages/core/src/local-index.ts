@@ -417,11 +417,18 @@ export function nodeIndexFile(
       await mkdir(folder, { recursive: true });
       const lock = `${filename}.lock`;
       const handle = await openLockFile(lock);
+      let operationSucceeded = false;
       try {
         await handle.close();
-        return await operation();
+        const result = await operation();
+        operationSucceeded = true;
+        return result;
       } finally {
-        await retry(() => removeFile(lock, { force: true }));
+        try {
+          await retry(() => removeFile(lock, { force: true }));
+        } catch (releaseError) {
+          if (operationSucceeded) throw releaseError;
+        }
       }
     },
     async read() {

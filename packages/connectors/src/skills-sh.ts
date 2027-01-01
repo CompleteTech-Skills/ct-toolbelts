@@ -170,6 +170,10 @@ export function createSkillsShConnector(options: {
         loadedSearch = candidate;
       }
 
+      if (signal?.aborted) {
+        return { ok: false, kind: "offline", message: OFFLINE_MESSAGE };
+      }
+
       const searchOptions: { owner?: string; limit: number } = {
         limit,
         ...(checked.owner === undefined ? {} : { owner: checked.owner }),

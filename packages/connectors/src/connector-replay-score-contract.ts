@@ -218,13 +218,21 @@ export async function checkReplayScoreContract(
         });
       } else {
         const actualByKey = new Map<string, Record<string, unknown>[]>();
-        for (const item of result.results) {
+        for (const [index, item] of result.results.entries()) {
           if (
             !isRecord(item) ||
             typeof item.source !== "string" ||
             typeof item.listingUrl !== "string"
-          )
+          ) {
+            differences.push({
+              caseId: entry.id,
+              page,
+              field: `results[${index}]`,
+              expected: "listing with string source and listingUrl",
+              actual: "invalid-listing",
+            });
             continue;
+          }
           const key = listingKey(item.source, item.listingUrl);
           actualByKey.set(key, [...(actualByKey.get(key) ?? []), item]);
         }
