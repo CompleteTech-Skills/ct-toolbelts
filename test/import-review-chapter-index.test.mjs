@@ -121,6 +121,37 @@ test("recomputes pages for page size and binds same-count replacements to their 
   );
 });
 
+test("snapshots and freezes chapter items and nested arrays", async () => {
+  const preview = await filePreview(
+    belt("same-server", "next-server", "trailing-skill"),
+  );
+  const skill = preview.belt.items[2];
+  assert.equal(skill.kind, "skill");
+  skill.found_on = ["main"];
+
+  const index = buildImportReviewChapterIndex(preview, 2);
+  const toolItem = index.chapters[0].item;
+  const skillItem = index.chapters[2].item;
+
+  preview.belt.items[0].tools[0].name = "changed-tool";
+  preview.belt.items[0].tools.push({ name: "extra-tool", fingerprint });
+  skill.found_on.push("later");
+
+  assert.equal(toolItem.kind, "tool");
+  assert.equal(toolItem.tools.length, 5);
+  assert.equal(toolItem.tools[0].name, "tool_1");
+  assert.equal(skillItem.kind, "skill");
+  assert.deepEqual(skillItem.found_on, ["main"]);
+  assert.throws(() => (toolItem.tools[0].name = "returned"), TypeError);
+  assert.throws(
+    () => toolItem.tools.push({ name: "returned", fingerprint }),
+    TypeError,
+  );
+  assert.throws(() => skillItem.found_on.push("returned"), TypeError);
+  assert.equal(index.chapters[0].lastRowIndex, 4);
+  assert.equal(index.totalRows, 7);
+});
+
 test("chapter lookup leaves continue and cancel controls distinct on the review", async () => {
   const preview = await filePreview(
     belt("same-server", "next-server", "trailing-skill"),

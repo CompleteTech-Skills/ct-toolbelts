@@ -12,7 +12,7 @@ export type ImportReviewChapter = {
   readonly entryIndex: number;
   /** One-based position in the parsed belt.items array. */
   readonly entryPosition: number;
-  readonly item: BeltItem;
+  readonly item: DeepReadonly<BeltItem>;
   /** Zero-based positions in preview.rows, inclusive. */
   readonly firstRowIndex: number;
   readonly lastRowIndex: number;
@@ -22,6 +22,12 @@ export type ImportReviewChapter = {
   /** One-based preview page numbers touched by this entry. */
   readonly pages: readonly number[];
 };
+
+type DeepReadonly<T> = T extends readonly (infer Item)[]
+  ? readonly DeepReadonly<Item>[]
+  : T extends object
+    ? { readonly [Key in keyof T]: DeepReadonly<T[Key]> }
+    : T;
 
 export type ImportReviewChapterIndex = {
   readonly previewId: string;
@@ -33,6 +39,21 @@ export type ImportReviewChapterIndex = {
 
 function rowsForItem(item: BeltItem): number {
   return item.kind === "skill" ? 1 : item.tools.length;
+}
+
+function snapshotItem(item: BeltItem): DeepReadonly<BeltItem> {
+  if (item.kind === "skill") {
+    return Object.freeze({
+      ...item,
+      ...(item.found_on === undefined
+        ? {}
+        : { found_on: Object.freeze([...item.found_on]) }),
+    });
+  }
+  return Object.freeze({
+    ...item,
+    tools: Object.freeze(item.tools.map((tool) => Object.freeze({ ...tool }))),
+  });
 }
 
 function rowMatchesItem(
@@ -91,7 +112,7 @@ export function buildImportReviewChapterIndex(
       Object.freeze({
         entryIndex,
         entryPosition: entryIndex + 1,
-        item,
+        item: snapshotItem(item),
         firstRowIndex: rowIndex,
         lastRowIndex,
         firstRowPosition: rowIndex + 1,
