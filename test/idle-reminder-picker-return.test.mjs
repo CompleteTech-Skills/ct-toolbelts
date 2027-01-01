@@ -407,6 +407,7 @@ test("unsubscribed adapter reports reason, keeps supplied view, and ignores answ
 
   assert.equal(controller.subscribed, false);
   assert.equal(controller.reason, "adapter-lacks-rounds");
+  controller.invalidateEligibility();
   assert.equal(controller.isReminderVisible(), false);
   assert.equal(controller.currentView().title, "Settings");
   assert.equal(
@@ -469,6 +470,55 @@ test("absent or unknown people never show reminder or disturb underlying view", 
     await controller.dispose();
   }
 });
+
+for (const change of ["departure", "opt-out"]) {
+  test(`${change} during the fourth preference read leaves the reminder available for retry`, async (t) => {
+    let presence = "present";
+    let turnedOff = false;
+    const fake = createFakeAdapter({ onPresence: async () => presence });
+    const finalRead = deferred();
+    let reads = 0;
+    const events = [];
+    const initialView = makePickerView("Search results", "belt-1", "Kept.");
+    const controller = startIdleReminderPickerReturn({
+      adapter: fake.adapter,
+      sessionId: "session-1",
+      initialView,
+      getMessage: () => sampleMessage,
+      isTurnedOff: async () => (++reads === 4 ? finalRead.promise : turnedOff),
+      onViewChange: (_, reason) => events.push(reason),
+      onNotNow() {},
+      onNever() {},
+    });
+    t.after(() => controller.dispose());
+
+    function updateEligibility(nextPresence, nextOptOut) {
+      presence = nextPresence;
+      turnedOff = nextOptOut;
+      controller.invalidateEligibility();
+    }
+
+    fake.emitRound();
+    await flushMicrotasks();
+    assert.equal(reads, 4);
+    assert.equal(fake.presenceCalls, 2);
+    if (change === "departure") updateEligibility("absent", false);
+    else updateEligibility("present", true);
+    finalRead.resolve(false);
+    await flushMicrotasks();
+    assert.deepEqual(events, []);
+    assert.equal(controller.isReminderVisible(), false);
+    assert.deepEqual(controller.currentView(), initialView);
+
+    updateEligibility("present", false);
+    fake.emitRound();
+    await flushMicrotasks();
+    assert.equal(controller.isReminderVisible(), true);
+    fake.emitRound();
+    await flushMicrotasks();
+    assert.deepEqual(events, ["reminder-shown"]);
+  });
+}
 
 test("work started during pending presence check suppresses reminder", async () => {
   const presenceGate = deferred();
