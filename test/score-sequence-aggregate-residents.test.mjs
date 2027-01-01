@@ -7,7 +7,6 @@ const tool = (tokens, extra = {}) => ({
   kind: "tool",
   tokens,
   loaded: true,
-  definitionInContext: true,
   ...extra,
 });
 
@@ -84,7 +83,7 @@ test("mixes listed and unlisted residents and handles empty groups", () => {
     loaded: false,
     resident: true,
   };
-  const retained = { kind: "tool", tokens: 50, loaded: false, inContext: true };
+  const retained = { kind: "tool", tokens: 50, loaded: false, resident: true };
   const initial = {
     items: [listedResident, retained, tool(20, { loaded: false })],
     residentCount: 3,
