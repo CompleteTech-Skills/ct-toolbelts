@@ -116,6 +116,8 @@ const ALLOWED_ROW_KEYS = [
 
 const SOURCE_SET: ReadonlySet<string> = new Set(CURRENT_SOURCES);
 const CATEGORY_SET: ReadonlySet<string> = new Set(CATEGORIES);
+const GITHUB_REPO_SHORTHAND =
+  /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/(?!\.{1,2}$)[a-z0-9._-]+$/;
 
 const compareCodeUnits = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
@@ -206,16 +208,19 @@ function parseSources(value: unknown, field: string): CurrentSource[] {
 function normalizeRepo(raw: string | undefined): string | undefined {
   if (raw === undefined) return undefined;
   const trimmed = raw.trim().replace(/\/+$/, "").toLowerCase();
-  return trimmed.length > 0 ? trimmed : undefined;
+  if (trimmed.length === 0) return undefined;
+  return GITHUB_REPO_SHORTHAND.test(trimmed)
+    ? `github.com/${trimmed}`
+    : trimmed;
 }
 
 function normalizePath(raw: string | undefined): string | undefined {
   if (raw === undefined) return undefined;
-  let value = raw.trim();
+  // Strip trailing slashes first so "./" keeps its explicit root dot.
+  let value = raw.trim().replace(/\/+$/, "");
   while (value.startsWith("./")) {
     value = value.slice(2);
   }
-  value = value.replace(/\/+$/, "");
   return value.length > 0 ? value : undefined;
 }
 
