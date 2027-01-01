@@ -11,6 +11,7 @@ import type { ActionValues, PickerView } from "./picker-view.ts";
 import {
   originalMatchesReview,
   submitUpdateBelt,
+  updateBeltFollowupView,
   updateBeltView,
 } from "./update-belt-screen.ts";
 
@@ -29,12 +30,15 @@ export type GainedItemsOutcome =
 export type GainedItemsDialogBridge = {
   prompt: RoundSavePrompt;
   presentUpdate(): Promise<GainedItemsOutcome>;
+  refreshOffer(): Promise<void>;
   handleAction(values: ActionValues): boolean;
   close(): void;
 };
 
 type PendingAction = {
   resolve(values: ActionValues | null): void;
+  staleView(): PickerView;
+  refresh?: Promise<void>;
 };
 
 /**
@@ -61,8 +65,8 @@ export function createGainedItemsDialogBridge(
   // Each bridge owns one reviewed offer, including queued presentations.
   let requiresFreshOffer = false;
 
-  // The queue runs one freshness check at a time, on first display or retry.
-  // Closing can abandon that read. A write must still report its outcome.
+  // The queue runs one freshness check at a time. Closing or answering a
+  // visible form can abandon a read. Writes must still report their outcomes.
   const library: BeltUpdateLibrary = {
     async get(id) {
       if (closed) return undefined;
@@ -89,16 +93,21 @@ export function createGainedItemsDialogBridge(
     return result;
   }
 
-  async function waitForAction(view: PickerView): Promise<ActionValues | null> {
+  async function waitForAction(
+    view: PickerView,
+    staleView: () => PickerView,
+  ): Promise<ActionValues | null> {
     if (closed || pending) return null;
     let resolveAction!: PendingAction["resolve"];
     const answer = new Promise<ActionValues | null>((resolve) => {
       resolveAction = resolve;
     });
     const current: PendingAction = {
+      staleView,
       resolve(values) {
         if (pending !== current) return;
         pending = null;
+        cancelRead?.();
         resolveAction(values);
       },
     };
@@ -109,6 +118,13 @@ export function createGainedItemsDialogBridge(
       current.resolve(null);
     }
     return answer;
+  }
+
+  async function recheck(current: PendingAction): Promise<void> {
+    const matches = await originalMatchesReview(options.offer, library);
+    if (matches || pending !== current) return;
+    requiresFreshOffer = true;
+    await options.show(current.staleView());
   }
 
   return {
@@ -130,8 +146,10 @@ export function createGainedItemsDialogBridge(
           if (closed) return { status: "not-saved" };
         }
         let view = updateBeltView(options.offer, { requiresFreshOffer });
+        let staleView = () =>
+          updateBeltView(options.offer, { requiresFreshOffer: true });
         while (!closed) {
-          const values = await waitForAction(view);
+          const values = await waitForAction(view, staleView);
           if (closed || values === null) return { status: "not-saved" };
           const submitted = await submitUpdateBelt(
             options.offer,
@@ -152,12 +170,23 @@ export function createGainedItemsDialogBridge(
           }
           if (result.status === "name-taken" || result.status === "invalid") {
             view = submitted.view;
+            staleView = () =>
+              updateBeltFollowupView(options.offer, values, result, true);
             continue;
           }
           return { status: result.status };
         }
         return { status: "not-saved" };
       });
+    },
+    async refreshOffer() {
+      const current = pending;
+      if (!current || requiresFreshOffer) return;
+      // Concurrent reloads share the read for this form only.
+      current.refresh ??= recheck(current).finally(() => {
+        current.refresh = undefined;
+      });
+      return current.refresh;
     },
     handleAction(values) {
       if (!pending || !values || typeof values !== "object") return false;

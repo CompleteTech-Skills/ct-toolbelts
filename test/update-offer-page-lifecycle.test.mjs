@@ -253,10 +253,108 @@ test("one page request waits for the reviewed entry before showing the offer", a
   });
 });
 
+for (const change of [
+  "new version",
+  "same-version edit",
+  "missing entry",
+  "read failure",
+]) {
+  test(`reloading a visible offer retires Update after a ${change}`, async () => {
+    await withTempLibrary(async ({ library, entry, offer }) => {
+      let unavailable = false;
+      let replacements = 0;
+      const { lifecycle } = pendingSavePage(
+        {
+          ...library,
+          async get(id) {
+            if (unavailable) {
+              if (change === "read failure") throw new Error("read failed");
+              return undefined;
+            }
+            return library.get(id);
+          },
+          replaceIfUnchanged(...args) {
+            replacements++;
+            return library.replaceIfUnchanged(...args);
+          },
+        },
+        offer,
+      );
+      const update = lifecycle.presentUpdate();
+      const initial = await lifecycle.page();
+      assert.match(initial, /Updates sample-belt in place to version 1\.3\.0/);
+      assert.equal(await lifecycle.page(), initial);
+      if (change === "new version" || change === "same-version edit") {
+        const edit =
+          change === "new version"
+            ? { version: "4.0.0" }
+            : { description: "Edited." };
+        const replaced = await library.put(
+          JSON.stringify({ ...originalBelt, ...edit }),
+          entry.origin,
+          { replace: true },
+        );
+        assert.equal(replaced.status, "stored");
+      } else {
+        unavailable = true;
+      }
+      const current = await library.get(entry.id);
+      const reloaded = await lifecycle.page();
+      assert.match(reloaded, /value="update"[^>]*disabled/);
+      assert.match(reloaded, /fresh offer/i);
+      assert.doesNotMatch(reloaded, /1\.3\.0|value="save-as-new"[^>]*disabled/);
+      unavailable = false;
+      assert.equal(await lifecycle.page(), reloaded);
+      await lifecycle.actions[UPDATE_BELT_ACTION](action("update"));
+      assert.deepEqual(await update, { status: "changed" });
+      assert.equal(replacements, 0);
+      assert.deepEqual(await library.get(entry.id), current);
+    });
+  });
+}
+
 for (const [name, error] of [
   ["taken", "That belt name is already taken."],
   ["bad name", "Invalid belt name."],
 ]) {
+  test(`reloading a settled correction keeps "${name}" and its error when the original changes`, async () => {
+    await withTempLibrary(async ({ library, entry, offer }) => {
+      if (name === "taken") {
+        const stored = await library.put(
+          JSON.stringify({ ...originalBelt, name }),
+          "saved",
+        );
+        assert.equal(stored.status, "stored");
+      }
+      const { lifecycle } = pendingSavePage(library, offer);
+      const update = lifecycle.presentUpdate();
+      await waitForOffer(lifecycle);
+      const submit = lifecycle.actions[UPDATE_BELT_ACTION];
+      const retry = await submit(action("save-as-new", name));
+      assert.equal(retry.announcement, error);
+      assert.match(retry.main, /1\.3\.0/);
+      const newer = JSON.stringify({ ...originalBelt, version: "4.0.0" });
+      await library.put(newer, entry.origin, { replace: true });
+      const page = await lifecycle.page();
+      assert.ok(page.includes(`value="${name}"`));
+      assert.ok(page.includes(error));
+      assert.match(page, /value="update"[^>]*disabled/);
+      assert.doesNotMatch(page, /1\.3\.0/);
+      const current = await lifecycle.actions[SAVE_QUESTION_ACTION](
+        ordinarySave("late"),
+      );
+      assert.equal(current.announcement, error);
+      assert.ok(page.includes(current.main));
+      await submit(action("save-as-new", "corrected"));
+      assert.deepEqual(await update, {
+        status: "saved",
+        name: "corrected",
+        version: "1.0.0",
+      });
+      assert.equal((await library.get(entry.id)).text, newer);
+    });
+  });
+
   test(`reloading during a retry keeps the correction for "${name}" and hides the stale update`, async () => {
     await withTempLibrary(async ({ library, entry, offer }) => {
       if (name === "taken") {
@@ -303,6 +401,53 @@ for (const [name, error] of [
       }
       await submit(action("not-now"));
       assert.deepEqual(await update, { status: "not-saved" });
+    });
+  });
+}
+
+for (const end of ["close", "save-as-new", "retry"]) {
+  test(`a pending reload releases the old form on ${end}`, async () => {
+    await withTempLibrary(async ({ library, offer }) => {
+      const { lifecycle, reading, release } = pageWithPendingRead(
+        library,
+        offer,
+        2,
+      );
+      const update = lifecycle.presentUpdate();
+      await waitForOffer(lifecycle);
+      const pages = [lifecycle.page(), lifecycle.page()];
+      assert.equal(
+        await Promise.race([reading.then(() => "reading"), ...pages]),
+        "reading",
+      );
+      const submit = lifecycle.actions[UPDATE_BELT_ACTION];
+      try {
+        if (end === "close") lifecycle.close();
+        else
+          await submit(
+            action("save-as-new", end === "retry" ? "bad name" : "copy"),
+          );
+        const html = await Promise.all(pages);
+        assert.equal(html[0], html[1]);
+        if (end === "retry") {
+          assert.match(html[0], /Invalid belt name/);
+          assert.match(html[0], /1\.3\.0/);
+          await submit(action("not-now"));
+        } else {
+          assert.match(
+            html[0],
+            end === "close" ? /Nothing was saved/ : /copy.*1\.0\.0/,
+          );
+          assert.doesNotMatch(html[0], /<form/);
+        }
+        assert.equal(
+          (await update).status,
+          end === "save-as-new" ? "saved" : "not-saved",
+        );
+      } finally {
+        release(undefined);
+      }
+      assert.doesNotMatch(await lifecycle.page(), /<form/);
     });
   });
 }
@@ -413,6 +558,70 @@ function ordinarySave(name) {
   };
 }
 
+// Run the picker script against the rendered controls and dispatch POSTs locally.
+async function openPicker(lifecycle) {
+  const main = { innerHTML: await lifecycle.page() };
+  const announcement = { textContent: "" };
+  let submit;
+  const document = {
+    addEventListener(type, listener) {
+      if (type === "submit") submit = listener;
+    },
+    getElementById(id) {
+      return { main, announcement }[id];
+    },
+    querySelector: () => null,
+  };
+  class Form {}
+  class Fields extends URLSearchParams {
+    constructor(form, button) {
+      super();
+      for (const control of [...form.inputs, button]) {
+        const field = control.match(/name="([^"]+)" value="([^"]*)"/);
+        if (field) this.append(field[1], field[2]);
+      }
+    }
+  }
+  async function post(path, { method, body }) {
+    assert.equal(path, "/action");
+    assert.equal(method, "POST");
+    const values = Object.fromEntries(
+      Array.from(body.keys(), (key) => [key, body.getAll(key)]),
+    );
+    const update = await lifecycle.actions[body.get("action")](values);
+    return { ok: true, json: () => update };
+  }
+  new Function(
+    "document",
+    "HTMLFormElement",
+    "HTMLElement",
+    "FormData",
+    "fetch",
+    lifecycle.script,
+  )(document, Form, class {}, Fields, post);
+  return {
+    main,
+    announcement,
+    click(label) {
+      const html = main.innerHTML.match(/<form\b[^>]*>.*?<\/form>/s)?.[0];
+      assert.ok(html, `expected a form for ${label}`);
+      const button = html
+        .match(/<button\b[^>]*>[^<]*<\/button>/g)
+        ?.find((control) => control.endsWith(`>${label}</button>`));
+      assert.ok(button && !button.includes("disabled"), `expected ${label}`);
+      const target = new Form();
+      target.inputs = html
+        .match(/<input\b[^>]*>/g)
+        .filter(
+          (input) =>
+            !input.includes("disabled") &&
+            (!input.includes('type="checkbox"') || input.includes("checked")),
+        );
+      return submit({ target, submitter: button, preventDefault() {} });
+    },
+  };
+}
+
 for (const closeEarly of [true, false]) {
   test(`a round save confirms before the queued offer ${closeEarly ? "closes" : "appears"}`, async () => {
     await withTempLibrary(async ({ library, entry, offer }) => {
@@ -427,9 +636,8 @@ for (const closeEarly of [true, false]) {
       const question = dialog.present(ordinaryQuestion, ordinaryEligibleItems);
       await shown;
       const update = lifecycle.presentUpdate();
-      const response = lifecycle.actions[SAVE_QUESTION_ACTION](
-        ordinarySave("ordinary-belt"),
-      );
+      const picker = await openPicker(lifecycle);
+      const response = picker.click("Save");
       await reading;
       const answer = await question;
       assert.equal(answer.name, "ordinary-belt");
@@ -439,35 +647,95 @@ for (const closeEarly of [true, false]) {
       assert.ok(saved);
       assert.equal((await library.get(saved.id)).version, "1.0.0");
 
-      const early = await Promise.race([
+      await Promise.race([
         response,
         new Promise((resolve) => setImmediate(resolve)),
       ]);
-      const page = lifecycle.page();
-      if (closeEarly) lifecycle.close();
-      release(entry);
-      const html = await page;
-      if (closeEarly) {
-        assert.match(html, /The belt was saved\./);
-        assert.doesNotMatch(html, /Nothing was saved|<form/);
-      } else {
-        assert.match(html, /update-belt-answer/);
-        lifecycle.close();
-        assert.match(await lifecycle.page(), /Nothing was saved/);
-      }
-      assert.deepEqual(await update, { status: "not-saved" });
-      const confirmation = await response;
-      assert.match(confirmation.main, /The belt was saved\./);
-      assert.equal(confirmation.announcement, "The belt was saved.");
-      assert.doesNotMatch(confirmation.main, /<form/);
-      assert.equal(
-        early,
-        confirmation,
-        "the save must not wait for the queued read",
+      assert.match(picker.main.innerHTML, /The belt was saved\./);
+      assert.equal(picker.announcement.textContent, "The belt was saved.");
+      assert.doesNotMatch(
+        picker.main.innerHTML,
+        /save-question-answer|update-belt-answer/,
       );
+      const repeatedSave = await lifecycle.actions[SAVE_QUESTION_ACTION](
+        ordinarySave("late"),
+      );
+      assert.equal(repeatedSave.main, picker.main.innerHTML);
+      const next = picker.click("Continue");
+      assert.equal(
+        await Promise.race([
+          next.then(() => "returned"),
+          new Promise((resolve) => setImmediate(resolve, "waiting")),
+        ]),
+        "waiting",
+      );
+      if (closeEarly) {
+        lifecycle.close();
+        await next;
+        release(entry);
+        assert.match(picker.main.innerHTML, /The belt was saved\./);
+        assert.doesNotMatch(picker.main.innerHTML, /Nothing was saved|<form/);
+        assert.deepEqual(await update, { status: "not-saved" });
+      } else {
+        release(entry);
+        await next;
+        assert.match(picker.main.innerHTML, /update-belt-answer/);
+        await picker.click("Update belt");
+        assert.equal((await update).status, "updated");
+        assert.equal((await library.get(entry.id)).version, "1.3.0");
+        assert.match(picker.announcement.textContent, /sample-belt.*1\.3\.0/);
+        assert.doesNotMatch(picker.main.innerHTML, /<form/);
+      }
     });
   });
 }
+
+test("Continue rechecks an offer that became ready while the confirmation was visible", async () => {
+  await withTempLibrary(async ({ library, entry, offer }) => {
+    const { lifecycle, shown, reading, release } = pageWithPendingRead(
+      library,
+      offer,
+    );
+    const dialog = createRoundSaveDialog({ library, prompt: lifecycle.prompt });
+    const question = dialog.present(ordinaryQuestion, ordinaryEligibleItems);
+    await shown;
+    const picker = await openPicker(lifecycle);
+    const update = lifecycle.presentUpdate();
+    await picker.click("Save");
+    await question;
+    await reading;
+    release(entry);
+    const newer = JSON.stringify({ ...originalBelt, version: "4.0.0" });
+    await library.put(newer, entry.origin, { replace: true });
+    await picker.click("Continue");
+    assert.match(picker.main.innerHTML, /value="update"[^>]*disabled/);
+    assert.doesNotMatch(picker.main.innerHTML, /1\.3\.0/);
+    await picker.click("Not now");
+    assert.deepEqual(await update, { status: "not-saved" });
+  });
+});
+
+test("a round save confirmation also leads to the next queued save question", async () => {
+  await withTempLibrary(async ({ library, offer }) => {
+    const { lifecycle, shown } = pendingSavePage(library, offer);
+    const dialog = createRoundSaveDialog({ library, prompt: lifecycle.prompt });
+    const first = dialog.present(ordinaryQuestion, ordinaryEligibleItems);
+    await shown;
+    const picker = await openPicker(lifecycle);
+    const second = dialog.present(
+      { ...ordinaryQuestion, suggestedName: "another-belt" },
+      ordinaryEligibleItems,
+    );
+    await picker.click("Save");
+    assert.equal((await first).name, "ordinary-belt");
+    assert.match(picker.main.innerHTML, /The belt was saved\./);
+    await picker.click("Continue");
+    assert.match(picker.main.innerHTML, /value="another-belt"/);
+    await picker.click("Not now");
+    assert.deepEqual(await second, { choice: "not-now" });
+    assert.doesNotMatch(picker.main.innerHTML, /<form/);
+  });
+});
 
 test("closing during a round save waits for the submitted write to finish", async () => {
   await withTempLibrary(async ({ library, offer }) => {
@@ -566,7 +834,7 @@ test("a queued round save returns the correction form until the library stores t
 
     const saved = await submit(ordinarySave("corrected"));
     assert.match(saved.main, /The belt was saved/);
-    assert.doesNotMatch(saved.main, /save-question-answer/);
+    assert.doesNotMatch(saved.main, /<form/);
     const answer = await pending;
     assert.equal(answer.name, "corrected");
     await dialog.onAnswer(ordinaryQuestion, answer);
@@ -798,18 +1066,15 @@ test("serializes repeated update presentations and keeps the next offer answerab
 
     const first = lifecycle.presentUpdate();
     const second = lifecycle.presentUpdate();
-    await waitForOffer(lifecycle);
+    const picker = await openPicker(lifecycle);
 
-    await lifecycle.actions[UPDATE_BELT_ACTION](action("not-now"));
+    await picker.click("Not now");
     assert.deepEqual(await first, { status: "not-saved" });
 
-    await waitForOffer(lifecycle);
-    const visibleSecond = await lifecycle.page();
-    assert.match(visibleSecond, new RegExp(`value="${UPDATE_BELT_ACTION}"`));
-    const secondResponse = await lifecycle.actions[UPDATE_BELT_ACTION](
-      action("update"),
-    );
-    assert.match(secondResponse.main, /1\.3\.0/);
+    await picker.click("Continue");
+    assert.match(picker.main.innerHTML, /update-belt-answer/);
+    await picker.click("Update belt");
+    assert.match(picker.main.innerHTML, /1\.3\.0/);
     assert.deepEqual(await second, {
       status: "updated",
       name: "sample-belt",
@@ -1029,6 +1294,48 @@ for (const [method, choice, status, message] of [
     /"sample-belt" was updated to version 1\.3\.0/,
   ],
 ]) {
+  test(`a failed ${method} is visible and announced alongside the queued save question`, async () => {
+    await withTempLibrary(async ({ library, offer }) => {
+      const failure = new Error("internal write details");
+      const { lifecycle } = pendingSavePage(
+        {
+          ...library,
+          async [method]() {
+            throw failure;
+          },
+        },
+        offer,
+      );
+      const rejected = assert.rejects(lifecycle.presentUpdate(), failure);
+      await waitForOffer(lifecycle);
+      const question = lifecycle.prompt(
+        saveQuestionView(ordinaryQuestion),
+        ordinaryQuestion,
+        ordinaryEligibleItems,
+      );
+
+      const response = await lifecycle.actions[UPDATE_BELT_ACTION](
+        action(choice, "new"),
+      );
+      await rejected;
+      assert.match(response.main, /save-question-answer/);
+      assert.match(response.main, /The update offer could not be completed\./);
+      assert.equal(
+        response.announcement,
+        "The update offer could not be completed.",
+      );
+      assert.doesNotMatch(
+        response.main,
+        /internal write details|update-belt-answer/,
+      );
+      assert.ok((await lifecycle.page()).includes(response.main));
+      const answer = { action: [SAVE_QUESTION_ACTION], choice: ["not-now"] };
+      const shown = await lifecycle.actions[SAVE_QUESTION_ACTION](answer);
+      assert.deepEqual(await question, answer);
+      assert.doesNotMatch(shown.main, /could not be completed|<form/);
+    });
+  });
+
   test(`closing waits for an unfinished ${method} before reporting the outcome`, async () => {
     await withTempLibrary(async ({ library, offer }) => {
       const started = deferred();

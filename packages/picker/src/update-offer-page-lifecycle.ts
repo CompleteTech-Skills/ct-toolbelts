@@ -8,6 +8,8 @@ import type { SaveAnswerResult } from "../../core/src/save-question.ts";
 import {
   PICKER_SCRIPT,
   PICKER_STYLE,
+  actionForm,
+  el,
   renderPage,
   renderUpdate,
   type ActionValues,
@@ -39,15 +41,30 @@ type LifecycleState =
   "idle" | "offer" | "submitting" | "prompt" | "complete" | "closed";
 
 type PageOutcome =
-  GainedItemsOutcome | Extract<SaveAnswerResult, { status: "saved" }>;
+  | GainedItemsOutcome
+  | Extract<SaveAnswerResult, { status: "saved" }>
+  | { status: "update-failed" };
 
-const terminalView = (message: string): PickerView => ({
-  title: "Update belt",
-  body: [{ tag: "p", attrs: { role: "status" }, children: [message] }],
-  announcement: message,
-});
+const CONTINUE_ACTION = "continue-update-offer";
+
+function statusView(message: string, canContinue = false): PickerView {
+  const body = [el("p", { role: "status" }, message)];
+  if (canContinue) {
+    body.push(
+      actionForm(
+        CONTINUE_ACTION,
+        {},
+        el("button", { type: "submit" }, "Continue"),
+      ),
+    );
+  }
+  return { title: "Update belt", body, announcement: message };
+}
 
 function outcomeMessage(outcome: PageOutcome): string {
+  if (outcome.status === "update-failed") {
+    return "The update offer could not be completed.";
+  }
   if (outcome.status === "updated") {
     return `Belt "${outcome.name}" was updated to version ${outcome.version}.`;
   }
@@ -79,10 +96,7 @@ function viewWithOutcome(
     : message;
   return {
     title: view.title,
-    body: [
-      { tag: "p", attrs: { role: "status" }, children: [message] },
-      ...view.body,
-    ],
+    body: [el("p", { role: "status" }, message), ...view.body],
     announcement,
   };
 }
@@ -103,14 +117,15 @@ export function createUpdateOfferPageLifecycle(
     throw new TypeError("savePrompt must be a function");
   }
 
-  let currentView: PickerView = terminalView("Waiting for an update offer.");
+  let currentView: PickerView = statusView("Waiting for an update offer.");
   let state: LifecycleState = "idle";
   let saveActionInFlight: Promise<PickerUpdate> | null = null;
   const waiters = new Set<() => void>();
   let lastOutcome: PageOutcome | null = null;
   let writing = false;
   let saveAnswer: ((values: ActionValues | null) => void) | null = null;
-  let queuedPresentations = 0;
+  // Count each question until first display, including ones waiting on a read.
+  let queuedQuestions = 0;
   let presentationShown = false;
   let presentationQueue: Promise<void> = Promise.resolve();
 
@@ -123,7 +138,7 @@ export function createUpdateOfferPageLifecycle(
   };
 
   const finishClose = (): void => {
-    currentView = terminalView(
+    currentView = statusView(
       lastOutcome?.status === "saved" || lastOutcome?.status === "updated"
         ? outcomeMessage(lastOutcome)
         : "Nothing was saved.",
@@ -180,13 +195,14 @@ export function createUpdateOfferPageLifecycle(
       if (!presentationShown) {
         presentationShown = true;
         lastOutcome = null;
-        if (queuedPresentations > 0) queuedPresentations -= 1;
+        queuedQuestions -= 1;
       }
       currentView = view;
       state = "offer";
       changed();
     },
     async savePrompt(view, question, eligibleItems, submit) {
+      queuedQuestions -= 1;
       let message = "The save question could not be completed.";
       try {
         while (state !== "closed") {
@@ -235,9 +251,9 @@ export function createUpdateOfferPageLifecycle(
         saveAnswer = null;
         if (state === "prompt") {
           state = "complete";
-          currentView = terminalView(message);
+          currentView = statusView(message, queuedQuestions > 0);
           // Confirm a committed save without waiting for the next offer's read.
-          if (lastOutcome?.status === "saved" || queuedPresentations === 0) {
+          if (lastOutcome?.status === "saved" || queuedQuestions === 0) {
             changed();
           }
         }
@@ -245,20 +261,17 @@ export function createUpdateOfferPageLifecycle(
     },
   });
 
-  const finishUpdate = (outcome: GainedItemsOutcome | null): void => {
+  const finishUpdate = (outcome: PageOutcome): void => {
     if (state === "closed") return;
+    if (!presentationShown) queuedQuestions -= 1;
     lastOutcome = outcome;
     state = "complete";
-    currentView = terminalView(
-      outcome
-        ? outcomeMessage(outcome)
-        : "The update offer could not be completed.",
-    );
+    currentView = statusView(outcomeMessage(outcome), queuedQuestions > 0);
     changed();
   };
 
   const presentUpdate = (): Promise<GainedItemsOutcome> => {
-    queuedPresentations += 1;
+    queuedQuestions += 1;
     const presentation = presentationQueue.then(async () => {
       if (state === "closed") return { status: "not-saved" } as const;
       presentationShown = false;
@@ -267,11 +280,8 @@ export function createUpdateOfferPageLifecycle(
         finishUpdate(outcome);
         return outcome;
       } catch (error) {
-        finishUpdate(null);
+        finishUpdate({ status: "update-failed" });
         throw error;
-      } finally {
-        if (!presentationShown && queuedPresentations > 0)
-          queuedPresentations -= 1;
       }
     });
     presentationQueue = presentation.then(
@@ -288,24 +298,35 @@ export function createUpdateOfferPageLifecycle(
     return true;
   };
 
-  const offerResponse = async (): Promise<PickerUpdate> => {
-    if (state === "submitting") await waitForChange();
-    return renderUpdate(currentView);
+  // A reload or Continue can arrive before the next offer is ready or long
+  // after it was shown. Only an already visible offer needs another check.
+  const requestedView = async (
+    request: "navigate" | "answer",
+  ): Promise<PickerView> => {
+    if (state === "offer") await bridge.refreshOffer();
+    if (
+      state === "submitting" ||
+      (request === "navigate" &&
+        queuedQuestions > 0 &&
+        (state === "idle" || state === "complete"))
+    ) {
+      await waitForChange();
+    }
+    return currentView;
   };
+
+  const offerResponse = async (): Promise<PickerUpdate> =>
+    renderUpdate(await requestedView("answer"));
 
   const handlers: PickerHandlers = {
     async page() {
-      if (
-        state === "submitting" ||
-        (queuedPresentations > 0 && (state === "idle" || state === "complete"))
-      ) {
-        await waitForChange();
-      }
-      return renderPage(currentView);
+      return renderPage(await requestedView("navigate"));
     },
     script: PICKER_SCRIPT,
     style: PICKER_STYLE,
     actions: {
+      [CONTINUE_ACTION]: async () =>
+        renderUpdate(await requestedView("navigate")),
       [SAVE_QUESTION_ACTION]: async (values) => {
         if (saveActionInFlight) return saveActionInFlight;
         if (state !== "prompt" || !saveAnswer) {
@@ -335,7 +356,10 @@ export function createUpdateOfferPageLifecycle(
 
   return {
     ...handlers,
-    prompt: bridge.prompt,
+    prompt(...args) {
+      queuedQuestions += 1;
+      return bridge.prompt(...args);
+    },
     presentUpdate,
     handleAction,
     close() {
@@ -344,7 +368,7 @@ export function createUpdateOfferPageLifecycle(
       state = "closed";
       bridge.close();
       // Closing cannot cancel a write already handed to the library.
-      if (writing) currentView = terminalView("Saving the belt.");
+      if (writing) currentView = statusView("Saving the belt.");
       else finishClose();
     },
   };
