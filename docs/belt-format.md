@@ -36,16 +36,16 @@ The description schema allows 1–500 characters, including decoded line breaks.
 
 `format_version` is required and currently `1`. It tells a reader how to interpret the file. `version` is required SemVer for the belt itself and changes when the belt's contents or intent change. They are independent.
 
-| Field            | Required? | Meaning and limits                                                                           |
-| ---------------- | --------- | -------------------------------------------------------------------------------------------- |
-| `format_version` | Yes       | Integer `1`; file format version.                                                            |
-| `name`           | Yes       | 1–64 ASCII characters; starts with a letter or digit, then letters, digits, `.`, `_` or `-`. |
-| `version`        | Yes       | Belt SemVer, up to 64 characters.                                                            |
-| `description`    | No        | 1–500 characters when present.                                                               |
-| `license`        | No        | 1–128 characters when present; use an SPDX identifier where possible.                        |
-| `tasks`          | No        | Up to 20 distinct task labels, each 1–120 characters.                                        |
-| `category`       | No        | One category label, 1–64 characters.                                                         |
-| `items`          | Yes       | 1–50 skill or tool-server entries.                                                           |
+| Field            | Required? | Meaning and limits                                                                                                                                                                   |
+| ---------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `format_version` | Yes       | Integer `1`; file format version.                                                                                                                                                    |
+| `name`           | Yes       | 1–64 ASCII characters; starts with a letter or digit, then letters, digits, `.`, `_` or `-`.                                                                                         |
+| `version`        | Yes       | Belt SemVer, up to 64 characters.                                                                                                                                                    |
+| `description`    | No        | 1–500 characters when present.                                                                                                                                                       |
+| `license`        | No        | 1–128 characters when present; use an SPDX identifier where possible. Public belts must use `CC-BY-4.0`; see [belts/LICENSING.md](../belts/LICENSING.md).                            |
+| `tasks`          | No        | Up to 20 distinct task labels, each 1–120 characters.                                                                                                                                |
+| `category`       | No        | One category label, 1–64 characters.                                                                                                                                                 |
+| `items`          | Yes       | 1–50 skill or tool-server entries.                                                                                                                                                   |
 
 The example includes both item kinds, discovery sources, tasks, category, and license. It is written as JSON to show the parsed data:
 
@@ -136,7 +136,9 @@ The schema still enforces the HTTPS, authority, port and character restrictions;
 
 Unknown fields are rejected. That includes fields attempting to enable code mode or a decision model: those are user settings and a belt cannot switch them on.
 
-Belts and documentation in this repository are licensed under CC BY 4.0; code is MIT licensed. The optional `license` field describes the belt, not the licenses of referenced skills or tools.
+Belts and documentation in this repository are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); code is [MIT licensed](../LICENSE). The `license` field describes the belt itself, not the licenses or terms of referenced skills or tools. CompleteTech LLC names and logos are reserved and are not licensed for reuse except to identify this project, as stated in the [README](../README.md).
+
+In the general belt format (both local and `#/$defs/portableBelt`), `license` is optional and accepts 1–128 characters. For public belts checked with `checkPublicBelt` or `checkPublicBeltForSubmission` (used for repository submissions), `license` is required to be the exact value `CC-BY-4.0` (`PUBLIC_BELT_LICENSE`). If it is omitted or set to another value, the checker reports an error on the `license` field (`Public belts must use the CC-BY-4.0 license.` / `Set license to CC-BY-4.0.`). If you can license your contribution under CC BY 4.0, add or update `license: CC-BY-4.0` before submitting; see [belts/LICENSING.md](../belts/LICENSING.md) and the example in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Duplicate entries
 
