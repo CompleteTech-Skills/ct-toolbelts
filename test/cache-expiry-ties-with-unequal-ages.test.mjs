@@ -95,22 +95,35 @@ test("projects and observes tied expiries for pages with unequal ages", async ()
   assert.equal(perPage[1].pages[0].ageMs, 1_999);
   assert.equal(perPage[0].pages[0].expiresAt, 5_000);
   assert.equal(perPage[1].pages[0].expiresAt, 5_000);
+  assert.equal(perPage[0].pages[0].remainingMs, 1);
+  assert.equal(perPage[1].pages[0].remainingMs, 1);
   assert.equal(perPage[2].pages[0].expiresAt, 11_000);
-  const nextExpiry = perPage
-    .flatMap((report) => report.pages)
-    .filter((page) => page.wouldReuse)
-    .reduce(
-      (earliest, page) =>
-        earliest === null || page.expiresAt < earliest.expiresAt
-          ? { expiresAt: page.expiresAt, pages: [page] }
-          : page.expiresAt === earliest.expiresAt
-            ? { ...earliest, pages: [...earliest.pages, page] }
-            : earliest,
-      null,
-    );
-  assert.equal(nextExpiry.expiresAt, 5_000);
+  assert.equal(perPage[2].pages[0].status, "cached-fresh");
+  assert.equal(perPage[2].pages[0].limitingPolicy, "same");
+  assert.equal(perPage[2].pages[0].remainingMs, 6_001);
+
+  // A shared-policy projection exercises nextExpiry across several entries.
+  // The individual projections above cover the unequal-age, mixed-policy case.
+  const sharedPolicyReport = explainCacheHitRefreshDue({
+    entries: fixtureHits.map(({ source, page, answer }) => ({
+      source,
+      page,
+      answer: {
+        ...answer,
+        fetchedAt: source === "control" ? 1_000 : 0,
+      },
+    })),
+    originalPolicy: { keepMs: 5_000 },
+    currentPolicy: { keepMs: 5_000 },
+    now: () => projectionTime,
+  });
+  assert.equal(sharedPolicyReport.nextExpiry.expiresAt, 5_000);
+  assert.equal(sharedPolicyReport.nextExpiry.remainingMs, 1);
   assert.deepEqual(
-    nextExpiry.pages.map(({ source, page }) => [source, page]),
+    sharedPolicyReport.nextExpiry.pages.map(({ source, page }) => [
+      source,
+      page,
+    ]),
     [
       ["alpha", 1],
       ["beta", 1],
