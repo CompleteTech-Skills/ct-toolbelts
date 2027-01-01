@@ -22,6 +22,16 @@ function memoryStore() {
       async skip(key) {
         values.set(id(key), "skipped");
       },
+      async setIfUnasked(key, tokens) {
+        if (values.has(id(key))) return false;
+        values.set(id(key), tokens);
+        return true;
+      },
+      async skipIfUnasked(key) {
+        if (values.has(id(key))) return false;
+        values.set(id(key), "skipped");
+        return true;
+      },
     },
   };
 }
