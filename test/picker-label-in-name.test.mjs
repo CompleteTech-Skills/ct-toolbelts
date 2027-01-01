@@ -411,6 +411,87 @@ test("names from control content also distinguish displayed and spoken text", ()
   );
 });
 
+test("a link uses its heading's local references only when all resolve", () => {
+  const link = (ids, attrs = {}) =>
+    el(
+      "a",
+      { href: "https://example.com" },
+      el("h2", { "aria-labelledby": ids, ...attrs }, "Save"),
+    );
+  const audit = pickerLabelInNameAudit([
+    el("span", { id: "verb" }, "Delete"),
+    el("span", { id: "item" }, "draft"),
+    el("span", { id: "hidden", hidden: true }, "file"),
+    link("verb"),
+    link("missing", { "aria-label": "Save" }),
+    link("verb missing"),
+    link("verb verb"),
+    link("verb hidden"),
+    link("verb item", { "aria-label": "Save" }),
+  ]);
+
+  assert.deepEqual(
+    audit.controls.map(({ accessibleName }) => accessibleName),
+    ["Delete", "Delete draft"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText, accessibleName, source }) => [
+      visibleText,
+      accessibleName,
+      source,
+    ]),
+    [
+      ["Save", "Delete", "text"],
+      ["Save", "Delete draft", "text"],
+    ],
+  );
+});
+
+test("descendant references stop after one hop, including self-references", () => {
+  const audit = pickerLabelInNameAudit([
+    el("span", { id: "other" }, "Ignored"),
+    el("h2", { id: "action", "aria-labelledby": "other" }, "Move"),
+    el(
+      "button",
+      {},
+      el(
+        "strong",
+        {},
+        el("span", { role: "img", "aria-labelledby": "action" }),
+      ),
+      " file",
+    ),
+    el(
+      "a",
+      { href: "https://example.com" },
+      el(
+        "h2",
+        { id: "self", "aria-labelledby": "self", "aria-label": "Delete" },
+        "Save",
+      ),
+    ),
+    el(
+      "a",
+      { href: "https://example.com", id: "parent" },
+      el("h2", { "aria-labelledby": "parent" }, "Save"),
+    ),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText, accessibleName }) => [
+      visibleText,
+      accessibleName,
+    ]),
+    [
+      ["file", "Move file"],
+      ["Save", "Delete"],
+    ],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ accessibleName }) => accessibleName),
+    ["Delete"],
+  );
+});
+
 test("a partial name is not used when a descendant's contribution is unknown", () => {
   const audit = pickerLabelInNameAudit([
     el(
@@ -424,6 +505,54 @@ test("a partial name is not used when a descendant's contribution is unknown", (
   ]);
 
   assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("a nested link that may be named by title prevents a partial name", () => {
+  const icon = el("span", { "aria-hidden": "true" }, "★");
+  const action = (id, attrs, child) =>
+    el(
+      "div",
+      { id },
+      "Save ",
+      el("a", { href: "https://example.com", ...attrs }, child),
+    );
+  const audit = pickerLabelInNameAudit([
+    action("unknown", { title: "draft" }, icon),
+    el("button", { "aria-labelledby": "unknown" }, "Save draft"),
+    action("empty", { title: "draft", "aria-label": " " }, " \t"),
+    el("button", { "aria-labelledby": "empty" }, "Save"),
+    action("named", { title: "other", "aria-label": "draft" }, icon),
+    el("button", { "aria-labelledby": "named" }, "Save draft"),
+    action("blank", { title: " \n" }, icon),
+    el("button", { "aria-labelledby": "blank" }, "Save"),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ accessibleName }) => accessibleName),
+    ["Save draft", "Save"],
+  );
+  assert.deepEqual(audit.problems, []);
+});
+
+test("a title is only a fallback when computing a name from control content", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "a",
+      { href: "https://example.com" },
+      "Save ",
+      el("h2", { title: "draft" }),
+    ),
+    el(
+      "a",
+      { href: "https://example.com" },
+      "Save ",
+      el("h2", { title: "other" }, "draft"),
+    ),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ accessibleName }) => accessibleName),
+    ["Save draft"],
+  );
+  assert.deepEqual(audit.problems, []);
 });
 
 test("block boundaries separate words but inline fragments stay joined", () => {
@@ -1257,7 +1386,7 @@ test("complete flag emoji tag sequences are icons alone or next to words", () =>
   assert.deepEqual(audit.problems, []);
 });
 
-test("numeric operators and currency survive spaces across aria-hidden boundaries", () => {
+test("numeric operators, comparisons, units and currency survive aria-hidden boundaries", () => {
   for (const [before, symbol, after, expected, missing] of [
     ["Size 2 ", "×", " 4", "Size 2 × 4", "Size 2 4"],
     ["Size 2", "×", "\u00a04", "Size 2× 4", "Size 2 4"],
@@ -1265,6 +1394,16 @@ test("numeric operators and currency survive spaces across aria-hidden boundarie
     ["Size 2", "×", "4", "Size 2×4", "Size 24"],
     ["Sum ٢\u00a0", "+", " ٤", "Sum ٢ + ٤", "Sum ٢ ٤"],
     ["Change ", "−", " 2", "Change − 2", "Change 2"],
+    ["Score ", "≥", " 75", "Score ≥ 75", "Score 75"],
+    ["Score ", "≤", "\u00a0٧٥", "Score ≤ ٧٥", "Score ٧٥"],
+    ["Score ", ">", " 10", "Score > 10", "Score 10"],
+    ["Score ", "≈", " 5", "Score ≈ 5", "Score 5"],
+    ["Score ", ">=", " −5", "Score >= −5", "Score −5"],
+    ["Score ", "＜", " 10", "Score ＜ 10", "Score 10"],
+    ["Price ", "≤", " $5", "Price ≤ $5", "Price $5"],
+    ["Set 20", "°", "C", "Set 20°C", "Set 20C"],
+    ["Set 32 ", "℉", "", "Set 32 ℉", "Set 32"],
+    ["Weight 3", "㎏", "", "Weight 3㎏", "Weight 3"],
     ["Pay 3\u00a0", "€", "", "Pay 3 €", "Pay 3"],
     ["Pay 3", "€", "", "Pay 3€", "Pay 3"],
     ["Pay ", "$", " 3", "Pay $ 3", "Pay 3"],
@@ -1383,13 +1522,51 @@ test("zero-width breaks and direction marks do not split labels or names", () =>
 test("nonprinting marks cannot supply visible text or a referenced name", () => {
   const audit = pickerLabelInNameAudit([
     el("button", { "aria-label": "Save" }, "\u200b"),
+    el("button", { "aria-label": "Search" }, "\u200c"),
+    el("button", { "aria-label": "Save" }, " \u200c \t\u200d\ufe0f "),
     el("button", { "aria-label": "Save" }, "\u200e"),
     el("button", { "aria-label": "Save" }, "\u061c\u200f\u2060\ufeff\u00ad"),
     el("button", { "aria-label": "Search" }, "\u200f🔍"),
+    el("button", { "aria-label": "Search" }, "\u200c🔍"),
+    el("button", { "aria-label": "Search" }, "\u034f🔍"),
     el("span", { id: "blank" }, "\u200b\u200e"),
     el("button", { "aria-labelledby": "blank" }, "Open"),
+    el("span", { id: "joiner" }, "\u200c"),
+    el("button", { "aria-labelledby": "joiner" }, "Save"),
+    el("span", { id: "action" }, "Delete"),
+    el("span", { id: "format" }, "\u200d \u034f\ufe0f"),
+    el("button", { "aria-labelledby": "action format" }, "Save"),
+    el(
+      "div",
+      { id: "group" },
+      "Action",
+      el("fieldset", {}, el("legend", {}, "\u200c")),
+    ),
+    el("button", { "aria-labelledby": "group" }, "Save"),
   ]);
   assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("formatting alone cannot override content but joiners within labels survive", () => {
+  const word = "می\u200cروم";
+  const audit = pickerLabelInNameAudit([
+    el("button", { "aria-label": "\u200c" }, "Save"),
+    el("span", { id: "label" }, "می", el("span", {}, "\u200c"), "روم"),
+    el("button", { "aria-labelledby": "label" }, "می", "\u200c", "روم"),
+    el("button", { "aria-label": "Team 👩‍💻" }, "Team 👩", "\u200d", "💻"),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText, accessibleName }) => [
+      visibleText,
+      accessibleName,
+    ]),
+    [
+      ["Save", "Save"],
+      [word, word],
+      ["Team 👩‍💻", "Team 👩‍💻"],
+    ],
+  );
+  assert.deepEqual(audit.problems, []);
 });
 
 test("content names that depend on aria-owns are indeterminate", () => {

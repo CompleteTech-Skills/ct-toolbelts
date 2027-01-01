@@ -42,6 +42,10 @@ type LocatedElement = {
   isOwned: boolean;
 };
 
+type LabelIndex = ReadonlyMap<string, readonly LocatedElement[]>;
+// A name from content may use local IDs until it enters a referenced subtree.
+type NameContext = LabelIndex | "reference";
+
 function attribute(node: ViewElement, name: string): string | undefined {
   const entry = Object.entries(node.attrs).find(
     ([key]) => key.toLowerCase() === name,
@@ -107,7 +111,14 @@ function withoutFormatting(value: string): string {
   return value.replace(/[\u00ad\u200b\u2060\ufeff\p{Bidi_Control}]/gu, "");
 }
 
+// Check complete labels and reference parts. A joiner in a separate inline
+// fragment can still belong to a word or emoji in the surrounding text.
+function isBlank(value: string): boolean {
+  return /^[\s\p{Default_Ignorable_Code_Point}]*$/u.test(value);
+}
+
 function normalizeText(value: string): string {
+  if (isBlank(value)) return "";
   return value.replace(/\s+/g, " ").trim();
 }
 
@@ -143,17 +154,20 @@ const textBoundaries = new Set([
   "legend",
 ]);
 
-// Match complete flag tag sequences and keycaps before individual symbols.
-const emojiSequence =
-  /\u{1f3f4}[\u{e0020}-\u{e007e}]+\u{e007f}|[0-9#*]\ufe0f?\u20e3/u;
+const flag = /\u{1f3f4}[\u{e0020}-\u{e007e}]+\u{e007f}/u;
+const keycap = /[0-9#*]\ufe0f?\u20e3/u;
 // Dot menus count as icons only in isolation. Keep punctuation in "Open…".
-const standaloneIcons = new RegExp(
-  String.raw`${emojiSequence.source}|\.{3}|···|[…•\p{Symbol}\p{Extended_Pictographic}\p{Variation_Selector}\u200d]`,
-  "gu",
-);
+const icon =
+  /\.{3}|···|[…•\p{Symbol}\p{Extended_Pictographic}\p{Default_Ignorable_Code_Point}]/u;
 const iconOnly = new RegExp(
-  String.raw`^(?:${standaloneIcons.source}|\s)+$`,
+  String.raw`^(?:${keycap.source}|${icon.source}|\s)+$`,
   "u",
+);
+// Flag tags are invisible on their own. Remove the whole flag in one match
+// even if it spans both visible and aria-hidden fragments.
+const standaloneIcons = new RegExp(
+  `${flag.source}|${keycap.source}|${icon.source}`,
+  "gu",
 );
 
 // In mixed text, strip pictograms and arrows but keep symbols that can be
@@ -161,11 +175,16 @@ const iconOnly = new RegExp(
 const pictogram =
   /[×\p{Other_Symbol}\p{Extended_Pictographic}\u2190-\u21ff]\p{Variation_Selector}*\p{Emoji_Modifier}?\u200d?/u;
 const inlineIcons = new RegExp(
-  `${emojiSequence.source}|${pictogram.source}`,
+  `${flag.source}|${keycap.source}|${pictogram.source}`,
   "gu",
 );
 
 type TextRange = { start: number; end: number };
+
+// Temperature signs and compatibility units such as ㎏ and ㎡ are symbols
+// like the pictograms we filter, but qualify the number on their left.
+const unitSymbol = /^[°℃℉℥℧℮\u3371-\u337a\u3380-\u33df]/u;
+const comparison = /^[<=>~∼\u2241-\u227f\u2a66-\u2aba]/u;
 
 function isNumericSymbol(
   text: string,
@@ -173,12 +192,19 @@ function isNumericSymbol(
   symbol: string,
 ): boolean {
   const currency = /^\p{Sc}/u.test(symbol);
+  const unit = unitSymbol.test(symbol);
   // Arrows are often math symbols too, but decorate labels like "Page → 2".
-  if (!currency && !/^(?![\u2190-\u21ff])\p{Sm}/u.test(symbol)) return false;
+  if (!currency && !unit && !/^(?![\u2190-\u21ff])\p{Sm}/u.test(symbol))
+    return false;
 
   // Check the full label since spaces can separate a sign from its operands.
   const left = /\p{Nd}$/u.test(text.slice(0, position).trimEnd());
-  const right = /^\s*\p{Nd}/u.test(text.slice(position + symbol.length));
+  if (unit) return left;
+  const after = text.slice(position + symbol.length);
+  // A threshold can include an ASCII comparison pair, sign or currency.
+  if (comparison.test(symbol.normalize("NFKC")))
+    return /^=?\s*(?:[+−±∓-]\s*)?(?:\p{Sc}\s*)?\p{Nd}/u.test(after);
+  const right = /^\s*\p{Nd}/u.test(after);
   if (currency) return left || right;
   return right && (left || /^[+−±∓]/u.test(symbol));
 }
@@ -241,7 +267,10 @@ function textRole(node: ViewElement): "image" | "value" | "text" {
   return "text";
 }
 
-function nameFromContent(element: LocatedElement): string | null {
+function nameFromContent(
+  element: LocatedElement,
+  context: NameContext,
+): string | null {
   // A native label can precede button content. Its text alternative is
   // outside this audit's supported naming sources.
   if (element.hasNativeLabel) return null;
@@ -253,14 +282,17 @@ function nameFromContent(element: LocatedElement): string | null {
         typeof child !== "string" && child.node.tag.toLowerCase() === "legend",
     );
     if (!legend) return null;
-    return contentText([legend], "name")?.trim() || null;
+    return normalizeText(contentText([legend], context) ?? "") || null;
   }
   // Owned nodes can add to or reorder the accessible children.
   if (element.owns.length > 0) return null;
-  return contentText(element.children, "name");
+  return contentText(element.children, context);
 }
 
-function textAlternative(element: LocatedElement): string | null {
+function textAlternative(
+  element: LocatedElement,
+  context: NameContext,
+): string | null {
   const { node } = element;
   const role = textRole(node);
   if (role === "value") return null;
@@ -268,12 +300,16 @@ function textAlternative(element: LocatedElement): string | null {
   if (label !== "") return label;
   // Image descendants are presentational, so their glyphs cannot name it.
   if (role === "image") return null;
-  return nameFromContent(element);
+  const content = nameFromContent(element, context);
+  // A title can supply otherwise empty content, so omitting it could leave
+  // the parent with only part of its name. Title names are outside the audit.
+  if (content === null || !isBlank(content)) return content;
+  return isBlank(attribute(node, "title") ?? "") ? content : null;
 }
 
 function contentText(
   nodes: readonly LocatedNode[],
-  mode: "visible" | "name",
+  context: "visible" | NameContext,
 ): string | null {
   let text = "";
   const hidden: TextRange[] = [];
@@ -289,10 +325,10 @@ function contentText(
         continue;
       }
       const { node } = child;
-      if (isHidden(node, mode)) continue;
+      if (isHidden(node, context === "visible" ? "visible" : "name")) continue;
       const boundary = textBoundaries.has(node.tag.toLowerCase());
       if (boundary) text += " ";
-      if (mode === "visible") {
+      if (context === "visible") {
         const role = textRole(node);
         if (role === "value") return false;
         if (
@@ -302,9 +338,10 @@ function contentText(
           return false;
       } else {
         // An owned child may belong to a different accessible parent.
-        if (child.isOwned || hasAttribute(node, "aria-labelledby"))
-          return false;
-        const part = textAlternative(child);
+        if (child.isOwned) return false;
+        const part = hasAttribute(node, "aria-labelledby")
+          ? nameFromReferences(node, context)
+          : textAlternative(child, context);
         if (part === null) return false;
         text += part;
       }
@@ -381,36 +418,39 @@ function normalizedAriaLabel(node: ViewElement): string {
   return normalizeText(withoutFormatting(attribute(node, "aria-label") ?? ""));
 }
 
+function nameFromReferences(
+  node: ViewElement,
+  context: NameContext,
+): string | null {
+  // A second reference inside a target could form a cycle. Never chain IDs.
+  if (context === "reference") return null;
+  const ids = idReferences(node, "aria-labelledby");
+  if (ids.length === 0 || new Set(ids).size !== ids.length) return null;
+
+  const parts: string[] = [];
+  for (const id of ids) {
+    // renderPage already supplies both IDs outside the view body.
+    if (id === PICKER_MAIN_ID || id === PICKER_ANNOUNCEMENT_ID) return null;
+    const matches = context.get(id);
+    if (matches?.length !== 1) return null;
+    const target = matches[0]!;
+    if (target.hiddenByAncestor || isHidden(target.node)) return null;
+    // Even a self-reference can contribute its own aria-label or content.
+    const part = normalizeText(textAlternative(target, "reference") ?? "");
+    if (part === "") return null;
+    parts.push(part);
+  }
+  return parts.join(" ");
+}
+
 function resolveAccessibleName(
   element: LocatedElement,
-  byId: ReadonlyMap<string, readonly LocatedElement[]>,
+  byId: LabelIndex,
 ): { name: string; source: PickerLabelInNameSource } | null {
   const { node } = element;
   if (hasAttribute(node, "aria-labelledby")) {
-    const ids = idReferences(node, "aria-labelledby");
-    if (ids.length === 0 || new Set(ids).size !== ids.length) {
-      return null;
-    }
-    const parts: string[] = [];
-    for (const id of ids) {
-      // renderPage already supplies both IDs outside the view body.
-      if (id === PICKER_MAIN_ID || id === PICKER_ANNOUNCEMENT_ID) return null;
-      const matches = byId.get(id) ?? [];
-      if (matches.length !== 1) {
-        return null;
-      }
-      const target = matches[0]!;
-      if (target.hiddenByAncestor || isHidden(target.node)) {
-        return null;
-      }
-      // A reference can point to the control itself. Do not follow aria-labelledby again.
-      const part = normalizeText(textAlternative(target) ?? "");
-      if (part === "") {
-        return null;
-      }
-      parts.push(part);
-    }
-    return { name: parts.join(" "), source: "aria-labelledby" };
+    const name = nameFromReferences(node, byId);
+    return name === null ? null : { name, source: "aria-labelledby" };
   }
 
   const ariaLabel = normalizedAriaLabel(node);
@@ -418,7 +458,7 @@ function resolveAccessibleName(
     return { name: ariaLabel, source: "aria-label" };
   }
 
-  const name = normalizeText(nameFromContent(element) ?? "");
+  const name = normalizeText(nameFromContent(element, byId) ?? "");
   return name === "" ? null : { name, source: "text" };
 }
 
