@@ -1,4 +1,5 @@
 import {
+  isBeltNoticeDate,
   needsRefresh,
   readBeltNotices,
   safeBeltNoticeText,
@@ -44,14 +45,6 @@ function assertNow(now: Date): Date {
     throw new TypeError("now must be a valid Date");
   }
   return new Date(now.getTime());
-}
-
-function isValidDateString(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.trim().length > 0 &&
-    Number.isFinite(Date.parse(value))
-  );
 }
 
 function copySnapshot(
@@ -220,7 +213,7 @@ export function announceWithdrawalOfflineDate(
 
   const stale = needsRefresh(snapshot, evaluatedDate, input.maxAgeMs);
   const lastChecked =
-    snapshot !== null && isValidDateString(snapshot.checkedAt)
+    snapshot !== null && isBeltNoticeDate(snapshot.checkedAt)
       ? snapshot.checkedAt
       : null;
   const snapshotStatus: WithdrawalOfflineSnapshotStatus =

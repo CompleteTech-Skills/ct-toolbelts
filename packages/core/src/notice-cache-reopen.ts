@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import {
   checkBeltNotice,
+  isBeltNoticeDate,
   needsRefresh,
   readBeltNotices,
   safeBeltNoticeText,
@@ -52,14 +53,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isValidDateString(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.trim().length > 0 &&
-    Number.isFinite(Date.parse(value))
-  );
-}
-
 function readNow(clock: () => Date): Date {
   const value = clock();
   if (!(value instanceof Date) || !Number.isFinite(value.getTime())) {
@@ -80,7 +73,7 @@ function validateSaved(value: unknown): SavedBeltNotices | null {
   ) {
     throw new TypeError("Saved belt notice cache has unexpected fields");
   }
-  if (!isValidDateString(value.checkedAt)) {
+  if (!isBeltNoticeDate(value.checkedAt)) {
     throw new TypeError("Saved belt notice cache has invalid checkedAt");
   }
   return {
