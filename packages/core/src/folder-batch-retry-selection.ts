@@ -1,3 +1,4 @@
+import { DEFAULT_OFFLINE_PIN_READ_CONCURRENCY } from "./folder-pin-offline-inventory.ts";
 import {
   cacheSkillFolder,
   type CachedSkillFolder,
@@ -18,6 +19,8 @@ export type FolderBatchOutcome =
 export type FolderBatchOptions = {
   cacheRoot: string;
   readSnapshot: (identity: SkillFolderIdentity) => Promise<SkillFolderSnapshot>;
+  /** Maximum folder cache attempts in flight at once. Defaults to 4. */
+  maxConcurrency?: number;
 };
 
 export type FolderBatch = {
@@ -30,7 +33,14 @@ export async function cacheSkillFolderBatch(
   requests: readonly FolderBatchRequest[],
   options: FolderBatchOptions,
 ): Promise<FolderBatch> {
-  const { cacheRoot, readSnapshot } = options;
+  const {
+    cacheRoot,
+    readSnapshot,
+    maxConcurrency = DEFAULT_OFFLINE_PIN_READ_CONCURRENCY,
+  } = options;
+  if (!Number.isInteger(maxConcurrency) || maxConcurrency < 1) {
+    throw new RangeError("maxConcurrency must be a positive integer");
+  }
   const identities = requests.map((request) => ({
     repository: request.repository,
     folder: request.folder,
@@ -42,36 +52,56 @@ export async function cacheSkillFolderBatch(
     error: new Error("Folder has not been cached yet"),
   }));
   const pending = new Map<number, Promise<void>>();
+  const queue: Array<() => void> = [];
+  let active = 0;
+
+  function drain(): void {
+    while (active < maxConcurrency && queue.length > 0) {
+      const start = queue.shift()!;
+      active += 1;
+      start();
+    }
+  }
 
   function load(position: number): Promise<void> {
     const existing = pending.get(position);
     if (existing) return existing;
     const identity = identities[position]!;
-    const attempt = (async () => {
-      try {
-        const value = await cacheSkillFolder({
-          repository: identity.repository,
-          folder: identity.folder,
-          commit: identity.commit,
-          cacheRoot,
-          readSnapshot,
-        });
-        outcomes[position] = {
-          status: "cached",
-          identity: { ...identity },
-          value,
-        };
-      } catch (error) {
-        outcomes[position] = {
-          status: "failed",
-          identity: { ...identity },
-          error,
-        };
-      } finally {
-        pending.delete(position);
-      }
-    })();
+    let resolveAttempt!: () => void;
+    const attempt = new Promise<void>((resolve) => {
+      resolveAttempt = resolve;
+    });
     pending.set(position, attempt);
+    queue.push(() => {
+      void (async () => {
+        try {
+          const value = await cacheSkillFolder({
+            repository: identity.repository,
+            folder: identity.folder,
+            commit: identity.commit,
+            cacheRoot,
+            readSnapshot,
+          });
+          outcomes[position] = {
+            status: "cached",
+            identity: { ...identity },
+            value,
+          };
+        } catch (error) {
+          outcomes[position] = {
+            status: "failed",
+            identity: { ...identity },
+            error,
+          };
+        } finally {
+          pending.delete(position);
+          active -= 1;
+          drain();
+          resolveAttempt();
+        }
+      })();
+    });
+    drain();
     return attempt;
   }
 
