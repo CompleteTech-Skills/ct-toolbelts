@@ -626,6 +626,9 @@ export function inferFields(entry: IndexEntry): IndexEntry {
   return result;
 }
 
+const compareCodeUnits = (a: string, b: string): number =>
+  a < b ? -1 : a > b ? 1 : 0;
+
 export function sameValue(actual: unknown, expected: unknown): boolean {
   if (Array.isArray(actual) && Array.isArray(expected)) {
     if (actual.length !== expected.length) return false;
@@ -633,15 +636,14 @@ export function sameValue(actual: unknown, expected: unknown): boolean {
       if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
       if (typeof value === "object" && value !== null)
         return `{${Object.entries(value)
-          .sort(([a], [b]) => a.localeCompare(b))
+          .sort(([a], [b]) => compareCodeUnits(a, b))
           .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
           .join(",")}}`;
       return JSON.stringify(value) ?? "undefined";
     };
-    return actual
-      .map(canonical)
-      .sort()
-      .every((value, index) => value === expected.map(canonical).sort()[index]);
+    const actualItems = actual.map(canonical).sort(compareCodeUnits);
+    const expectedItems = expected.map(canonical).sort(compareCodeUnits);
+    return actualItems.every((value, index) => value === expectedItems[index]);
   }
   return actual === expected;
 }

@@ -115,13 +115,14 @@ export async function copyOfflineSkillFolderFiles(
       continue;
     }
 
+    const cachedFiles = new Set(cached.files);
     for (const [fileIndex, path] of request.files.entries()) {
       const identity: SkillFolderIdentity = {
         repository: request.repository,
         folder: request.folder,
         commit: request.commit,
       };
-      if (!cached.files.includes(path)) {
+      if (!cachedFiles.has(path)) {
         results.push({
           requestIndex,
           fileIndex,

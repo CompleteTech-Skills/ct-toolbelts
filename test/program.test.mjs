@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import {
   mkdir,
@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import {
   createLocator,
   openGrants,
+  openOverrides,
   runProgramCommand,
 } from "../packages/adapters/src/program.ts";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
@@ -1128,23 +1129,53 @@ test("nothing can be allowed that the question does not show", async (t) => {
     assert.match(p.asked.at(-1), new RegExp(`rule ${rule}\\)`));
 });
 
-test("a save that lost its lock changes nothing", async (t) => {
-  const home = await newHome(t);
-  const path = join(dataRoot(home), "trust.json");
-  await mkdir(dataRoot(home), { recursive: true });
-  const before = '{"grants":[],"organizations":[]}';
-  await writeFile(path, before);
-  const grants = openGrants(path, () => {
-    // Another program takes the lock over between reading and writing.
-    writeFileSync(`${path}.lock`, "another program");
+test("an answer saved by another program in the meantime is kept", async (t) => {
+  const root = dataRoot(await newHome(t));
+  await mkdir(root, { recursive: true });
+  // Another program takes over the lock and saves, once, between reading and
+  // replacing the file.
+  const meanwhile = (path, text) => {
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      rmSync(`${path}.lock`, { recursive: true });
+      writeFileSync(path, JSON.stringify(text));
+    };
+  };
+  const trust = join(root, "trust.json");
+  const other = { grant: { scope: "skill", scopeId: "b" }, label: "b" };
+  const takeTrust = meanwhile(trust, { grants: [other], organizations: [] });
+  await openGrants(trust, () => {
+    takeTrust();
     return new Date();
-  });
-  await assert.rejects(
-    grants.save({ scope: "skill", scopeId: "a" }, "a"),
-    /Nothing was saved/,
+  }).save({ scope: "skill", scopeId: "a" }, "a");
+  assert.deepEqual(
+    JSON.parse(await readFile(trust, "utf8")).grants.map(({ label }) => label),
+    ["b", "a"],
   );
-  assert.equal(await readFile(path, "utf8"), before);
-  assert.equal(await readFile(`${path}.lock`, "utf8"), "another program");
+
+  const overrides = join(root, "overrides.json");
+  const answer = (path) => ({
+    kind: "type",
+    repository: repo,
+    path,
+    type: "prompt-injection",
+    createdAt: "2027-01-01T00:00:00.000Z",
+  });
+  const takeOverrides = meanwhile(overrides, [answer("skills/b")]);
+  const added = {
+    ...answer("skills/a"),
+    get kind() {
+      takeOverrides();
+      return "type";
+    },
+  };
+  await openOverrides(overrides).add([added]);
+  assert.deepEqual(
+    JSON.parse(await readFile(overrides, "utf8")).map(({ path }) => path),
+    ["skills/b", "skills/a"],
+  );
 });
 
 // ---- Whole belts
