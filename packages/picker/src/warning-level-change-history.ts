@@ -1,4 +1,5 @@
 import type { LoadScore, LoadScoreLevel } from "../../core/src/load-score.ts";
+import type { ScoreSettings } from "../../core/src/score-settings.ts";
 import {
   describeScore,
   scoreWarningText,
@@ -9,6 +10,7 @@ import {
 export type WarningLevelChangePreview = {
   readonly score: LoadScore;
   readonly options: DescribeScoreOptions;
+  readonly settings?: ScoreSettings;
 };
 
 export type WarningLevelChangeOptions = {
@@ -71,6 +73,22 @@ function confirmationNote(warning: ScoreWarning): string {
   return "No confirmation click is required.";
 }
 
+function thresholdNote(
+  level: LoadScoreLevel | null,
+  settings: ScoreSettings | undefined,
+): string | null {
+  if (level === null || settings === undefined) return null;
+  switch (level) {
+    case "good":
+    case "warning":
+      return `Warning starts at ${settings.warning}.`;
+    case "slow-down":
+      return `Slow down starts at ${settings.slowDown}.`;
+    case "strong-warning":
+      return `Strong warning starts at ${settings.strongWarning}.`;
+  }
+}
+
 function skippedNote(skippedLevels: readonly LoadScoreLevel[]): string | null {
   if (skippedLevels.length === 0) {
     return null;
@@ -88,6 +106,7 @@ function buildCompactText(
   limitsChanged: boolean,
   skippedLevels: readonly LoadScoreLevel[],
   confirmationText: string,
+  threshold: string | null,
 ): string {
   const parts: string[] = [
     `Previous: ${previousText}.`,
@@ -106,6 +125,7 @@ function buildCompactText(
   }
 
   parts.push(confirmationText);
+  if (threshold !== null) parts.push(threshold);
   return parts.join(" ");
 }
 
@@ -142,6 +162,7 @@ export function explainWarningLevelChange(
     limitsChanged,
     skippedLevels,
     confirmationText,
+    thresholdNote(current.level, currentPreview.settings),
   );
 
   return Object.freeze({

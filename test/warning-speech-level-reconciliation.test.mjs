@@ -8,27 +8,35 @@ import { mayLoad } from "../packages/picker/src/score-warning.ts";
 import { spokenScoreWarning } from "../packages/picker/src/warning-spoken-number-clarity.ts";
 import { explainWarningLevelChange } from "../packages/picker/src/warning-level-change-history.ts";
 
-function halfUpScoreAt75(settings) {
-  // One loaded item using 10% of the window gives (1 + multiplier * 10) / 2.
-  // 74.95 therefore rounds half up to the displayed score 75.
-  const multiplier = 14.89;
+function scoreAt75(settings) {
+  // Both entries use the ordinary load fields; one is resident and one is new.
+  // With two items and 29.6% of the window used, the default multiplier gives 75.
   return scoreWithSettings(
     {
-      items: [{ kind: "tool", tokens: 10_000, loaded: true }],
+      items: [
+        { kind: "skill", tokens: 10_000, loaded: true },
+        { kind: "tool", tokens: 19_600, loaded: false, resident: true },
+      ],
       totalContext: 100_000,
     },
-    { ...settings, multiplier },
+    settings,
   );
 }
 
 function assertPreviewPair(previousSettings, currentSettings, options) {
-  const previousScore = halfUpScoreAt75(previousSettings);
-  const currentScore = halfUpScoreAt75(currentSettings);
+  const previousScore = scoreAt75(previousSettings);
+  const currentScore = scoreAt75(currentSettings);
   assert.equal(previousScore.display, "75");
   assert.equal(currentScore.display, "75");
+  assert.equal(currentScore.itemCount, 2);
+  assert.equal(currentScore.tokensUsed, 29_600);
 
-  const previous = { score: previousScore, options };
-  const current = { score: currentScore, options };
+  const previous = {
+    score: previousScore,
+    options,
+    settings: previousSettings,
+  };
+  const current = { score: currentScore, options, settings: currentSettings };
   const history = explainWarningLevelChange(previous, current);
   const spoken = spokenScoreWarning(currentScore, currentSettings, options);
 
@@ -47,6 +55,7 @@ function assertPreviewPair(previousSettings, currentSettings, options) {
 
   assert.match(spoken, /Load score 75\. Level: Strong warning\./);
   assert.match(spoken, /Strong warning starts at 40\./);
+  assert.match(history.visibleText, /Strong warning starts at 40\./);
   assert.match(history.currentText, /Hey bro, slow down\./);
   assert.match(spoken, /Hey bro, slow down\./);
   if (options.personPresent) {
@@ -104,8 +113,20 @@ test("spoken and visible warning details track each constant-score threshold pre
     contextEstimate: true,
   });
 
-  const restoredScore = halfUpScoreAt75(DEFAULT_SCORE_SETTINGS);
+  const restoredScore = scoreAt75(DEFAULT_SCORE_SETTINGS);
   const restoredOptions = { estimate: false, personPresent: true };
+  const restoredHistory = explainWarningLevelChange(
+    {
+      score: restoredScore,
+      options: restoredOptions,
+      settings: DEFAULT_SCORE_SETTINGS,
+    },
+    {
+      score: restoredScore,
+      options: restoredOptions,
+      settings: DEFAULT_SCORE_SETTINGS,
+    },
+  );
   const restoredSpeech = spokenScoreWarning(
     restoredScore,
     DEFAULT_SCORE_SETTINGS,
@@ -113,6 +134,7 @@ test("spoken and visible warning details track each constant-score threshold pre
   );
   assert.equal(restoredScore.display, "75");
   assert.equal(restoredScore.level, "strong-warning");
+  assert.match(restoredHistory.visibleText, /Strong warning starts at 75\./);
   assert.match(restoredSpeech, /Strong warning starts at 75\./);
   assert.match(
     restoredSpeech,
