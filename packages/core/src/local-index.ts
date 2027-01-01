@@ -39,7 +39,7 @@ const SUPPORTED_FORMAT_VERSION = 1;
 type ScopedEntry = { scope: string; entry: IndexEntry };
 type StoredFile = { version: 1; records: ScopedEntry[] };
 
-type ReadResult =
+export type DecodedLocalIndex =
   | {
       status: "supported";
       scopes: Map<string, Map<string, IndexEntry>>;
@@ -59,59 +59,82 @@ function formatVersion(version: unknown): string {
   }
 }
 
-function readScopes(text: string | undefined): ReadResult {
+function decodeStoredRecord(record: unknown): ScopedEntry | undefined {
+  if (record === null || typeof record !== "object" || Array.isArray(record)) {
+    return undefined;
+  }
+  const candidate = record as { scope?: unknown; entry?: unknown };
+  if (
+    typeof candidate.scope !== "string" ||
+    candidate.scope.length === 0 ||
+    !Object.hasOwn(candidate, "entry")
+  ) {
+    return undefined;
+  }
+  const entry = checkIndexEntry(candidate.entry);
+  return { scope: candidate.scope, entry };
+}
+
+export function decodeStoredIndex(
+  text: string | undefined,
+  options?: { strict?: boolean },
+): DecodedLocalIndex {
+  const strict = options?.strict === true;
   const scopes = new Map<string, Map<string, IndexEntry>>();
+  if (text === undefined) return { status: "supported", scopes };
+  let parsed: unknown;
   try {
-    if (text !== undefined) {
-      const parsed: unknown = JSON.parse(text);
-      if (
-        parsed !== null &&
-        typeof parsed === "object" &&
-        !Array.isArray(parsed)
-      ) {
-        const envelope = parsed as { version?: unknown; records?: unknown };
-        if (
-          Object.hasOwn(envelope, "version") &&
-          envelope.version !== SUPPORTED_FORMAT_VERSION
-        ) {
-          return {
-            status: "unsupported",
-            version: envelope.version,
-            scopes,
-          };
-        }
-        const records = envelope.records;
-        if (Array.isArray(records)) {
-          for (const record of records) {
-            try {
-              if (
-                record === null ||
-                typeof record !== "object" ||
-                Array.isArray(record)
-              )
-                continue;
-              const candidate = record as { scope?: unknown; entry?: unknown };
-              if (
-                typeof candidate.scope !== "string" ||
-                candidate.scope.length === 0
-              )
-                continue;
-              const entry = checkIndexEntry(candidate.entry);
-              if (!entry.mayBeSaved) continue;
-              let byId = scopes.get(candidate.scope);
-              if (!byId) scopes.set(candidate.scope, (byId = new Map()));
-              byId.set(entry.id, entry);
-            } catch {
-              // Damaged records are independent; retain the valid records around them.
-            }
-          }
-        }
-      }
-    }
-  } catch {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    if (strict) throw error;
     // A missing or damaged index is rebuilt from the next successful source refresh.
+    return { status: "supported", scopes };
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    if (strict) throw new TypeError("Invalid index file");
+    return { status: "supported", scopes };
+  }
+  const envelope = parsed as { version?: unknown; records?: unknown };
+  if (
+    Object.hasOwn(envelope, "version") &&
+    envelope.version !== SUPPORTED_FORMAT_VERSION
+  ) {
+    if (strict) throw new TypeError("Invalid index file");
+    return {
+      status: "unsupported",
+      version: envelope.version,
+      scopes,
+    };
+  }
+  if (strict && !Object.hasOwn(envelope, "version")) {
+    throw new TypeError("Invalid index file");
+  }
+  const records = envelope.records;
+  if (!Array.isArray(records)) {
+    if (strict) throw new TypeError("Invalid index file");
+    return { status: "supported", scopes };
+  }
+  for (const record of records) {
+    try {
+      const decoded = decodeStoredRecord(record);
+      if (!decoded) {
+        if (strict) throw new TypeError("Invalid index record");
+        continue;
+      }
+      if (!decoded.entry.mayBeSaved) continue;
+      let byId = scopes.get(decoded.scope);
+      if (!byId) scopes.set(decoded.scope, (byId = new Map()));
+      byId.set(decoded.entry.id, decoded.entry);
+    } catch (error) {
+      if (strict) throw error;
+      // Damaged records are independent; retain the valid records around them.
+    }
   }
   return { status: "supported", scopes };
+}
+
+function readScopes(text: string | undefined): DecodedLocalIndex {
+  return decodeStoredIndex(text, { strict: false });
 }
 
 function cloneScopes(
@@ -180,6 +203,46 @@ function mergeEntries(entries: readonly IndexEntry[]): IndexEntry {
   merged.private = isPrivate;
   merged.mayBeSaved = ordered.some((entry) => entry.mayBeSaved);
   return merged;
+}
+
+export function createLocalIndexReadView(
+  scopes: Map<string, Map<string, IndexEntry>>,
+): Pick<LocalIndex, "get" | "getOutsideScope" | "all" | "shareable"> {
+  const all = (): IndexEntry[] => {
+    const byId = new Map<string, IndexEntry[]>();
+    for (const entries of scopes.values())
+      for (const entry of entries.values()) {
+        const list = byId.get(entry.id) ?? [];
+        list.push(entry);
+        byId.set(entry.id, list);
+      }
+    return [...byId.values()]
+      .map(mergeEntries)
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  };
+  return {
+    get: (id) => {
+      const entries = [...scopes.values()]
+        .map((values) => values.get(id))
+        .filter((entry): entry is IndexEntry => entry !== undefined);
+      return entries.length === 0 ? undefined : mergeEntries(entries);
+    },
+    getOutsideScope: (scope, id) => {
+      const entries = [...scopes]
+        .filter(([name]) => name !== scope)
+        .map(([, values]) => values.get(id))
+        .filter(
+          (entry): entry is IndexEntry =>
+            entry !== undefined && entry.mayBeSaved,
+        );
+      return entries.length === 0 ? undefined : mergeEntries(entries);
+    },
+    all,
+    shareable: () =>
+      all()
+        .filter((entry) => !entry.private)
+        .map(copy),
+  };
 }
 
 export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
@@ -360,44 +423,13 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
     discardPrevious = false,
   ): Promise<void> =>
     changeMany([{ scope, entries }], replace, discardPrevious);
-  const all = (): IndexEntry[] => {
-    const byId = new Map<string, IndexEntry[]>();
-    for (const entries of scopes.values())
-      for (const entry of entries.values()) {
-        const list = byId.get(entry.id) ?? [];
-        list.push(entry);
-        byId.set(entry.id, list);
-      }
-    return [...byId.values()]
-      .map(mergeEntries)
-      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  };
+  const readView = createLocalIndexReadView(scopes);
   return {
     add: (scope, entries) => change(scope, entries, false),
     refresh: (scope, entries) => change(scope, entries, true),
     replaceScope: (scope, entries) => change(scope, entries, true, true),
     replaceScopes: (replacements) => changeMany(replacements, true, true),
-    get: (id) => {
-      const entries = [...scopes.values()]
-        .map((values) => values.get(id))
-        .filter((entry): entry is IndexEntry => entry !== undefined);
-      return entries.length === 0 ? undefined : mergeEntries(entries);
-    },
-    getOutsideScope: (scope, id) => {
-      const entries = [...scopes]
-        .filter(([name]) => name !== scope)
-        .map(([, values]) => values.get(id))
-        .filter(
-          (entry): entry is IndexEntry =>
-            entry !== undefined && entry.mayBeSaved,
-        );
-      return entries.length === 0 ? undefined : mergeEntries(entries);
-    },
-    all,
-    shareable: () =>
-      all()
-        .filter((entry) => !entry.private)
-        .map(copy),
+    ...readView,
   };
 }
 
