@@ -65,6 +65,13 @@ test("failed source refresh agrees with policy history from accepted copies", as
   });
   assert.equal(accepted2.state.list.revision, 2);
   assert.ok(
+    accepted2.state.waiting.some((source) => source.id === "new-catalog"),
+  );
+  assert.equal(
+    accepted2.state.list.sources.some((source) => source.id === "new-catalog"),
+    false,
+  );
+  assert.ok(
     accepted2.notices.some(
       (notice) => notice.kind === "new-source" && notice.id === "new-catalog",
     ),
@@ -133,6 +140,13 @@ test("failed source refresh agrees with policy history from accepted copies", as
     },
   });
   assert.equal(recovered.state.list.revision, 3);
+  assert.ok(
+    recovered.state.waiting.some((source) => source.id === "new-catalog"),
+  );
+  assert.equal(
+    recovered.state.list.sources.some((source) => source.id === "new-catalog"),
+    false,
+  );
   assert.equal(
     recovered.notices.some((notice) => notice.id === "phantom-catalog"),
     false,
@@ -146,15 +160,15 @@ test("failed source refresh agrees with policy history from accepted copies", as
   assert.equal(recoveredSummary.revision, 3);
 
   const acceptedHistory = [
-    structuredClone(BUILT_IN_SOURCES),
-    structuredClone(revision2),
-    structuredClone(revision3),
+    initial.state.list,
+    accepted2.state.list,
+    recovered.state.list,
   ];
   const units = compareSourceReviewPolicyUnits(acceptedHistory);
   assert.deepEqual(units.gaps, []);
   assert.deepEqual(
     units.introduced.map(({ revision, sourceId }) => [revision, sourceId]),
-    [[2, "new-catalog"]],
+    [],
   );
   assert.deepEqual(
     units.removed.map(({ revision, sourceId }) => [revision, sourceId]),
@@ -182,6 +196,5 @@ test("failed source refresh agrees with policy history from accepted copies", as
       },
     },
   ]);
-  assert.equal(entry(acceptedHistory[1], "new-catalog").id, "new-catalog");
   assert.equal(entry(acceptedHistory[2], "skillsmp").dailyLimit, 20);
 });
