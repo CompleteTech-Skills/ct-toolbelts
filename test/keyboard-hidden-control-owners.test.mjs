@@ -62,6 +62,25 @@ test("a bare form attribute leaves a nested hidden input without an owner", () =
   assert.equal(findKeyboardActionAmbiguities(tree).length, 1);
 });
 
+test("an empty form attribute does not match a form with an empty id", () => {
+  const tree = view(
+    el("form", { id: "" }, submit("Go")),
+    el("form", { id: "second" }, hidden("result", "item"), submit("Go")),
+    hidden("result", "item", { form: "" }),
+  );
+
+  assert.equal(findKeyboardActionAmbiguities(tree).length, 1);
+});
+
+test("an empty form attribute leaves an external submitter ownerless", () => {
+  const tree = view(
+    el("form", { id: "" }, submit("Go")),
+    submit("Go", { form: "", name: "action", value: "external" }),
+  );
+
+  assert.deepEqual(findKeyboardActionAmbiguities(tree), []);
+});
+
 test("disabled fieldsets exclude hidden controls except inside their first legend", () => {
   const form = (id, ignored) =>
     el(

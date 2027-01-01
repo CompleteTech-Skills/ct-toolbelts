@@ -99,7 +99,7 @@ function formOf(
 ): ViewElement | undefined {
   const formId = attr(submitter, "form");
   if (formId !== undefined || hasAttr(submitter, "form")) {
-    if (formId === undefined) return undefined;
+    if (formId === undefined || formId === "") return undefined;
     return elements.find(
       ({ element }) =>
         element.tag.toLowerCase() === "form" && attr(element, "id") === formId,
@@ -116,7 +116,7 @@ function ownerOf(
 ): ViewElement | undefined {
   const explicitId = attr(control.element, "form");
   if (explicitId !== undefined || hasAttr(control.element, "form")) {
-    if (explicitId === undefined) return undefined;
+    if (explicitId === undefined || explicitId === "") return undefined;
     const referenced = elements.find(
       ({ element }) => attr(element, "id") === explicitId,
     )?.element;
