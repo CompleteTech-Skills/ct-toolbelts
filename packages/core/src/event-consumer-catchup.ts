@@ -71,7 +71,17 @@ export async function catchUpSessionEvents(o: {
   const prior = Array.from(o.checkpoint ?? [], (event) =>
     event ? copyEvent(event) : undefined,
   );
-  const current = (await o.events.refresh()).map(snapshotEvent);
+  const refreshed = await o.events.refresh();
+  // Array.from visits holes so an incomplete refreshed array is rejected
+  // with the missing position before publishing a checkpoint or new events.
+  const current = Array.from(refreshed, (event, index) => {
+    if (!event || typeof event !== "object") {
+      throw new TypeError(
+        `Refreshed session event history is missing position ${index}`,
+      );
+    }
+    return snapshotEvent(event);
+  });
   const prefixMatches =
     prior.length <= current.length &&
     prior.every(
