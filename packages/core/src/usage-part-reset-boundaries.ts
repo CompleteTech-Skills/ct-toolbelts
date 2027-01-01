@@ -28,15 +28,13 @@ export type UsagePartResetBreakdown = {
 export function usagePartResetBoundaries(
   events: readonly SeenEvent[],
 ): UsagePartResetBreakdown[] {
-  contextUsage({ events });
+  const trace = contextUsage({ events, trace: true }).eventTrace ?? [];
 
   const output = new Map<string, UsagePartResetBreakdown>();
   const partChanges = new Map<string, Map<string, number>>();
-  const prefixes: SeenEvent[] = [];
 
   for (let eventIndex = 0; eventIndex < events.length; eventIndex += 1) {
     const event = events[eventIndex];
-    prefixes.push(event);
     if (event.kind !== "skill") continue;
 
     let result = output.get(event.name);
@@ -56,10 +54,10 @@ export function usagePartResetBoundaries(
       continue;
 
     const previousTokens = result.totalTokens;
-    const totalTokens =
-      contextUsage({ events: prefixes }).items.find(
-        (item) => item.kind === "skill" && item.name === event.name,
-      )?.tokens ?? 0;
+    const checkpoint = trace[eventIndex];
+    if (checkpoint?.kind !== "skill" || checkpoint.name !== event.name)
+      throw new Error("Missing skill usage checkpoint");
+    const totalTokens = checkpoint.afterTokens;
     const deltaTokens = totalTokens - previousTokens;
 
     if (event.text !== undefined && event.textMode === "current") {
@@ -85,12 +83,17 @@ export function usagePartResetBoundaries(
         if (changes === undefined)
           throw new Error("Missing skill part changes");
         changes.set(event.part, (changes.get(event.part) ?? 0) + deltaTokens);
-        result.subsequentParts = Object.fromEntries(changes);
       }
     }
 
     result.totalTokens = totalTokens;
     result.steps.push({ eventIndex, deltaTokens, totalTokens });
+  }
+
+  for (const [name, result] of output) {
+    const changes = partChanges.get(name);
+    if (changes === undefined) throw new Error("Missing skill part changes");
+    result.subsequentParts = Object.fromEntries(changes);
   }
 
   return [...output.values()];
