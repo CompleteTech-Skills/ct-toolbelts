@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,6 +11,19 @@ import { projectRoundActivity } from "../packages/core/src/round-activity.ts";
 import { summarizeRoundFirstUseCohorts } from "../packages/core/src/round-first-use-cohorts.ts";
 import { summarizeUnusedLoadHistory } from "../packages/core/src/event-unused-load-history.ts";
 
+function eventFiles() {
+  const files = nodeEventFiles();
+  return process.platform === "win32"
+    ? {
+        ...files,
+        // Windows cannot verify the POSIX mode bits used by the default adapter.
+        async mkdir(path) {
+          await mkdir(path, { recursive: true });
+        },
+      }
+    : files;
+}
+
 test("event consumers preserve kind identity across colliding IDs and replay", async (t) => {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "event-kind-collision-")),
@@ -19,7 +32,7 @@ test("event consumers preserve kind identity across colliding IDs and replay", a
   const events = await openSessionEvents({
     root,
     sessionId: "synthetic-kind-collision",
-    files: nodeEventFiles(),
+    files: eventFiles(),
     now: () => new Date("2027-01-01T00:00:00.000Z"),
   });
   t.after(async () => rm(root, { recursive: true, force: true }));
@@ -46,7 +59,7 @@ test("event consumers preserve kind identity across colliding IDs and replay", a
   const reopened = await openSessionEvents({
     root,
     sessionId: "synthetic-kind-collision",
-    files: nodeEventFiles(),
+    files: eventFiles(),
     now: () => new Date("2027-01-01T00:00:00.000Z"),
   });
   const history = reopened.list();
