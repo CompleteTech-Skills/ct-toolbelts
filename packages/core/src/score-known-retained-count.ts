@@ -79,12 +79,13 @@ export function calculateKnownRetainedCountBounds(
     .slice(0, input.retainedCount)
     .sort((a, b) => a - b);
 
+  const eligible = new Set(eligibleItemIndexes);
   const scoreAt = (selected: readonly number[]): LoadScore => {
     const retained = new Set(selected);
     return calculateLoadScore({
       ...input,
       items: input.items.map((item, index) =>
-        eligibleItemIndexes.includes(index)
+        eligible.has(index)
           ? { ...item, inContext: retained.has(index) }
           : item,
       ),
