@@ -207,6 +207,7 @@ test("estimate reasons exchange without stale visible or spoken warning text", a
                 ),
               );
               assert.match(rendered.visible, new RegExp(boundary.label));
+              assert.ok(rendered.visible.includes(boundary.message));
               if (report.note === null) {
                 assert.doesNotMatch(rendered.visible, /Estimate:/);
               } else {
@@ -292,18 +293,22 @@ test("rescores replace the visible and delivered estimate reason on one preview"
     if (!result.ok) return;
     current = result.current;
     const rendered = renderWarning(current.warning);
+    const returnedPreviewText = visibleText({ children: result.view.body });
     const spoken = scoreWarningText(current.warning);
     assert.equal(result.view.announcement, spoken);
     assert.equal(rendered.view.announcement, spoken);
     if (report.note === null) {
       assert.doesNotMatch(rendered.visible, /Estimate:/);
+      assert.doesNotMatch(returnedPreviewText, /Estimate:/);
       assert.doesNotMatch(spoken, /Estimate:/);
     } else {
       assert.ok(rendered.visible.includes(report.note));
+      assert.ok(returnedPreviewText.includes(report.note));
       assert.ok(spoken.includes(report.note));
     }
     if (previousNote !== null && previousNote !== report.note) {
       assert.ok(!rendered.visible.includes(previousNote));
+      assert.ok(!returnedPreviewText.includes(previousNote));
       assert.ok(!spoken.includes(previousNote));
     }
 
