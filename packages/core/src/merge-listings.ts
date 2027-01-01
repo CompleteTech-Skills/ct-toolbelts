@@ -17,6 +17,16 @@ export type MergedListing<L extends MergeableListing> = {
   listings: L[];
 };
 
+type ReversePathNode = {
+  match?: number;
+  children: Map<string, ReversePathNode>;
+};
+
+type RepoNamePathIndex = {
+  rootMatch?: number;
+  trie: ReversePathNode;
+};
+
 const compare = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
@@ -185,16 +195,33 @@ export function mergeListings<L extends MergeableListing>(
     ),
   );
 
-  // Rule 2: a pathless ref can identify the longest known path suffix.
+  // Rule 2: a pathless ref can identify the single matching known path suffix.
   // Rule 1 already joined every listing at a path, so one index per name suffices.
-  const byRepoPathName = new Map<string, number>();
+  // Index known folder segments in reverse order per normalized repo and exact skill
+  // name to avoid constructing every suffix string of a combined ref and path.
+  const pathIndexByRepoName = new Map<string, RepoNamePathIndex>();
   for (let index = 0; index < listings.length; index += 1) {
     const item = listings[index]!;
     if (item.repo === undefined || item.path === undefined) continue;
-    byRepoPathName.set(
-      key(item.repo.toLowerCase(), item.path, item.name),
-      index,
-    );
+    const repoNameKey = key(item.repo.toLowerCase(), item.name);
+    let entry = pathIndexByRepoName.get(repoNameKey);
+    if (entry === undefined) {
+      entry = { trie: { children: new Map() } };
+      pathIndexByRepoName.set(repoNameKey, entry);
+    }
+    if (item.path === ".") entry.rootMatch = index;
+    const parts = item.path.split("/");
+    let node = entry.trie;
+    for (let partIndex = parts.length - 1; partIndex >= 0; partIndex -= 1) {
+      const segment = parts[partIndex]!;
+      let child = node.children.get(segment);
+      if (child === undefined) {
+        child = { children: new Map() };
+        node.children.set(segment, child);
+      }
+      node = child;
+    }
+    node.match = index;
   }
   const refBuckets = groupBy(
     listings.map((_, index) => index),
@@ -210,27 +237,29 @@ export function mergeListings<L extends MergeableListing>(
   joinBuckets(refBuckets);
   for (const [refKey, bucket] of refBuckets) {
     const [repo, ref, name] = JSON.parse(refKey) as [string, string, string];
-    const refParts = ref.split("/");
-    const suffixMatches = new Set<number>();
-    // Trying every branch prefix exposes ambiguous branch/path boundaries.
-    for (let start = 1; start < refParts.length; start += 1) {
-      const path = refParts.slice(start).join("/");
-      const suffixMatch = byRepoPathName.get(key(repo, path, name));
-      if (suffixMatch !== undefined) suffixMatches.add(suffixMatch);
-    }
+    const entry = pathIndexByRepoName.get(key(repo, name));
+    if (entry === undefined) continue;
     // A whole ref can also be a branch name for a root skill. If a
     // non-root suffix matches as well, the branch/path boundary is unknown.
-    const rootMatch = ref
-      ? byRepoPathName.get(key(repo, ".", name))
-      : undefined;
-    if (
-      rootMatch !== undefined &&
-      suffixMatches.size > 0 &&
-      [...suffixMatches].some((suffixMatch) => rootMatch !== suffixMatch)
-    )
-      continue;
-    const match = suffixMatches.size === 1 ? [...suffixMatches][0] : rootMatch;
-    if (match !== undefined) join(bucket[0]!, match);
+    const rootMatch = ref ? entry.rootMatch : undefined;
+    let match = rootMatch;
+    let ambiguous = false;
+    const refParts = ref.split("/");
+    let node: ReversePathNode | undefined = entry.trie;
+    // Trying every branch prefix exposes ambiguous branch/path boundaries.
+    for (let index = refParts.length - 1; index >= 1; index -= 1) {
+      node = node.children.get(refParts[index]!);
+      if (node === undefined) break;
+      const suffixMatch = node.match;
+      if (suffixMatch === undefined) continue;
+      if (match === undefined) {
+        match = suffixMatch;
+      } else if (match !== suffixMatch) {
+        ambiguous = true;
+        break;
+      }
+    }
+    if (!ambiguous && match !== undefined) join(bucket[0]!, match);
   }
 
   // Rule 3: listings lacking both path forms can join one uniquely named group.
