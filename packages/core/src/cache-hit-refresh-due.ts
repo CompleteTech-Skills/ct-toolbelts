@@ -172,19 +172,24 @@ export function explainCacheHitRefreshDue(
     });
   });
 
-  const reusable = pages.filter(
-    (page): page is CachePageRefreshReport & { expiresAt: number } =>
-      page.wouldReuse === true && page.expiresAt !== null,
-  );
+  let earliestExpiry: number | null = null;
+  const earliestPages: CachePageRefreshReport[] = [];
+  for (const page of pages) {
+    if (page.wouldReuse !== true || page.expiresAt === null) continue;
+    if (earliestExpiry === null || page.expiresAt < earliestExpiry) {
+      earliestExpiry = page.expiresAt;
+      earliestPages.length = 0;
+      earliestPages.push(page);
+    } else if (page.expiresAt === earliestExpiry) {
+      earliestPages.push(page);
+    }
+  }
   let nextExpiry: NextExpiryGroup | null = null;
-  if (reusable.length > 0) {
-    const earliest = Math.min(...reusable.map((page) => page.expiresAt));
+  if (earliestExpiry !== null) {
     nextExpiry = Object.freeze({
-      expiresAt: earliest,
-      remainingMs: earliest - now,
-      pages: Object.freeze(
-        reusable.filter((page) => page.expiresAt === earliest),
-      ),
+      expiresAt: earliestExpiry,
+      remainingMs: earliestExpiry - now,
+      pages: Object.freeze(earliestPages),
     });
   }
 
