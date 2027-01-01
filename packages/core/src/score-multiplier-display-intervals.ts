@@ -20,6 +20,7 @@ const LEVELS: readonly LoadScoreLevel[] = [
   "slow-down",
   "strong-warning",
 ];
+const LEVEL_RANK = new Map(LEVELS.map((level, index) => [level, index]));
 
 /**
  * Compare one unchanged load at a finite set of multiplier values. Samples are
@@ -45,12 +46,47 @@ export function compareLoadScoreMultiplierDisplayIntervals(
     LEVELS.map((level) => [level, []]),
   );
   const unknownMultipliers: number[] = [];
-  for (const multiplier of sorted) {
-    const { level } = calculateLoadScore({ ...input, multiplier });
-    if (level === null) {
-      unknownMultipliers.push(multiplier);
-    } else {
-      samples.get(level)?.push(multiplier);
+  if (sorted.length === 0) {
+    return {
+      levels: LEVELS.map((level) => ({ level, multipliers: [] })),
+      unknownMultipliers,
+    };
+  }
+
+  const scoredLevels = new Map<number, LoadScoreLevel | null>();
+  const scoreAt = (index: number): LoadScoreLevel | null => {
+    if (!scoredLevels.has(index)) {
+      scoredLevels.set(
+        index,
+        calculateLoadScore({ ...input, multiplier: sorted[index] }).level,
+      );
+    }
+    return scoredLevels.get(index) ?? null;
+  };
+
+  if (scoreAt(0) === null) {
+    unknownMultipliers.push(...sorted);
+  } else {
+    // With fixed load and capacity, displayed scores can only rise as the
+    // non-negative multiplier rises. Locate each displayed-level boundary.
+    const boundaries: number[] = [];
+    for (let targetRank = 1; targetRank < LEVELS.length; targetRank += 1) {
+      let low = 0;
+      let high = sorted.length;
+      while (low < high) {
+        const middle = low + Math.floor((high - low) / 2);
+        const level = scoreAt(middle);
+        const rank = level === null ? -1 : LEVEL_RANK.get(level)!;
+        if (rank >= targetRank) high = middle;
+        else low = middle + 1;
+      }
+      boundaries.push(low);
+    }
+
+    for (let index = 0; index < sorted.length; index += 1) {
+      let rank = 0;
+      while (rank < boundaries.length && index >= boundaries[rank]) rank += 1;
+      samples.get(LEVELS[rank])?.push(sorted[index]);
     }
   }
 
