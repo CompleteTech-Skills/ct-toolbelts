@@ -1,4 +1,5 @@
 import type { SearchAllResult } from "./parallel-search.ts";
+import { indexRetryAttempts } from "./retry-attempt-outcomes.ts";
 
 export type SearchRetryRecoveryObservation<R> =
   | { attempt: number; status: "omitted" }
@@ -29,11 +30,12 @@ export type SearchRetryEmptyRecovery<R> = {
 export function compareSearchRetryEmptyRecoveries<R>(
   snapshots: readonly SearchAllResult<R>[],
 ): SearchRetryEmptyRecovery<R>[] {
+  const indexed = indexRetryAttempts(snapshots);
   const firstSkipped = new Map<string, number>();
-  for (const [attempt, snapshot] of snapshots.entries()) {
-    for (const skipped of snapshot.skipped) {
-      if (!firstSkipped.has(skipped.source)) {
-        firstSkipped.set(skipped.source, attempt);
+  for (const [attempt, entry] of indexed.entries()) {
+    for (const source of entry.skippedSources) {
+      if (!firstSkipped.has(source)) {
+        firstSkipped.set(source, attempt);
       }
     }
   }
@@ -45,28 +47,25 @@ export function compareSearchRetryEmptyRecoveries<R>(
 
     for (
       let attempt = firstSkippedAttempt;
-      attempt < snapshots.length;
+      attempt < indexed.length;
       attempt++
     ) {
-      const snapshot = snapshots[attempt]!;
-      const skipped = snapshot.skipped.find((entry) => entry.source === source);
-      if (skipped) {
-        history.push({ attempt, status: "skipped", reason: skipped.reason });
+      const outcome = indexed[attempt]!.outcomes.get(source);
+      if (!outcome) {
+        history.push({ attempt, status: "omitted" });
         continue;
       }
-
-      const found = snapshot.found.find((entry) => entry.source === source);
-      if (!found) {
-        history.push({ attempt, status: "omitted" });
+      if (outcome.status === "skipped") {
+        history.push({ attempt, status: "skipped", reason: outcome.reason });
         continue;
       }
 
       const answer = {
         attempt,
         status: "answered" as const,
-        empty: found.results.length === 0,
-        results: [...found.results],
-        more: found.more,
+        empty: outcome.results.length === 0,
+        results: [...outcome.results],
+        more: outcome.more,
       };
       history.push(answer);
       firstAnswer ??= answer;

@@ -1,4 +1,5 @@
 import type { SearchAllResult, SkippedSource } from "./parallel-search.ts";
+import { indexRetryAttempts } from "./retry-attempt-outcomes.ts";
 
 export type ParallelRetryFailureReasonRun = {
   readonly reason: SkippedSource["reason"];
@@ -35,13 +36,11 @@ type MutableStretch = {
 export function summarizeParallelRetryFailureRuns<R>(
   attempts: readonly SearchAllResult<R>[],
 ): ParallelRetryFailureRuns[] {
+  const indexed = indexRetryAttempts(attempts);
   const sources: string[] = [];
   const knownSources = new Set<string>();
-  for (const attempt of attempts) {
-    for (const source of [
-      ...attempt.found.map(({ source }) => source),
-      ...attempt.skipped.map(({ source }) => source),
-    ]) {
+  for (const entry of indexed) {
+    for (const source of [...entry.foundSources, ...entry.skippedSources]) {
       if (knownSources.has(source)) continue;
       knownSources.add(source);
       sources.push(source);
@@ -59,10 +58,10 @@ export function summarizeParallelRetryFailureRuns<R>(
       active = undefined;
     };
 
-    attempts.forEach((attempt, index) => {
+    indexed.forEach((entry, index) => {
       const position = index + 1;
-      const failure = attempt.skipped.find((entry) => entry.source === source);
-      if (failure) {
+      const outcome = entry.outcomes.get(source);
+      if (outcome?.status === "skipped") {
         if (!active) {
           active = {
             firstAttempt: position,
@@ -70,7 +69,7 @@ export function summarizeParallelRetryFailureRuns<R>(
             endedBySuccess: false,
             reasonRuns: [
               {
-                reason: failure.reason,
+                reason: outcome.reason,
                 firstAttempt: position,
                 lastAttempt: position,
               },
@@ -81,11 +80,11 @@ export function summarizeParallelRetryFailureRuns<R>(
 
         active.lastAttempt = position;
         const lastReasonRun = active.reasonRuns.at(-1)!;
-        if (lastReasonRun.reason === failure.reason) {
+        if (lastReasonRun.reason === outcome.reason) {
           lastReasonRun.lastAttempt = position;
         } else {
           active.reasonRuns.push({
-            reason: failure.reason,
+            reason: outcome.reason,
             firstAttempt: position,
             lastAttempt: position,
           });
@@ -93,7 +92,7 @@ export function summarizeParallelRetryFailureRuns<R>(
         return;
       }
 
-      if (attempt.found.some((entry) => entry.source === source)) {
+      if (outcome?.status === "found") {
         finish(true);
       } else {
         finish(false);
