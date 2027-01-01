@@ -76,6 +76,64 @@ test("marks repeated identical requests as ambiguous", () => {
   });
 });
 
+test("does not count skip order as a distinct alignment", () => {
+  const report = diagnoseReplayRequestResynchronization(
+    trace([request(1), request(2), request(3)]),
+    trace([request(1), request(4), request(3)]),
+  );
+  assert.equal(report.ambiguous, false);
+  assert.deepEqual(report.resynchronizedAt, {
+    leftPosition: 3,
+    rightPosition: 3,
+  });
+});
+
+test("recognizes multiple retries in either trace", () => {
+  const ordinary = trace([request(1), request(2), request(3)]);
+  const retried = trace([
+    request(1),
+    request(2),
+    request(2),
+    request(2),
+    request(3),
+  ]);
+  assert.equal(
+    diagnoseReplayRequestResynchronization(ordinary, retried).difference.kind,
+    "inserted-retry",
+  );
+  assert.equal(
+    diagnoseReplayRequestResynchronization(retried, ordinary).difference.kind,
+    "missing-retry",
+  );
+});
+
+test("distinguishes an absent query from an explicit empty query", () => {
+  const absent = trace(["https://catalog.example.test/search"]);
+  const empty = trace(["https://catalog.example.test/search?q="]);
+  assert.deepEqual(
+    diagnoseReplayRequestResynchronization(absent, empty).difference,
+    {
+      kind: "changed-request",
+      leftPosition: 1,
+      rightPosition: 1,
+      fields: ["query"],
+    },
+  );
+});
+
+test("keeps changed fields when unmatched spans differ in length", () => {
+  const report = diagnoseReplayRequestResynchronization(
+    trace([request(1), request(2), request(3)]),
+    trace([request(1), request(4), request(5), request(3)]),
+  );
+  assert.deepEqual(report.difference, {
+    kind: "changed-request",
+    leftPosition: 2,
+    rightPosition: 2,
+    fields: ["page"],
+  });
+});
+
 test("keeps source, query, and owner-filter boundaries independent", () => {
   assert.equal(
     diagnoseReplayRequestResynchronization(

@@ -28,7 +28,7 @@ export type ReplayRequestResynchronization =
 
 type RequestShape = {
   route: string;
-  query: string[];
+  query: string[] | undefined;
   owner: string[];
   limit: string[];
   page: string[];
@@ -52,7 +52,13 @@ function shape(request: { url: string }): RequestShape {
   };
   return {
     route: `${url.origin}${url.pathname}`,
-    query: values(["q", "query", "text"], ""),
+    query: (() => {
+      for (const name of ["q", "query", "text"]) {
+        const found = url.searchParams.getAll(name);
+        if (found.length > 0) return found;
+      }
+      return undefined;
+    })(),
     owner: namedValues(["owner", "creator"]),
     limit: values(["limit", "per_page"], "10"),
     page: values(["page"], "1"),
@@ -89,11 +95,6 @@ export function diagnoseReplayRequestResynchronization(
   const n = a.length;
   const m = b.length;
   const lengths = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-  const counts = Array.from({ length: n + 1 }, () => new Uint8Array(m + 1));
-  for (let i = n; i >= 0; i -= 1) {
-    counts[i][m] = 1;
-  }
-  for (let j = 0; j <= m; j += 1) counts[n][j] = 1;
 
   for (let i = n - 1; i >= 0; i -= 1) {
     for (let j = m - 1; j >= 0; j -= 1) {
@@ -103,11 +104,38 @@ export function diagnoseReplayRequestResynchronization(
       const skippedRight = lengths[i][j + 1];
       const best = Math.max(matched, skippedLeft, skippedRight);
       lengths[i][j] = best;
-      let ways = 0;
-      if (matched === best) ways += counts[i + 1][j + 1];
-      if (skippedLeft === best) ways += counts[i + 1][j];
-      if (skippedRight === best) ways += counts[i][j + 1];
-      counts[i][j] = Math.min(2, ways);
+    }
+  }
+
+  // Keep two distinct matched-pair sequences at most; skip-order permutations
+  // then collapse to the same alignment.
+  const alignments = Array.from({ length: n + 1 }, () =>
+    Array.from({ length: m + 1 }, () => [] as string[]),
+  );
+  for (let i = n; i >= 0; i -= 1) {
+    for (let j = m; j >= 0; j -= 1) {
+      if (i === n || j === m || lengths[i][j] === 0) {
+        alignments[i][j] = [""];
+        continue;
+      }
+      const candidates: string[] = [];
+      const add = (sequence: string) => {
+        if (!candidates.includes(sequence) && candidates.length < 2)
+          candidates.push(sequence);
+      };
+      if (
+        differingFields(a[i], b[j]).length === 0 &&
+        lengths[i][j] === lengths[i + 1][j + 1] + 1
+      ) {
+        for (const tail of alignments[i + 1][j + 1]) add(`${i},${j};${tail}`);
+      }
+      if (lengths[i + 1][j] === lengths[i][j]) {
+        for (const sequence of alignments[i + 1][j]) add(sequence);
+      }
+      if (lengths[i][j + 1] === lengths[i][j]) {
+        for (const sequence of alignments[i][j + 1]) add(sequence);
+      }
+      alignments[i][j] = candidates;
     }
   }
 
@@ -148,25 +176,29 @@ export function diagnoseReplayRequestResynchronization(
   const endLeft = nextPair?.[0] ?? n;
   const endRight = nextPair?.[1] ?? m;
   const changed =
-    prefix < n &&
-    prefix < m &&
-    (nextPair === undefined || nextPair[0] - prefix === nextPair[1] - prefix)
+    endLeft > prefix && endRight > prefix
       ? differingFields(a[prefix], b[prefix])
       : [];
   let kind: ReplayRequestResynchronizationDifference["kind"];
   if (changed.length > 0) kind = "changed-request";
   else if (endLeft > prefix && endRight === prefix) {
     kind =
-      endLeft - prefix === 1 &&
       prefix > 0 &&
-      differingFields(a[prefix], a[prefix - 1]).length === 0
+      a
+        .slice(prefix, endLeft)
+        .every(
+          (request) => differingFields(request, a[prefix - 1]).length === 0,
+        )
         ? "missing-retry"
         : "missing-request";
   } else if (endRight > prefix && endLeft === prefix) {
     kind =
-      endRight - prefix === 1 &&
       prefix > 0 &&
-      differingFields(b[prefix], b[prefix - 1]).length === 0
+      b
+        .slice(prefix, endRight)
+        .every(
+          (request) => differingFields(request, b[prefix - 1]).length === 0,
+        )
         ? "inserted-retry"
         : "missing-request";
   } else kind = "changed-request";
@@ -185,6 +217,6 @@ export function diagnoseReplayRequestResynchronization(
       nextPair === undefined
         ? null
         : { leftPosition: nextPair[0] + 1, rightPosition: nextPair[1] + 1 },
-    ambiguous: counts[0][0] > 1,
+    ambiguous: alignments[0][0].length > 1,
   };
 }
