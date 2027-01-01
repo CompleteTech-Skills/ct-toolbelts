@@ -44,6 +44,9 @@ export type EstimateMeasurementGranularityComparison = {
   itemTotalAbsoluteError: number;
 };
 
+const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+const MIN_SAFE = BigInt(Number.MIN_SAFE_INTEGER);
+
 function validateCount(value: unknown, label: string): number | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
@@ -52,6 +55,25 @@ function validateCount(value: unknown, label: string): number | null {
     );
   }
   return value === 0 ? 0 : value;
+}
+
+function toSafeInteger(value: bigint, label: string): number {
+  if (value > MAX_SAFE || value < MIN_SAFE) {
+    throw new RangeError(`${label} exceeds safe integer precision`);
+  }
+  return Number(value);
+}
+
+function addAbsoluteError(
+  total: bigint,
+  absoluteError: bigint,
+  label: string,
+): bigint {
+  const next = total + absoluteError;
+  if (next > MAX_SAFE) {
+    throw new RangeError(`${label} exceeds safe integer precision`);
+  }
+  return next;
 }
 
 function validateName(value: unknown, label: string): string {
@@ -64,8 +86,10 @@ function validateName(value: unknown, label: string): string {
 /**
  * Compare aggregate delivery readings and constituent item readings independently.
  * Each estimate uses estimateItemSize on current item text before summing, so
- * per-item rounding is preserved. Missing item readings never receive a share
- * of any aggregate residual. Context text is omitted from the result.
+ * per-item rounding is preserved. Exact intermediate integer arithmetic prevents
+ * rounding and cancellation errors; results outside safe integer precision throw
+ * a RangeError. Missing item readings never receive a share of any aggregate
+ * residual. Context text is omitted from the result.
  */
 export function compareEstimateMeasurementGranularity(
   observations: readonly GranularityDeliveryObservation[],
@@ -76,9 +100,9 @@ export function compareEstimateMeasurementGranularity(
 
   const seen = new Set<string>();
   let deliverySampleCount = 0;
-  let deliveryTotalAbsoluteError = 0;
+  let deliveryTotalAbsoluteError = 0n;
   let itemSampleCount = 0;
-  let itemTotalAbsoluteError = 0;
+  let itemTotalAbsoluteError = 0n;
 
   const deliveries = observations.map((delivery) => {
     if (typeof delivery !== "object" || delivery === null) {
@@ -110,8 +134,8 @@ export function compareEstimateMeasurementGranularity(
       currentItems.set(id, item);
     }
 
-    let estimatedTokens = 0;
-    let measuredItemTotal = 0;
+    let estimatedTokens = 0n;
+    let measuredItemTotal = 0n;
     let completeItems = true;
 
     const items = [...currentItems].map(([id, item]) => {
@@ -120,7 +144,7 @@ export function compareEstimateMeasurementGranularity(
         item.measuredTokens,
         "Item measuredTokens",
       );
-      estimatedTokens += itemEstimate;
+      estimatedTokens += BigInt(itemEstimate);
       if (itemMeasured === null) {
         completeItems = false;
         return {
@@ -131,39 +155,63 @@ export function compareEstimateMeasurementGranularity(
           absoluteError: null,
         };
       }
-      measuredItemTotal += itemMeasured;
-      const signedError = itemEstimate - itemMeasured;
+      measuredItemTotal += BigInt(itemMeasured);
+      const itemSignedError = BigInt(itemEstimate) - BigInt(itemMeasured);
+      const itemAbsoluteError =
+        itemSignedError < 0n ? -itemSignedError : itemSignedError;
       itemSampleCount += 1;
-      itemTotalAbsoluteError += Math.abs(signedError);
+      itemTotalAbsoluteError = addAbsoluteError(
+        itemTotalAbsoluteError,
+        itemAbsoluteError,
+        "Aggregate item absolute error",
+      );
       return {
         id,
         estimatedTokens: itemEstimate,
         measuredTokens: itemMeasured,
-        signedError,
-        absoluteError: Math.abs(signedError),
+        signedError: toSafeInteger(itemSignedError, "Item signedError"),
+        absoluteError: toSafeInteger(itemAbsoluteError, "Item absoluteError"),
       };
     });
+
+    const deliveryEstimatedTokens = toSafeInteger(
+      estimatedTokens,
+      "Delivery estimatedTokens",
+    );
 
     let signedError: number | null = null;
     let absoluteError: number | null = null;
     if (measuredTokens !== null) {
-      signedError = estimatedTokens - measuredTokens;
-      absoluteError = Math.abs(signedError);
+      const deliverySignedError = estimatedTokens - BigInt(measuredTokens);
+      const deliveryAbsoluteError =
+        deliverySignedError < 0n ? -deliverySignedError : deliverySignedError;
+      signedError = toSafeInteger(deliverySignedError, "Delivery signedError");
+      absoluteError = toSafeInteger(
+        deliveryAbsoluteError,
+        "Delivery absoluteError",
+      );
       deliverySampleCount += 1;
-      deliveryTotalAbsoluteError += absoluteError;
+      deliveryTotalAbsoluteError = addAbsoluteError(
+        deliveryTotalAbsoluteError,
+        deliveryAbsoluteError,
+        "Aggregate delivery absolute error",
+      );
     }
 
     return {
       source,
       deliveryId,
-      estimatedTokens,
+      estimatedTokens: deliveryEstimatedTokens,
       measuredTokens,
       signedError,
       absoluteError,
       items,
       unexplainedDifference:
         measuredTokens !== null && completeItems
-          ? measuredTokens - measuredItemTotal
+          ? toSafeInteger(
+              BigInt(measuredTokens) - measuredItemTotal,
+              "Unexplained difference",
+            )
           : null,
     };
   });
@@ -171,8 +219,14 @@ export function compareEstimateMeasurementGranularity(
   return {
     deliveries,
     deliverySampleCount,
-    deliveryTotalAbsoluteError,
+    deliveryTotalAbsoluteError: toSafeInteger(
+      deliveryTotalAbsoluteError,
+      "Aggregate delivery absolute error",
+    ),
     itemSampleCount,
-    itemTotalAbsoluteError,
+    itemTotalAbsoluteError: toSafeInteger(
+      itemTotalAbsoluteError,
+      "Aggregate item absolute error",
+    ),
   };
 }
