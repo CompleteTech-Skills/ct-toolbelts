@@ -137,9 +137,21 @@ test("unknown membership does not invent or expose a verified provider", () => {
     input([listing("skills.sh", unknownFacts)]),
   );
   assert.deepEqual(target.provider, { status: "unknown" });
+  assert.deepEqual(target.sources, []);
   assert.equal(
     readTrustScopeSelection(
       { reviewId: ["review-7"], scope: ["provider"] },
+      target,
+    ).status,
+    "invalid",
+  );
+  assert.equal(
+    readTrustScopeSelection(
+      {
+        reviewId: ["review-7"],
+        scope: ["source"],
+        source: ["skills.sh"],
+      },
       target,
     ).status,
     "invalid",
@@ -211,6 +223,26 @@ test("rejects listings that mix a skill's repository, path, revision, or source 
         ]),
       ),
     /same repository, path, and revision/,
+  );
+});
+
+test("rejects duplicate source names even when the earlier listing is unverified", () => {
+  const unknownMembership = facts({
+    membership: {
+      status: "unknown",
+      repository: REPO,
+      commit: COMMIT,
+      cause: "offline",
+      reason: "unavailable",
+    },
+  });
+
+  assert.throws(
+    () =>
+      trustTargetFromPublisher(
+        input([listing("skills.sh", unknownMembership), listing("skills.sh")]),
+      ),
+    /sources must be distinct/,
   );
 });
 

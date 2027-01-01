@@ -79,6 +79,7 @@ export function trustTargetFromPublisher(
   const firstRepository = normalizeIdentity(first.repo);
   const firstCommit = normalizeIdentity(first.commit);
   const sources: string[] = [];
+  const seenSources = new Set<string>();
   let provider: TrustScopeReviewTarget["provider"] = { status: "unknown" };
   let providerAgrees = true;
 
@@ -93,26 +94,32 @@ export function trustTargetFromPublisher(
         "Trust target listings must identify the same repository, path, and revision",
       );
     }
-    if (sources.includes(listing.source)) {
+    if (seenSources.has(listing.source)) {
       throw new TypeError("Trust target listing sources must be distinct");
     }
-    sources.push(listing.source);
-
+    seenSources.add(listing.source);
     const facts = listing.facts;
     const listingRepository = normalizeIdentity(listing.repo);
     const listingCommit = normalizeIdentity(listing.commit);
+    const listingAgrees =
+      normalizeIdentity(facts.repository ?? "") === listingRepository &&
+      normalizeIdentity(facts.commit ?? "") === listingCommit &&
+      facts.movedFrom === null &&
+      facts.membership.status === "verified" &&
+      normalizeIdentity(facts.membership.repository ?? "") ===
+        listingRepository &&
+      normalizeIdentity(facts.membership.commit ?? "") === listingCommit;
+    if (!listingAgrees) {
+      providerAgrees = false;
+      continue;
+    }
+
+    sources.push(listing.source);
     if (
-      normalizeIdentity(facts.repository ?? "") !== listingRepository ||
-      normalizeIdentity(facts.commit ?? "") !== listingCommit ||
-      facts.movedFrom !== null ||
       facts.identity.status !== "official" ||
       normalizeIdentity(facts.identity.repository ?? "") !==
         listingRepository ||
-      facts.identity.movedFrom !== null ||
-      facts.membership.status !== "verified" ||
-      normalizeIdentity(facts.membership.repository ?? "") !==
-        listingRepository ||
-      normalizeIdentity(facts.membership.commit ?? "") !== listingCommit
+      facts.identity.movedFrom !== null
     ) {
       providerAgrees = false;
       continue;
