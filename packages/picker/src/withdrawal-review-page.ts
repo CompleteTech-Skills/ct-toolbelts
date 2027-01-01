@@ -16,7 +16,7 @@ export type WithdrawalReviewPageInput = {
   maxAgeMs: number;
 };
 
-/** Recheck the supplied offline cache for every library copy on each response. */
+/** Recheck the supplied offline cache once per unique belt and version pair on each response. */
 export async function withdrawalReviewPage(
   input: WithdrawalReviewPageInput,
   values: ActionValues = {},
@@ -24,10 +24,15 @@ export async function withdrawalReviewPage(
   if (!(input.now instanceof Date) || !Number.isFinite(input.now.getTime())) {
     throw new TypeError("now must be a valid Date");
   }
+  const uniquePairs = new Map<string, { belt: string; version: string }>();
+  for (const entry of input.entries) {
+    const key = JSON.stringify([entry.beltName, entry.version]);
+    if (!uniquePairs.has(key)) {
+      uniquePairs.set(key, { belt: entry.beltName, version: entry.version });
+    }
+  }
   const results = await Promise.all(
-    input.entries.map((entry) =>
-      input.cache.check({ belt: entry.beltName, version: entry.version }),
-    ),
+    [...uniquePairs.values()].map((pair) => input.cache.check(pair)),
   );
   const saved = results.reduce<NoticeSnapshot | null>((latest, result) => {
     const candidate = result.saved;
