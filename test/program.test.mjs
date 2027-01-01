@@ -1062,9 +1062,9 @@ test("the question lists each finding, also when the text is the same", async (t
     }));
   const findings = { now: same(21) };
   const always = "Yes, always allow what was found";
-  const p = withFindings(t, home, findings, [always, always]);
+  const p = withFindings(t, home, findings, [always]);
   await p.hello();
-  assert.match(await p.load(), /is paused/); // 21 findings, so no "always"
+  assert.match(await p.load(), /is paused/); // 21 findings are too many to show
   findings.now = same(2);
   assert.match(await p.load(), /"loaded"/);
   assert.match(p.asked.at(-1), /critical, malware in SKILL\.md, line 1 /);
@@ -1089,7 +1089,7 @@ test("an old answer for a whole type that is judged one by one now only asks aga
   assert.match(await p.load(), /"loaded"/); // and it stops nothing else
 });
 
-test("nothing can be allowed for good that the question does not show", async (t) => {
+test("nothing can be allowed that the question does not show", async (t) => {
   withFindings.world = world();
   const home = await newHome(t);
   const many = (count) =>
@@ -1099,10 +1099,12 @@ test("nothing can be allowed for good that the question does not show", async (t
     }));
   const findings = { now: many(21) };
   const always = "Yes, always allow what was found";
-  const p = withFindings(t, home, findings, [always, always]);
+  const p = withFindings(t, home, findings, [always]);
   await p.hello();
-  assert.match(await p.load(), /is paused/); // "always" was not offered
-  assert.match(p.asked[2], /and 1 more/);
+  const refused = await p.load();
+  assert.match(refused, /is paused.*and 1 more.*It can't be allowed/);
+  assert.equal(p.asked.length, 2); // searching and the skill, not the findings
+  assert.ok((await p.call("read_skill", { name: id })).failed);
   findings.now = many(20);
   assert.match(await p.load(), /"loaded"/);
   for (const { rule } of findings.now)
