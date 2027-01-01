@@ -476,6 +476,101 @@ function isFocusableControl(node, HTMLElementCtor) {
   }
   return true;
 }
+function readControlAttr(node, name) {
+  if (!node) return null;
+  if (typeof node.getAttribute === "function") {
+    const value = node.getAttribute(name);
+    if (typeof value === "string") return value;
+  }
+  const prop = node[name];
+  return typeof prop === "string" ? prop : null;
+}
+function readControlForm(node, doc) {
+  if (!node) return null;
+  const formAttr = typeof node.getAttribute === "function" ? node.getAttribute("form") : null;
+  if (typeof formAttr === "string" && formAttr !== "") {
+    if (typeof doc.getElementById === "function") {
+      return doc.getElementById(formAttr) ?? null;
+    }
+    return null;
+  }
+  if (node.form && typeof node.form === "object") return node.form;
+  if (typeof node.closest === "function") {
+    try {
+      return node.closest("form") ?? null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+function readFormFields(form) {
+  if (!form) return null;
+  if (typeof form.querySelectorAll === "function") {
+    try {
+      return Array.from(form.querySelectorAll("input"));
+    } catch {}
+  }
+  if (form.elements && typeof form.elements[Symbol.iterator] === "function") {
+    return Array.from(form.elements);
+  }
+  return null;
+}
+function readHiddenContext(form) {
+  const fields = readFormFields(form);
+  if (!fields) return null;
+  const pairs = [];
+  for (const field of fields) {
+    const type = (readControlAttr(field, "type") ?? "").toLowerCase();
+    const name = readControlAttr(field, "name");
+    if (type !== "hidden" || !name) continue;
+    pairs.push([name, readControlAttr(field, "value") ?? ""]);
+  }
+  pairs.sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) : a[0] < b[0] ? -1 : 1));
+  return pairs;
+}
+function hasIdentityValue(tag, type) {
+  if (tag === "button") return true;
+  return type === "checkbox" || type === "radio" || type === "submit" || type === "button" || type === "reset" || type === "image";
+}
+function readFocusTarget(node, doc) {
+  if (!node || typeof node.id !== "string" || node.id === "") return null;
+  const rawTag = typeof node.tagName === "string" ? node.tagName : "";
+  const tag = rawTag ? rawTag.toLowerCase() : null;
+  const rawType = readControlAttr(node, "type");
+  const type = rawType ? rawType.toLowerCase() : null;
+  const name = readControlAttr(node, "name");
+  const value = hasIdentityValue(tag, type) ? readControlAttr(node, "value") : null;
+  const formAttr = typeof node.getAttribute === "function" ? node.getAttribute("form") : null;
+  const form = readControlForm(node, doc);
+  const formId =
+    typeof formAttr === "string" && formAttr !== ""
+      ? formAttr
+      : form && typeof form.id === "string" && form.id !== ""
+        ? form.id
+        : null;
+  const hidden = readHiddenContext(form);
+  return { id: node.id, tag, type, name, value, formId, hidden };
+}
+function hiddenContextMatches(before, after) {
+  if (before === null && after === null) return true;
+  const a = before ?? [];
+  const b = after ?? [];
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) return false;
+  }
+  return true;
+}
+function matchesFocusTarget(before, after) {
+  if (!before || !after || before.id !== after.id) return false;
+  if (before.tag !== null && after.tag !== null && before.tag !== after.tag) return false;
+  if ((before.type ?? "") !== (after.type ?? "")) return false;
+  if ((before.name ?? "") !== (after.name ?? "")) return false;
+  if ((before.value ?? "") !== (after.value ?? "")) return false;
+  if ((before.formId ?? "") !== (after.formId ?? "")) return false;
+  return hiddenContextMatches(before.hidden, after.hidden);
+}
 function focusElement(node, doc) {
   if (!node || typeof node.focus !== "function") return false;
   try {
@@ -491,7 +586,10 @@ document.addEventListener("submit", async (event) => {
   event.preventDefault();
   const requestId = ++latestRequest;
   cancelAnnouncementTimer();
-  const focusedId = document.activeElement instanceof HTMLElement ? document.activeElement.id : "";
+  const focusedTarget =
+    document.activeElement instanceof HTMLElement
+      ? readFocusTarget(document.activeElement, document)
+      : null;
   const announcement = document.getElementById("announcement");
   try {
     const data = new FormData(form, event.submitter);
@@ -507,8 +605,15 @@ document.addEventListener("submit", async (event) => {
     }
     main.innerHTML = update.main;
     scheduleAnnouncement(announcement, update.announcement, requestId);
-    const candidate = focusedId ? document.getElementById(focusedId) : null;
-    if (!isFocusableControl(candidate, HTMLElement) || !focusElement(candidate, document)) {
+    const candidate = focusedTarget ? document.getElementById(focusedTarget.id) : null;
+    const candidateTarget = isFocusableControl(candidate, HTMLElement)
+      ? readFocusTarget(candidate, document)
+      : null;
+    if (
+      !candidateTarget ||
+      !matchesFocusTarget(focusedTarget, candidateTarget) ||
+      !focusElement(candidate, document)
+    ) {
       if (heading && typeof heading.focus === "function") {
         try { heading.focus(); } catch {}
       }
