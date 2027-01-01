@@ -1,18 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  nodeEventFiles,
-  openSessionEvents,
-} from "../packages/core/src/session-events.ts";
+import { join, resolve } from "node:path";
+import { openSessionEvents } from "../packages/core/src/session-events.ts";
 
 const firstItem = { kind: "skill", id: "synthetic-first" };
 const secondItem = { kind: "tool", id: "synthetic-second" };
+const root = resolve("synthetic-session-events");
+const eventText = new Map();
 
-function eventPath(root, sessionId) {
+const files = {
+  async mkdir() {},
+  async read(path) {
+    return eventText.get(path) ?? null;
+  },
+  async append(path, text) {
+    eventText.set(path, `${eventText.get(path) ?? ""}${text}`);
+  },
+  async truncate(path, byteLength) {
+    const text = eventText.get(path) ?? "";
+    eventText.set(
+      path,
+      Buffer.from(text, "utf8").subarray(0, byteLength).toString("utf8"),
+    );
+  },
+  async withLock(_path, action) {
+    return action();
+  },
+};
+
+function eventPath(sessionId) {
   return join(
     root,
     `${createHash("sha256").update(sessionId).digest("hex")}.jsonl`,
@@ -37,17 +54,17 @@ function createClock(failure) {
   };
 }
 
-async function open(root, sessionId, now) {
+async function open(sessionId, now) {
   return openSessionEvents({
     root,
     sessionId,
-    files: nodeEventFiles(),
+    files,
     now,
   });
 }
 
-async function persisted(root, sessionId) {
-  const text = await readFile(eventPath(root, sessionId), "utf8");
+async function persisted(sessionId) {
+  const text = eventText.get(eventPath(sessionId)) ?? "";
   return text
     .split(/\r?\n/u)
     .filter(Boolean)
@@ -73,17 +90,19 @@ function assertConversationFree(history, raw) {
     assert.equal(raw.includes(text), false);
 }
 
-async function setup(root, sessionId) {
-  const clock = createClock("none");
-  const writer = await open(root, sessionId, clock.now);
-  const reader = await open(root, sessionId, clock.now);
+async function setup(sessionId, failure) {
+  const clock = createClock(failure);
+  const writer = await open(sessionId, clock.now);
+  const reader = await open(sessionId, clock.now);
   await writer.record({ type: "load", item: firstItem, cause: "user" });
   return { clock, writer, reader };
 }
 
-async function performFailureCase(root, failure, point) {
+async function performFailureCase(failure, point) {
   const sessionId = `${failure}-${point}`;
-  const { clock, writer, reader } = await setup(root, sessionId);
+  const { clock, writer, reader } = await setup(sessionId, failure);
+  const expectedFailure =
+    failure === "throw" ? /synthetic clock failure/u : /Invalid session event/u;
   let failedCall;
   let queuedCall;
   let retryCall;
@@ -96,10 +115,7 @@ async function performFailureCase(root, failure, point) {
       item: secondItem,
       cause: "automatic",
     });
-    await assert.rejects(
-      failedCall,
-      /synthetic clock failure|Invalid session event/u,
-    );
+    await assert.rejects(failedCall, expectedFailure);
     const queued = await queuedCall;
     assert.equal(queued.round, 1);
     assert.deepEqual(await reader.refresh(), [
@@ -120,10 +136,7 @@ async function performFailureCase(root, failure, point) {
     clock.arm();
     failedCall = writer.record({ type: "round-end" });
     queuedCall = writer.record({ type: "unload", item: firstItem });
-    await assert.rejects(
-      failedCall,
-      /synthetic clock failure|Invalid session event/u,
-    );
+    await assert.rejects(failedCall, expectedFailure);
     const unloaded = await queuedCall;
     assert.equal(unloaded.round, 1);
     assert.deepEqual(
@@ -148,10 +161,7 @@ async function performFailureCase(root, failure, point) {
       item: secondItem,
       cause: "user",
     });
-    await assert.rejects(
-      failedCall,
-      /synthetic clock failure|Invalid session event/u,
-    );
+    await assert.rejects(failedCall, expectedFailure);
     assert.equal((await queuedCall).round, 1);
     assert.deepEqual(
       (await reader.refresh()).map(({ type, round }) => [type, round]),
@@ -171,15 +181,15 @@ async function performFailureCase(root, failure, point) {
 
   const fromWriter = await writer.refresh();
   const fromReader = await reader.refresh();
-  const raw = await readFile(eventPath(root, sessionId), "utf8");
-  const rows = await persisted(root, sessionId);
+  const raw = eventText.get(eventPath(sessionId)) ?? "";
+  const rows = await persisted(sessionId);
   assert.deepEqual(rows, fromWriter);
   assert.deepEqual(fromReader, fromWriter);
   assertConversationFree(fromWriter, raw);
 
   const cleanId = `${sessionId}-clean`;
   const cleanClock = createClock("none");
-  const clean = await open(root, cleanId, cleanClock.now);
+  const clean = await open(cleanId, cleanClock.now);
   await clean.record({ type: "load", item: firstItem, cause: "user" });
   if (point === "first-use") {
     await clean.record({ type: "load", item: secondItem, cause: "automatic" });
@@ -192,26 +202,18 @@ async function performFailureCase(root, failure, point) {
     await clean.record({ type: "load", item: secondItem, cause: "user" });
     await clean.record({ type: "load", item: firstItem, cause: "automatic" });
   }
-  assert.deepEqual(
-    await persisted(root, sessionId),
-    await persisted(root, cleanId),
-  );
+  assert.deepEqual(await persisted(sessionId), await persisted(cleanId));
   assert.deepEqual(fromWriter, clean.list());
   assert.deepEqual(fromReader, clean.list());
 }
 
 test("clock failures at first use, round close, and automatic reload recover across refresh", async (t) => {
-  const parent = await mkdtemp(join(tmpdir(), "event-refresh-clock-failure-"));
-  const root = await realpath(parent);
-  try {
-    for (const failure of ["throw", "invalid-date"]) {
-      for (const point of ["first-use", "round-close", "automatic-reload"]) {
-        await t.test(`${failure} at ${point}`, async () => {
-          await performFailureCase(root, failure, point);
-        });
-      }
+  eventText.clear();
+  for (const failure of ["throw", "invalid-date"]) {
+    for (const point of ["first-use", "round-close", "automatic-reload"]) {
+      await t.test(`${failure} at ${point}`, async () => {
+        await performFailureCase(failure, point);
+      });
     }
-  } finally {
-    await rm(root, { recursive: true, force: true });
   }
 });
