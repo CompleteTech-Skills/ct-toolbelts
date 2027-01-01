@@ -179,13 +179,13 @@ export async function readBoundedBody(
           "bad-response",
           "Invalid Git transport body",
         );
-      size += chunk.value.length;
-      if (size > limit)
+      if (chunk.value.byteLength > limit - size)
         throw new GitHubSnapshotError(
           "too-large",
           "Git commit transport exceeds limit",
         );
-      chunks.push(chunk.value);
+      size += chunk.value.byteLength;
+      chunks.push(new Uint8Array(chunk.value));
     }
   } catch (error) {
     await reader.cancel().catch(() => {});
