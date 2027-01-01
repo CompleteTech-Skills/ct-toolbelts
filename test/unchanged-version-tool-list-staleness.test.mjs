@@ -93,6 +93,22 @@ function mustBuild(files) {
 }
 
 test("unchanged belt versions expose moved tools as stale parsed list members", () => {
+  const moveOnlyPrevious = mustBuild(
+    filesAt({
+      moved: false,
+      address: "https://address.example.test/mcp",
+      comment: "unchanged source comment",
+    }),
+  );
+  const moveOnlyNext = mustBuild(
+    filesAt({
+      moved: true,
+      address: "https://address.example.test/mcp",
+      comment: "unchanged source comment",
+    }),
+  );
+  assert.equal(isListCurrent(moveOnlyPrevious.text, moveOnlyNext.text), false);
+
   const previous = mustBuild(
     filesAt({
       moved: false,
