@@ -28,6 +28,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const ENVELOPE_KEYS = ["list_version", "belts"] as const;
+
+function hasExactEnvelopeKeys(value: Record<string, unknown>): boolean {
+  const keys = Object.getOwnPropertyNames(value);
+  return (
+    keys.length === ENVELOPE_KEYS.length &&
+    ENVELOPE_KEYS.every((key) => Object.hasOwn(value, key))
+  );
+}
+
 function parseList(text: string): BeltList | undefined {
   let value: unknown;
   try {
@@ -37,6 +47,7 @@ function parseList(text: string): BeltList | undefined {
   }
   if (
     !isRecord(value) ||
+    !hasExactEnvelopeKeys(value) ||
     value.list_version !== 1 ||
     !Array.isArray(value.belts) ||
     !value.belts.every(
