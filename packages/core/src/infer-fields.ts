@@ -386,10 +386,115 @@ function splitTaskSentences(description: string): string[] {
   return sentences;
 }
 
+const taskListItemPattern =
+  /^([ \t]*)(?:[-*+]|\d+[.)])[ \t]+\[([^\]\r\n]*)\](?:[ \t]+(.*)|[ \t]*)$/u;
+const malformedTaskListItemPattern =
+  /^([ \t]*)(?:[-*+]|\d+[.)])[ \t]+\[([^\]\r\n]*)\][^\s]/u;
+const plainListItemPattern = /^([ \t]*)(?:[-*+]|\d+[.)])[ \t]+/u;
+const ambiguousCheckboxPattern = /^(?:[-?~✓!]|[xX]{2,})?$/u;
+
+function indentWidth(whitespace: string): number {
+  let width = 0;
+  for (const ch of whitespace) width += ch === "\t" ? 4 : 1;
+  return width;
+}
+
+function classifyTaskListLine(
+  line: string,
+): { kind: "checked" | "skip"; indent: number; body: string } | undefined {
+  const match = taskListItemPattern.exec(line);
+  if (match) {
+    const indent = indentWidth(match[1] ?? "");
+    const marker = match[2] ?? "";
+    const body = (match[3] ?? "").trim();
+    if (marker === "x" || marker === "X") {
+      return body
+        ? { kind: "checked", indent, body }
+        : { kind: "skip", indent, body: "" };
+    }
+    if (marker === " " || ambiguousCheckboxPattern.test(marker)) {
+      return { kind: "skip", indent, body: "" };
+    }
+    return undefined;
+  }
+  const malformed = malformedTaskListItemPattern.exec(line);
+  if (malformed) {
+    const marker = malformed[2] ?? "";
+    if (
+      marker === "x" ||
+      marker === "X" ||
+      marker === " " ||
+      ambiguousCheckboxPattern.test(marker)
+    ) {
+      return {
+        kind: "skip",
+        indent: indentWidth(malformed[1] ?? ""),
+        body: "",
+      };
+    }
+  }
+  return undefined;
+}
+
+function extractTaskSentences(description: string): string[] {
+  const lines = description.split(/\r?\n/);
+  if (!lines.some((line) => classifyTaskListLine(line) !== undefined)) {
+    return splitTaskSentences(description);
+  }
+
+  const segments: string[] = [];
+  let active = "";
+  let skipIndent: number | undefined;
+  const flush = (): void => {
+    const cleaned = active.trim();
+    if (cleaned) segments.push(cleaned);
+    active = "";
+  };
+
+  for (const line of lines) {
+    if (!line.trim()) {
+      flush();
+      skipIndent = undefined;
+      continue;
+    }
+
+    const leading = /^[ \t]*/u.exec(line)?.[0] ?? "";
+    const lineIndent = indentWidth(leading);
+    if (skipIndent !== undefined && lineIndent > skipIndent) {
+      continue;
+    }
+    if (skipIndent !== undefined && lineIndent <= skipIndent) {
+      skipIndent = undefined;
+    }
+
+    const taskItem = classifyTaskListLine(line);
+    if (taskItem) {
+      flush();
+      if (taskItem.kind === "checked") {
+        active = taskItem.body;
+      } else {
+        skipIndent = taskItem.indent;
+      }
+      continue;
+    }
+
+    if (plainListItemPattern.test(line)) {
+      flush();
+      active = line.trim();
+      continue;
+    }
+
+    active = active ? `${active} ${line.trim()}` : line.trim();
+  }
+  flush();
+
+  return segments.flatMap((segment) => splitTaskSentences(segment));
+}
+
 function inferTasks(description: string | undefined): Task[] | undefined {
   if (!description) return undefined;
   const tasks: Task[] = [];
-  for (const sentence of splitTaskSentences(description)) {
+  for (const sentence of extractTaskSentences(description)) {
     const clauses = sentence.split(/\b(?:while|whereas|but)\b/iu);
     const listingSubject =
       /(?:^\s*|,\s*)(?:(?:this|the)\s+(?:tool|listing)|it)\s+(?:(?:can|does|will|may|should)\s+)?/iu;
