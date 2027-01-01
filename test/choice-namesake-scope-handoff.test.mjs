@@ -19,7 +19,7 @@ function radios(view) {
   function visit(node) {
     if (typeof node === "string") return;
     if (node.tag === "input" && node.attrs.type === "radio") {
-      found.push(node.attrs.value);
+      found.push({ value: node.attrs.value, checked: node.attrs.checked });
     }
     for (const child of node.children) visit(child);
   }
@@ -69,9 +69,9 @@ test("same-name scope handoff keeps draft choices, examples, and descriptions on
     /downloading and loading new members/,
   );
   assert.deepEqual(radios(initial.view), [
-    "one-time",
-    "one-time-plus-updates",
-    "never-ask",
+    { value: "one-time", checked: undefined },
+    { value: "one-time-plus-updates", checked: true },
+    { value: "never-ask", checked: undefined },
   ]);
   assert.equal(initial.transition.activeDraft.setting, "one-time-plus-updates");
   const initialText = renderNodes(initial.view.body);
@@ -89,8 +89,10 @@ test("same-name scope handoff keeps draft choices, examples, and descriptions on
   assert.equal(toSkill.question.subjectId, skill.subjectId);
   assert.equal(toSkill.question.choiceCount, 2);
   assert.equal(toSkill.question.neverAskAvailable, false);
-  assert.equal(toSkill.question.neverAskPreselected, false);
-  assert.deepEqual(radios(toSkill.view), ["one-time", "one-time-plus-updates"]);
+  assert.deepEqual(radios(toSkill.view), [
+    { value: "one-time", checked: true },
+    { value: "one-time-plus-updates", checked: undefined },
+  ]);
   assert.equal(toSkill.transition.draftCleared, true);
   assert.equal(toSkill.transition.activeDraft, null);
   const skillText = renderNodes(toSkill.view.body);
@@ -124,13 +126,11 @@ test("same-name scope handoff keeps draft choices, examples, and descriptions on
   assert.equal(toOtherProvider.question.subjectId, providerB.subjectId);
   assert.equal(toOtherProvider.question.choiceCount, 3);
   assert.equal(toOtherProvider.question.neverAskAvailable, true);
-  assert.equal(toOtherProvider.question.neverAskPreselected, false);
   assert.deepEqual(radios(toOtherProvider.view), [
-    "one-time",
-    "one-time-plus-updates",
-    "never-ask",
+    { value: "one-time", checked: true },
+    { value: "one-time-plus-updates", checked: undefined },
+    { value: "never-ask", checked: undefined },
   ]);
-  assert.equal(toOtherProvider.neverAskPreselected, false);
   const providerText = renderNodes(toOtherProvider.view.body);
   assert.match(providerText, /2\.0-beta/);
   assert.match(providerText, /beta-only-download/);
