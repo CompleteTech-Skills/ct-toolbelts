@@ -450,7 +450,7 @@ export function createSearchCache(options: {
     const result: StoredResult = {
       fetchedAt,
       keepMs,
-      answer: structuredClone(answer),
+      answer,
     };
     memory.set(key, result);
     if (!pending.diskAllowed) return;
@@ -507,10 +507,11 @@ export function createSearchCache(options: {
           const answer = await ask();
           const fetchedAt = options.now();
           if (answer.ok) {
+            const copied = structuredClone<StoredResult["answer"]>(answer);
             await serialized(file, () =>
-              recordSuccess(key, snapshot.keepMs, pending, answer, fetchedAt),
+              recordSuccess(key, snapshot.keepMs, pending, copied, fetchedAt),
             );
-            return { ...answer, fetchedAt };
+            return { ...copied, fetchedAt };
           }
 
           const retryAt = readRetryAt(answer);

@@ -65,23 +65,80 @@ function grouped(items: readonly OtherItem[]) {
   return result;
 }
 
+type Fraction = { num: bigint; den: bigint };
+
+// Interpret each finite non-negative input using its decimal representation,
+// matching the exact summation approach in packages/core/src/load-score.ts.
+function decimalFraction(value: number): Fraction {
+  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
+  const [whole, decimal = ""] = mantissa.split(".");
+  const exponent = Number(exponentText ?? 0) - decimal.length;
+  const digits = BigInt(whole + decimal);
+  return exponent >= 0
+    ? { num: digits * 10n ** BigInt(exponent), den: 1n }
+    : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function addFraction(a: Fraction, b: Fraction): Fraction {
+  // Decimal denominators are powers of ten, so the larger is a common denominator.
+  const den = a.den > b.den ? a.den : b.den;
+  return { num: a.num * (den / a.den) + b.num * (den / b.den), den };
+}
+
+function fractionToNumber(fraction: Fraction): number {
+  if (fraction.num === 0n) return 0;
+
+  let exp = fraction.num.toString(2).length - fraction.den.toString(2).length;
+  const scaledLess =
+    exp >= 0
+      ? fraction.num < fraction.den << BigInt(exp)
+      : fraction.num << BigInt(-exp) < fraction.den;
+  if (scaledLess) exp -= 1;
+
+  if (exp > 1023) return Infinity;
+  if (exp < -1075) return 0;
+
+  const shift = exp >= -1022 ? exp - 52 : -1074;
+  const dividend = shift >= 0 ? fraction.num : fraction.num << BigInt(-shift);
+  const divisor = shift >= 0 ? fraction.den << BigInt(shift) : fraction.den;
+
+  let mantissa = dividend / divisor;
+  const twiceRemainder = (dividend % divisor) << 1n;
+  if (
+    twiceRemainder > divisor ||
+    (twiceRemainder === divisor && (mantissa & 1n) === 1n)
+  ) {
+    mantissa += 1n;
+  }
+
+  if (exp >= -1022 && mantissa === 1n << 53n) {
+    mantissa >>= 1n;
+    exp += 1;
+    if (exp > 1023) return Infinity;
+    return Number(mantissa) * 2 ** (exp - 52);
+  }
+
+  if (mantissa === 0n) return 0;
+  return Number(mantissa) * 2 ** shift;
+}
+
 function totals(items: readonly OtherItem[]): {
   known: number;
   knownReadings: number;
   unknown: number;
 } {
-  let known = 0;
+  let known: Fraction = { num: 0n, den: 1n };
   let knownReadings = 0;
   let unknown = 0;
   for (const item of items) {
     assertValidTokens(item.tokens);
     if (item.tokens === null) unknown += 1;
     else {
-      known += item.tokens;
+      known = addFraction(known, decimalFraction(item.tokens));
       knownReadings += 1;
     }
   }
-  return { known, knownReadings, unknown };
+  return { known: fractionToNumber(known), knownReadings, unknown };
 }
 
 /** Compares duplicate labels as multisets; no row is paired by report position. */
