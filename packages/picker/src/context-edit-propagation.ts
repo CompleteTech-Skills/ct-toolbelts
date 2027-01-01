@@ -189,10 +189,15 @@ export function applyContextPromptEdit(
 export async function handleContextPromptEdit(
   options: HandleContextPromptEditOptions,
 ): Promise<ContextEditPropagationResult> {
-  const prompt = await options.flow.handle(options.values);
+  const { flow, values, state } = options;
+  const key: ContextKey = {
+    agent: options.key.agent,
+    model: options.key.model,
+  };
+  const prompt = await flow.handle(values);
   return applyContextPromptEdit({
-    key: options.key,
+    key,
     prompt,
-    state: options.state,
+    state,
   });
 }
