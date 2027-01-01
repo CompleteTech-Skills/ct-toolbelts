@@ -154,6 +154,10 @@ test("rounds, first use, and reload causes follow append order across clock corr
     round: 3,
   });
   await check();
+  await assert.rejects(
+    writer.record({ type: "use", item: tool, text: marker }),
+    /Invalid session event/u,
+  );
   const diskPath = join(
     root,
     `${createHash("sha256").update(sessionId).digest("hex")}.jsonl`,
