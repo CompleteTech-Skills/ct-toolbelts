@@ -195,6 +195,37 @@ function parseWorksheet(
   return result;
 }
 
+type CanonicalWorksheetItem = {
+  id: string;
+  name: string;
+  description?: string;
+};
+
+function canonicalWorksheetItem(
+  id: string,
+  listing: VisibleListing,
+): CanonicalWorksheetItem {
+  const item: CanonicalWorksheetItem = { id, name: listing.name };
+  if (Object.hasOwn(listing, "description")) {
+    item.description = listing.description;
+  }
+  return item;
+}
+
+function worksheetIdentityFromItems(
+  items: readonly CanonicalWorksheetItem[],
+): string {
+  const digest = createHash("sha256")
+    .update(
+      JSON.stringify({
+        categories: [...CATEGORIES],
+        items,
+      }),
+    )
+    .digest("hex");
+  return `worksheet:sha256:${digest}`;
+}
+
 function copyVisibleListing(item: {
   name: string;
   description?: string;
@@ -256,8 +287,7 @@ function parseJoinedWorksheets(worksheets: unknown): {
   }
 
   const ids = [...first.keys()].sort(compareCodeUnits);
-  const canonicalItems: { id: string; name: string; description?: string }[] =
-    [];
+  const canonicalItems: CanonicalWorksheetItem[] = [];
   for (const id of ids) {
     const r1 = first.get(id)!;
     const r2 = second.get(id)!;
@@ -276,30 +306,14 @@ function parseJoinedWorksheets(worksheets: unknown): {
         `visible listing mismatch for ${id}: ${changed.join(", ")}`,
       );
     }
-    const entry: { id: string; name: string; description?: string } = {
-      id,
-      name: r1.name,
-    };
-    if (Object.hasOwn(r1, "description")) {
-      entry.description = r1.description;
-    }
-    canonicalItems.push(entry);
+    canonicalItems.push(canonicalWorksheetItem(id, r1));
   }
-
-  const digest = createHash("sha256")
-    .update(
-      JSON.stringify({
-        categories: [...CATEGORIES],
-        items: canonicalItems,
-      }),
-    )
-    .digest("hex");
 
   return {
     ids,
     first,
     second,
-    worksheetId: `worksheet:sha256:${digest}`,
+    worksheetId: worksheetIdentityFromItems(canonicalItems),
   };
 }
 
@@ -457,6 +471,15 @@ export function buildCategoryReviewAdjudication(
     items.push(row);
     counts.total += 1;
     counts[status] += 1;
+  }
+
+  const expectedWorksheetId = worksheetIdentityFromItems(
+    items.map((item) => canonicalWorksheetItem(item.id, item.listing)),
+  );
+  if (worksheetId !== expectedWorksheetId) {
+    throw new TypeError(
+      `adjudication.worksheetId mismatch: expected ${expectedWorksheetId}, got ${worksheetId}`,
+    );
   }
 
   return {
@@ -670,6 +693,15 @@ export function parseCategoryReviewAdjudication(
         `adjudication.counts.${key} mismatch: expected ${counts[key]}`,
       );
     }
+  }
+
+  const expectedWorksheetId = worksheetIdentityFromItems(
+    items.map((item) => canonicalWorksheetItem(item.id, item.listing)),
+  );
+  if (worksheetId !== expectedWorksheetId) {
+    throw new TypeError(
+      `adjudication.worksheetId mismatch: expected ${expectedWorksheetId}, got ${worksheetId}`,
+    );
   }
 
   return {
