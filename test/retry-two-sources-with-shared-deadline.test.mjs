@@ -191,6 +191,7 @@ test("shared retry deadline isolates late source and preserves progressive repor
   });
 
   const completedSnapshot = structuredClone(firstRetryReport);
+  const eventsBeforeLate = structuredClone(retryEvents);
   latePage.resolve({
     ok: true,
     results: [{ id: "beta-late" }],
@@ -198,6 +199,7 @@ test("shared retry deadline isolates late source and preserves progressive repor
   });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(firstRetryReport, completedSnapshot);
+  assert.deepEqual(retryEvents, eventsBeforeLate);
   assert.equal(
     firstRetryReport.found.some((entry) =>
       entry.results.some((row) => row.id === "beta-late"),
