@@ -37,6 +37,8 @@ export type EventSeekReloadOrigin = {
   append(event: SessionEvent): void;
 };
 
+const completedRoundCacheLimit = 32;
+
 function itemKey(item: ItemRef): string {
   return `${item.kind}\0${item.id}`;
 }
@@ -57,6 +59,7 @@ export function createEventSeekReloadOrigin(
 ): EventSeekReloadOrigin {
   const prefix: SessionEvent[] = [];
   const seek = createEventLogRoundSeek([]);
+  const completedRounds = new Map<number, RoundReloadOriginResult>();
 
   function append(event: SessionEvent): void {
     const copy = copyEvent(event);
@@ -68,6 +71,13 @@ export function createEventSeekReloadOrigin(
 
   return Object.freeze({
     getRound(round: number): RoundReloadOriginResult {
+      const cached = completedRounds.get(round);
+      if (cached) {
+        completedRounds.delete(round);
+        completedRounds.set(round, cached);
+        return cached;
+      }
+
       const result: RoundSeekResult = seek.getRound(round);
       if (result.status === "missing")
         return Object.freeze({ status: "missing" });
@@ -122,13 +132,19 @@ export function createEventSeekReloadOrigin(
         }
       }
 
-      return Object.freeze({
+      const summary: RoundReloadOriginResult = Object.freeze({
         status: result.status,
         events: result.events,
         loads: Object.freeze(loads),
         uses: Object.freeze(uses),
         reloadUseOrigin: summarizeReloadUseOrigin(sessionPrefix),
       });
+      if (summary.status === "completed") {
+        completedRounds.set(round, summary);
+        if (completedRounds.size > completedRoundCacheLimit)
+          completedRounds.delete(completedRounds.keys().next().value!);
+      }
+      return summary;
     },
     append,
   });
