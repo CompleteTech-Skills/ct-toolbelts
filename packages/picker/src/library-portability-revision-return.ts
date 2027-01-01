@@ -63,6 +63,14 @@ function identityProblem({ id, name, version }: LibraryEntry) {
   if (!usableIdentity(name) || !usableIdentity(version)) return id;
 }
 
+function failsOriginCheck(review: LibraryPortabilityEntryReview): boolean {
+  const problems =
+    review.origin === "saved"
+      ? review.localOnlyProblems
+      : review.portableOnlyProblems;
+  return review.sharedProblems.length > 0 || problems.length > 0;
+}
+
 async function snapshot(library: LibraryRevisionReader, prior: LibraryEntry) {
   const listing = await library.list();
   const copies = listing.entries.map(copyEntry);
@@ -110,7 +118,13 @@ async function snapshot(library: LibraryRevisionReader, prior: LibraryEntry) {
     const entry = byId.get(record.id);
     if (!entry || invalid.has(record.id)) continue;
     const source = copySource(entry, record);
-    if ("error" in source) failedSources.push(record.id);
+    // Schema problems on the selected copy are the subject of the comparison.
+    // An alternative must first be readable in its own library mode.
+    const alternative =
+      record.name === prior.name &&
+      (record.id !== prior.id || record.origin !== prior.origin);
+    if ("error" in source || (alternative && failsOriginCheck(record)))
+      failedSources.push(record.id);
     if (record.name === prior.name)
       checked.set(record.id, { review: record, source });
   }
@@ -253,6 +267,7 @@ type Revision = {
   issues: Issue[];
   tasks: ListKey[];
   items: Item[];
+  literalFields: Map<string, Issue>;
 };
 
 function revisionIssues(
@@ -260,25 +275,41 @@ function revisionIssues(
   root: object,
 ): Revision {
   const tasks = "tasks" in root ? listKeys(root.tasks) : [];
-  const items =
-    "items" in root && Array.isArray(root.items)
-      ? describeItems(root.items)
-      : [];
+  const rawItems: unknown[] =
+    "items" in root && Array.isArray(root.items) ? root.items : [];
+  const items = describeItems(rawItems);
+  const literalFields = new Map<string, Issue>();
   const result: Issue[] = [];
   function add(scope: Issue["scope"], problems: BeltProblem[]) {
     for (const problem of problems) {
       const match = itemPrefix.exec(problem.field);
       const server = match ? (items[Number(match[1])]?.server ?? null) : null;
-      result.push({ ...problem, scope, server });
+      const issue = { ...problem, scope, server };
+      result.push(issue);
+      // The reader reports unknown item keys before visiting tools. When a
+      // literal key and a nested field print identically, only the first
+      // unknown field belongs to the item itself.
+      if (match && problem.message === "Unknown field.") {
+        const item = rawItems[Number(match[1])];
+        const key = problem.field.slice(match[0].length + 1);
+        if (
+          item &&
+          typeof item === "object" &&
+          Object.hasOwn(item, key) &&
+          !literalFields.has(problem.field)
+        )
+          literalFields.set(problem.field, issue);
+      }
     }
   }
   add("shared", review.sharedProblems);
   add("local-only", review.localOnlyProblems);
   add("portable-only", review.portableOnlyProblems);
-  return { issues: result, tasks, items };
+  return { issues: result, tasks, items, literalFields };
 }
 
-function fieldKey(field: string, revision: Revision, duplicate: boolean) {
+function fieldKey(issue: Issue, revision: Revision) {
+  const { field } = issue;
   const task = taskField.exec(field);
   if (task) return ["tasks", revision.tasks[Number(task[1])]];
   const prefix = itemPrefix.exec(field);
@@ -288,6 +319,10 @@ function fieldKey(field: string, revision: Revision, duplicate: boolean) {
   if (!item) return field;
 
   const relative = field.slice(prefix[0].length);
+  if (revision.literalFields.get(field) === issue) return [item.key, relative];
+  // Only the reader's uniqueItems check compares entire entries. Repeated
+  // names and repository/path pairs still follow their own occurrences.
+  const duplicate = issue.message === "Duplicate entry.";
   if (duplicate && !relative) return ["items", item.valueKey];
   const site = siteField.exec(relative);
   const siteKey = site && item.foundOn?.[Number(site[1])];
@@ -303,19 +338,14 @@ function fieldKey(field: string, revision: Revision, duplicate: boolean) {
   return [item.key, relative];
 }
 
-function issueKey(
-  { scope, field, message, fix }: Issue,
-  revision: Revision,
-): string {
+function issueKey(issue: Issue, revision: Revision): string {
+  const { scope, message, fix } = issue;
   // Duplicate fixes cite the first occurrence, which can move independently.
   const advice = fix.replace(
     /^(Keep the first (?:entry|server|tool)) at \S+ \(line \d+\)/,
     "$1",
   );
-  // Only the reader's uniqueItems check compares entire entries. Repeated
-  // names and repository/path pairs still follow their own occurrences.
-  const key = fieldKey(field, revision, message === "Duplicate entry.");
-  return JSON.stringify([scope, key, message, advice]);
+  return JSON.stringify([scope, fieldKey(issue, revision), message, advice]);
 }
 
 function compare(previous: Revision, current: Revision): Changes {
@@ -425,38 +455,51 @@ export async function reviewLibraryPortabilityRevisionReturn(
   selected: LibraryEntry,
   library: LibraryRevisionReader,
 ): Promise<LibraryPortabilityRevisionReturn> {
-  const prior = copyEntry(selected);
-  const listing = snapshot(library, prior);
-  const selection = await reconcileLibraryRevisionSelection(prior, {
-    list: () => listing,
-  });
+  let prior: LibraryEntry | undefined;
   function screen(message: string, ...details: ViewNode[]): PickerView {
-    return {
-      title: "Belt portability",
-      body: [
+    const body: ViewNode[] = [];
+    if (prior) {
+      body.push(
         el(
           "p",
           {},
           `${prior.name} · ${prior.origin} copy · version ${prior.version}`,
         ),
-        el("p", {}, message),
-        ...details,
-        el("p", {}, EXPORT_CLEARANCE_NOTICE),
-      ],
-      announcement: message,
-    };
+      );
+    }
+    body.push(
+      el("p", {}, message),
+      ...details,
+      el("p", {}, EXPORT_CLEARANCE_NOTICE),
+    );
+    return { title: "Belt portability", body, announcement: message };
   }
 
   const unavailable = { changes: null, exportCleared: false } as const;
-  if (selection.status === "incomplete" && selection.reason === "read-failed") {
+  function readFailed(): LibraryPortabilityRevisionReturn {
     return {
       ...unavailable,
-      ...selection,
+      status: "incomplete",
+      reason: "read-failed",
+      unreadable: [],
       view: screen(
         "The library could not be read. The comparison is incomplete.",
       ),
     };
   }
+
+  try {
+    prior = copyEntry(selected);
+  } catch {
+    return readFailed();
+  }
+  const listing = snapshot(library, prior);
+  const selection = await reconcileLibraryRevisionSelection(prior, {
+    list: () => listing,
+  });
+  if (selection.status === "incomplete" && selection.reason === "read-failed")
+    return readFailed();
+
   const snapshotResult = await listing;
   const ids = new Set([
     ...snapshotResult.unreadable,

@@ -229,6 +229,36 @@ test("failed or partial reads give no comparison even when the selected id is pr
   assert.match(renderUpdate(partial.view).main, /incomplete/i);
 });
 
+test("a failed read of the retained copy shows a generic incomplete view without retrying", async () => {
+  const current = entry([server("alpha")]);
+  for (const field of Object.keys(current)) {
+    let reads = 0;
+    const selected = {
+      ...current,
+      get [field]() {
+        reads++;
+        throw new Error("synthetic failure");
+      },
+    };
+    const result = await reviewLibraryPortabilityRevisionReturn(selected, {
+      list: async () => ({ entries: [current], unreadable: [] }),
+    });
+    assert.equal(reads, 1);
+    assert.equal(result.status, "incomplete");
+    assert.equal(result.reason, "read-failed");
+    assert.deepEqual(result.unreadable, []);
+    assert.equal(result.changes, null);
+    assert.equal(result.exportCleared, false);
+    const html = renderUpdate(result.view).main;
+    assert.match(html, /incomplete/i);
+    assert.ok(html.includes(EXPORT_CLEARANCE_NOTICE));
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      /synthetic failure|site-review/,
+    );
+  }
+});
+
 test("failure to copy the unreadable list is a read failure even with no entries", async () => {
   const selected = entry([server("alpha")]);
   const unreadable = ["broken.json"];
@@ -333,6 +363,37 @@ test("reader size and nesting failures are shown for both copies", async () => {
   );
   assert.match(html, /Previous.*Belt exceeds the maximum size\./s);
   assert.match(html, /Current.*Maximum nesting depth exceeded\./s);
+});
+
+test("an addressless server is readable only as a saved alternative", async () => {
+  const saved = entry([server("alpha")]);
+  const imported = entry([server("alpha")], "imported");
+  assert.equal(readBelt(saved.text, "local").ok, true);
+  assert.equal(readBelt(imported.text, "portable").ok, false);
+  const fromImport = await compareCopies(
+    entry([server("alpha", true)], "imported"),
+    saved,
+  );
+  assert.equal(fromImport.status, "alternative");
+  assert.equal(fromImport.alternative.id, saved.id);
+  for (const candidate of [imported, { ...imported, id: saved.id }]) {
+    assertIncomplete(await compareCopies(saved, candidate), candidate.id);
+  }
+});
+
+test("shared schema errors block alternatives but remain comparable on the selected copy", async () => {
+  const broken = { ...server("alpha", true), tools: [] };
+  for (const origin of ["saved", "imported"]) {
+    const selected = entry([server("alpha", true)], origin);
+    const current = entry([broken], origin);
+    const result = await compareCopies(selected, current);
+    assert.equal(result.status, "revised");
+    assert.deepEqual(fields(result.changes.new), ["items[0].tools"]);
+    assertIncomplete(
+      await compareCopies(selected, { ...current, id: "replacement" }),
+      "replacement",
+    );
+  }
 });
 
 test("malformed alternatives are unreadable even under the old id", async () => {
@@ -531,6 +592,16 @@ test("an unchosen namesake must parse and agree with its record in either order"
   }
 });
 
+test("a partial listing includes an alternative that fails its origin check", async () => {
+  const selected = entry([server("alpha")]);
+  const imported = entry([server("beta")], "imported");
+  const result = await review(selected, async () => ({
+    entries: [imported],
+    unreadable: ["broken.json"],
+  }));
+  assertIncomplete(result, "broken.json", imported.id);
+});
+
 test("both broken namesakes are reported with parse details for the chosen copy", async () => {
   const selected = entry([server("alpha")]);
   const other = entry([server("beta", true)], "imported");
@@ -692,6 +763,24 @@ test("a moved found_on warning follows the README skill and its value", async ()
   );
   assert.ok(html.includes(`Now at ${current.field}, line ${current.line}`));
   assert.ok(html.includes(current.fix));
+});
+
+test("a literal found_on key stays with the skill while the site warning moves", async () => {
+  const [skill, tools] = await mixedItems();
+  const broken = { ...skill, "found_on[0]": "extra" };
+  const { changes } = await compareCopies(
+    entry([{ ...broken, found_on: ["Bad Site", "skills.sh"] }, tools]),
+    entry([tools, { ...broken, found_on: ["skills.sh", "Bad Site"] }]),
+  );
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  assert.equal(changes.continuing.length, 2);
+  const [literal, site] = changes.continuing;
+  assert.equal(literal.current.message, "Unknown field.");
+  assert.equal(literal.previous.field, "items[0].found_on[0]");
+  assert.equal(literal.current.field, "items[1].found_on[0]");
+  assert.equal(site.previous.field, "items[0].found_on[0]");
+  assert.equal(site.current.field, "items[1].found_on[1]");
 });
 
 test("different sites or skills cannot inherit a found_on warning", async () => {
@@ -1024,6 +1113,42 @@ test("repeated servers cannot exchange warnings across positions or names", asyn
     renamed.changes.new.map((p) => p.server),
     ["beta", "beta"],
   );
+});
+
+test("a literal tools key stays with the server even when a tool has the same unknown field", async () => {
+  const alpha = { ...server("alpha", true), "tools[0].timeout": 10 };
+  const [inspect] = alpha.tools;
+  const publish = { ...inspect, name: "publish" };
+  for (const tool of [inspect, { ...inspect, timeout: 20 }]) {
+    const { changes } = await compareCopies(
+      entry([{ ...alpha, tools: [tool, publish] }]),
+      entry([{ ...alpha, tools: [publish, tool] }]),
+    );
+    assert.deepEqual(changes.resolved, []);
+    assert.deepEqual(changes.new, []);
+    const expected = ["items[0].tools[0].timeout"];
+    if ("timeout" in tool) expected.push("items[0].tools[1].timeout");
+    assert.deepEqual(
+      fields(changes.continuing.map((pair) => pair.current)),
+      expected,
+    );
+    for (const { previous, current } of changes.continuing) {
+      assert.equal(previous.field, "items[0].tools[0].timeout");
+      assert.equal(current.message, "Unknown field.");
+      assert.equal(current.server, "alpha");
+    }
+  }
+});
+
+test("moving an unknown key from the server to a tool changes its identity", async () => {
+  const alpha = server("alpha", true);
+  const { changes } = await compareCopies(
+    entry([{ ...alpha, "tools[0].timeout": 10 }]),
+    entry([{ ...alpha, tools: [{ ...alpha.tools[0], timeout: 10 }] }]),
+  );
+  assert.deepEqual(changes.continuing, []);
+  assert.deepEqual(fields(changes.resolved), ["items[0].tools[0].timeout"]);
+  assert.deepEqual(fields(changes.new), ["items[0].tools[0].timeout"]);
 });
 
 test("a fingerprint problem follows its named tool and displays both paths", async () => {
