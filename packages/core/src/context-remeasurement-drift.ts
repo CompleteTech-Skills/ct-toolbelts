@@ -87,11 +87,11 @@ export function explainContextRemeasurementDrift(
   validateNumber("previous freeSpace", input.previous.freeSpace);
   validateNumber("previous totalWindow", input.previous.totalWindow);
   validateItems("previous resident", input.previous.residentItems);
-  for (const item of input.previous.residentItems) {
-    if (item.estimated) estimatedInputs.add(item.id);
-  }
   if (input.next.freeSpace === null) {
     return missing("missing-next-measurement", [...estimatedInputs].sort());
+  }
+  for (const item of input.previous.residentItems) {
+    if (item.estimated) estimatedInputs.add(item.id);
   }
 
   const previousTokens = new Map(

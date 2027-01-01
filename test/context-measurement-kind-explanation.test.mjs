@@ -165,7 +165,7 @@ test("estimated item changes stay labelled when the next free-space reading is m
   assert.match(html, /0 \/ 100 \/ 0 tokens \(Estimate inputs\)/);
 });
 
-test("missing next reading retains estimates from unloaded resident items", () => {
+test("missing next reading does not retain estimates from prior resident items", () => {
   const drift = explainContextRemeasurementDrift({
     previous: {
       freeSpace: 0,
@@ -181,8 +181,8 @@ test("missing next reading retains estimates from unloaded resident items", () =
     observedFreeSpaceChange: null,
     expectedFreeSpaceChange: null,
     unexplainedFreeSpaceChange: null,
-    estimated: true,
-    estimatedInputs: ["guide"],
+    estimated: false,
+    estimatedInputs: [],
   });
 });
 
