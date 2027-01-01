@@ -165,6 +165,27 @@ test("estimated item changes stay labelled when the next free-space reading is m
   assert.match(html, /0 \/ 100 \/ 0 tokens \(Estimate inputs\)/);
 });
 
+test("missing next reading retains estimates from unloaded resident items", () => {
+  const drift = explainContextRemeasurementDrift({
+    previous: {
+      freeSpace: 0,
+      totalWindow: 10_000,
+      residentItems: [{ id: "guide", tokens: 1_200, estimated: true }],
+    },
+    next: { totalWindow: 12_000, freeSpace: null },
+    currentVisibleItems: [],
+  });
+
+  assert.deepEqual(drift, {
+    status: "missing-next-measurement",
+    observedFreeSpaceChange: null,
+    expectedFreeSpaceChange: null,
+    unexplainedFreeSpaceChange: null,
+    estimated: true,
+    estimatedInputs: ["guide"],
+  });
+});
+
 test("estimated capacity denominator names the estimate and its basis", () => {
   const userSetting = startContext({
     report: { totalWindow: null, freeSpace: null },
