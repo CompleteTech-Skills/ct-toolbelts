@@ -152,6 +152,15 @@ export function createContextPromptModelReturn(
         "No interrupted context question exists for this agent and model",
       );
     }
+    if (
+      latestRequest !== undefined &&
+      (latestRequest.key.agent !== key.agent ||
+        latestRequest.key.model !== key.model)
+    ) {
+      throw new Error(
+        "Latest request does not match the interrupted agent and model",
+      );
+    }
     if (currentRequest !== undefined && currentState?.shouldPrompt) {
       waiting.set(pairId(currentRequest.key), {
         request: currentRequest,
