@@ -158,6 +158,18 @@ function classifyServerOrigin(item: ToolServerItem): ServerOriginKind {
   return "missing";
 }
 
+function isReadonlyMap(
+  facts: RepositoryVisibilityFacts,
+): facts is ReadonlyMap<string, RepositoryVisibility> {
+  if (facts instanceof Map) return true;
+  const candidate = facts as Partial<ReadonlyMap<string, RepositoryVisibility>>;
+  return (
+    typeof candidate.has === "function" &&
+    typeof candidate.get === "function" &&
+    typeof candidate.entries === "function"
+  );
+}
+
 function lookupVisibility(
   repo: string,
   facts: RepositoryVisibilityFacts | undefined,
@@ -165,7 +177,7 @@ function lookupVisibility(
   if (!facts) return "unknown";
   const target = repo.trim().toLowerCase();
   let raw: unknown;
-  if (facts instanceof Map) {
+  if (isReadonlyMap(facts)) {
     if (facts.has(repo)) {
       raw = facts.get(repo);
     } else if (facts.has(target)) {
@@ -296,9 +308,15 @@ export function reviewExportPortability(
   const nonPortableServers: ReviewedServerEntry[] = [];
   const warnings: ExportPortabilityWarning[] = [];
 
+  const visibilityByRepo = new Map<string, RepositoryVisibility>();
+
   for (const item of entry.belt.items) {
     if (item.kind === "skill") {
-      const visibility = lookupVisibility(item.repo, repositoryVisibility);
+      let visibility = visibilityByRepo.get(item.repo);
+      if (visibility === undefined) {
+        visibility = lookupVisibility(item.repo, repositoryVisibility);
+        visibilityByRepo.set(item.repo, visibility);
+      }
       const reviewed: ReviewedSkillEntry = Object.freeze({
         name: item.name,
         repo: item.repo,
