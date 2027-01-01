@@ -69,6 +69,7 @@ export function explainUnloadRefreshSizeAttribution(
   const afterById = rowsById(after);
   const removed: LoadedRow[] = [];
   const movedToStaying: LoadedRow[] = [];
+  const returnedToLoaded: LoadedRow[] = [];
   const newlyPresent: LoadedRow[] = [];
   const resized: Resize[] = [];
 
@@ -80,6 +81,11 @@ export function explainUnloadRefreshSizeAttribution(
     }
     if (previous.location === "loaded" && current.location === "staying") {
       movedToStaying.push(current.row);
+    } else if (
+      previous.location === "staying" &&
+      current.location === "loaded"
+    ) {
+      returnedToLoaded.push(current.row);
     }
     if (previous.row.tokens !== current.row.tokens) {
       resized.push({ before: previous.row, after: current.row });
@@ -97,6 +103,7 @@ export function explainUnloadRefreshSizeAttribution(
     `Snapshot comparison: total item tokens went from ${totalChange}.`,
     `Removed from context: ${removed.length === 0 ? "none" : list(removed)}.`,
     `Moved to staying in context: ${movedToStaying.length === 0 ? "none" : list(movedToStaying)}.`,
+    `Returned to loaded from staying: ${returnedToLoaded.length === 0 ? "none" : list(returnedToLoaded)}.`,
     `Newly present: ${newlyPresent.length === 0 ? "none" : list(newlyPresent)}.`,
     `Resized items: ${resized.length === 0 ? "none" : resizedList(resized)}.`,
     `Score before: ${scoreWarningText(before.warning)}. Score after: ${scoreWarningText(after.warning)}.`,
