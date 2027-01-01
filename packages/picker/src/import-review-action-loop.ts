@@ -1,6 +1,17 @@
 /** Picker action map joining importProblemsView and importReviewView for one belt at a time. */
 
 import type { ImportResult } from "../../core/src/import-preview.ts";
+import {
+  IMPORT_LOCATION_OPEN_ACTION,
+  IMPORT_LOCATION_RETURN_ACTION,
+  buildImportLocationIndex,
+  findImportLocationEntry,
+  importLocationDetailView,
+  importLocationIndexSection,
+  readImportLocationOpenAction,
+  readImportLocationReturnAction,
+  type ImportLocationTarget,
+} from "./import-location-navigation.ts";
 import { importProblemsView } from "./import-problems.ts";
 import {
   IMPORT_REVIEW_CANCEL_ACTION,
@@ -189,6 +200,7 @@ export function createImportReviewActionLoop(
   let revision = 0;
   let currentResult: ImportResult | null = null;
   let activePreviewId: string | null = null;
+  let activeLocationTarget: ImportLocationTarget | null = null;
   let outcome: ImportReviewLoopOutcome = { status: "pending" };
 
   function setActiveResult(result: ImportResult): void {
@@ -196,12 +208,14 @@ export function createImportReviewActionLoop(
     currentResult = result;
     activePreviewId =
       result.status === "preview" ? makePreviewId(revision, result) : null;
+    activeLocationTarget = null;
   }
 
   function retireActiveResult(): void {
     revision += 1;
     currentResult = null;
     activePreviewId = null;
+    activeLocationTarget = null;
   }
 
   if (options.initialResult !== undefined) {
@@ -216,13 +230,42 @@ export function createImportReviewActionLoop(
       return chooserView(notice);
     }
     if (currentResult.status === "preview") {
+      const previewId = activePreviewId ?? undefined;
+      if (activeLocationTarget !== null) {
+        const index = buildImportLocationIndex(currentResult, { previewId });
+        const entry =
+          index === null
+            ? null
+            : findImportLocationEntry(index, activeLocationTarget);
+        if (entry !== null) {
+          const detailView = importLocationDetailView(currentResult, entry, {
+            previewId,
+            notice,
+          });
+          return {
+            title: detailView.title,
+            body: [...detailView.body, backForm()],
+            announcement: detailView.announcement,
+          };
+        }
+        activeLocationTarget = null;
+      }
+
       const reviewView = importReviewView(currentResult, {
-        previewId: activePreviewId ?? undefined,
+        previewId,
         notice,
       });
+      const locationSection = importLocationIndexSection(currentResult, {
+        previewId,
+      });
+      const body = [...reviewView.body];
+      if (locationSection !== null) {
+        const insertAt = Math.max(0, body.length - 2);
+        body.splice(insertAt, 0, locationSection);
+      }
       return {
         title: reviewView.title,
-        body: [...reviewView.body, backForm()],
+        body: [...body, backForm()],
         announcement: reviewView.announcement,
       };
     }
@@ -422,6 +465,78 @@ export function createImportReviewActionLoop(
           ? actionResult.message
           : "The submitted action is not valid.";
       return renderUpdate(buildCurrentView(notice));
+    },
+
+    [IMPORT_LOCATION_OPEN_ACTION]: async (values) => {
+      if (outcome.status === "selected") {
+        return renderUpdate(
+          completedView(
+            outcome,
+            "This import review has already been completed.",
+          ),
+        );
+      }
+      if (outcome.status === "cancelled") {
+        return renderUpdate(
+          completedView(
+            outcome,
+            "This import review has already been cancelled.",
+          ),
+        );
+      }
+      if (currentResult === null) {
+        return renderUpdate(
+          chooserView("Choose a belt to preview before inspecting locations."),
+        );
+      }
+
+      const openResult = readImportLocationOpenAction(values, currentResult, {
+        previewId: activePreviewId ?? undefined,
+      });
+      if (openResult.status === "refused") {
+        return renderUpdate(buildCurrentView(openResult.message));
+      }
+
+      activeLocationTarget = openResult.target;
+      return renderUpdate(buildCurrentView());
+    },
+
+    [IMPORT_LOCATION_RETURN_ACTION]: async (values) => {
+      if (outcome.status === "selected") {
+        return renderUpdate(
+          completedView(
+            outcome,
+            "This import review has already been completed.",
+          ),
+        );
+      }
+      if (outcome.status === "cancelled") {
+        return renderUpdate(
+          completedView(
+            outcome,
+            "This import review has already been cancelled.",
+          ),
+        );
+      }
+      if (currentResult === null) {
+        return renderUpdate(
+          chooserView("Choose a belt to preview before returning."),
+        );
+      }
+
+      const returnResult = readImportLocationReturnAction(
+        values,
+        currentResult,
+        {
+          previewId: activePreviewId ?? undefined,
+        },
+      );
+      if (returnResult.status === "refused") {
+        return renderUpdate(buildCurrentView(returnResult.message));
+      }
+
+      activeLocationTarget = null;
+      return renderUpdate(buildCurrentView());
     },
   };
 
