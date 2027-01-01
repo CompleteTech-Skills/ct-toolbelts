@@ -134,6 +134,79 @@ test("estimated drift inputs stay labelled when their net change cancels", () =>
   assert.match(explanation.text, /Unattributed change: \+200 tokens/);
 });
 
+test("estimated item changes stay labelled when the next free-space reading is missing", () => {
+  const before = measuredState([
+    { id: "estimated-skill", kind: "skill", tokens: 100 },
+  ]);
+  const state = {
+    ...before,
+    items: [{ id: "estimated-skill", kind: "skill", tokens: 200 }],
+  };
+  const drift = explainContextRemeasurementDrift({
+    previous: {
+      freeSpace: 20_000,
+      totalWindow: null,
+      residentItems: [{ id: "estimated-skill", tokens: 100, estimated: true }],
+    },
+    next: { freeSpace: null, totalWindow: null },
+    currentVisibleItems: [
+      { id: "estimated-skill", tokens: 200, estimated: true },
+    ],
+  });
+  const explanation = explainContextMeasurementKinds(state, drift);
+  const html = renderNodes(
+    contextMeasurementKindExplanationView(state, drift).body,
+  );
+
+  assert.equal(drift.status, "missing-next-measurement");
+  assert.deepEqual(drift.estimatedInputs, ["estimated-skill"]);
+  assert.match(explanation.text, /Skill expansions: \+100 tokens \(Estimate\)/);
+  assert.match(html, /Skill expansions: \+100 tokens \(Estimate\)/);
+  assert.match(html, /0 \/ 100 \/ 0 tokens \(Estimate inputs\)/);
+});
+
+test("estimated capacity denominator names the estimate and its basis", () => {
+  const userSetting = startContext({
+    report: { totalWindow: null, freeSpace: null },
+    userSetting: 12_000,
+  });
+  const fallback = changeContext(
+    startContext({
+      report: { totalWindow: null, freeSpace: null },
+      userSetting: null,
+    }),
+    { type: "load", items: [] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 50_000, freeSpace: null },
+      userSetting: null,
+    },
+    [],
+  );
+  const noPriorDrift = explainContextRemeasurementDrift({
+    previous: null,
+    next: { freeSpace: null, totalWindow: null },
+    currentVisibleItems: [],
+  });
+  const userExplanation = explainContextMeasurementKinds(
+    userSetting,
+    noPriorDrift,
+  );
+  const userHtml = renderNodes(
+    contextMeasurementKindExplanationView(userSetting, noPriorDrift).body,
+  );
+  const fallbackHtml = renderNodes(
+    contextMeasurementKindExplanationView(fallback, noPriorDrift).body,
+  );
+
+  assert.match(
+    userExplanation.text,
+    /Current capacity denominator: 12,000 tokens \(Estimate; user-setting\)/,
+  );
+  assert.match(userHtml, /12,000 tokens \(Estimate; user-setting\)/);
+  assert.match(fallbackHtml, /50,000 tokens \(Estimate; total-window\)/);
+});
+
 test("missing next free-space reading stays unknown and rendering does not rescore or change capacity", () => {
   const state = measuredState([{ id: "skill-a", kind: "skill", tokens: 900 }]);
   const drift = driftFrom(state, null);

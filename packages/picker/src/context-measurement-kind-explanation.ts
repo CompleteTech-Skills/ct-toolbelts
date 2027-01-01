@@ -8,6 +8,8 @@ import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 
 export type ContextMeasurementKindExplanation = {
   readonly capacityTokens: number | null;
+  readonly capacityEstimate: boolean;
+  readonly capacityBasis: ContextState["available"]["basis"];
   readonly measured: ContextCapacityKindTotals | null;
   readonly current: {
     readonly residentTokens: number;
@@ -56,8 +58,13 @@ export function explainContextMeasurementKinds(
         total(since.expansions) -
         total(since.released);
   const estimated = drift.estimated;
+  const capacityEstimate = state.available.estimate;
+  const capacityBasis = state.available.basis;
+  const capacityLabel = capacityEstimate
+    ? `Estimate; ${capacityBasis}`
+    : capacityBasis;
   const lines = [
-    `Current capacity denominator: ${ledger.availableTokens === null ? "unknown" : `${ledger.availableTokens.toLocaleString("en-US")} tokens`}.`,
+    `Current capacity denominator: ${ledger.availableTokens === null ? "unknown" : `${ledger.availableTokens.toLocaleString("en-US")} tokens (${capacityLabel})`}.`,
   ];
 
   if (since === null) {
@@ -94,6 +101,8 @@ export function explainContextMeasurementKinds(
 
   return {
     capacityTokens: ledger.availableTokens,
+    capacityEstimate,
+    capacityBasis,
     measured: ledger.measured === null ? null : { ...ledger.measured.byKind },
     current: {
       residentTokens: ledger.current.residentTokens,
@@ -126,22 +135,25 @@ export function contextMeasurementKindExplanationView(
       {},
       explanation.capacityTokens === null
         ? "Unknown"
-        : `${explanation.capacityTokens.toLocaleString("en-US")} tokens`,
+        : `${explanation.capacityTokens.toLocaleString("en-US")} tokens${explanation.capacityEstimate ? ` (Estimate; ${explanation.capacityBasis})` : ` (${explanation.capacityBasis})`}`,
     ),
   ];
   if (explanation.changes !== null) {
+    const changeEstimate = explanation.drift.estimated
+      ? " (Estimate inputs)"
+      : "";
     details.push(
       el("dt", {}, "Skill additions / expansions / releases"),
       el(
         "dd",
         {},
-        `${explanation.changes.additions.skill.toLocaleString("en-US")} / ${explanation.changes.expansions.skill.toLocaleString("en-US")} / ${explanation.changes.released.skill.toLocaleString("en-US")} tokens`,
+        `${explanation.changes.additions.skill.toLocaleString("en-US")} / ${explanation.changes.expansions.skill.toLocaleString("en-US")} / ${explanation.changes.released.skill.toLocaleString("en-US")} tokens${changeEstimate}`,
       ),
       el("dt", {}, "Tool additions / expansions / releases"),
       el(
         "dd",
         {},
-        `${explanation.changes.additions.tool.toLocaleString("en-US")} / ${explanation.changes.expansions.tool.toLocaleString("en-US")} / ${explanation.changes.released.tool.toLocaleString("en-US")} tokens`,
+        `${explanation.changes.additions.tool.toLocaleString("en-US")} / ${explanation.changes.expansions.tool.toLocaleString("en-US")} / ${explanation.changes.released.tool.toLocaleString("en-US")} tokens${changeEstimate}`,
       ),
     );
   }
