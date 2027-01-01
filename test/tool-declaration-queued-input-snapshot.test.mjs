@@ -20,6 +20,11 @@ function revision(description, property, valueType = "string") {
 test("queued updates use detached tool snapshots through failure, collisions, and removal", async () => {
   const api = createToolCodeApi();
   const mutable = revision("first revision", "firstField");
+  // Worked out before the updates start. Waiting for it between them lets the
+  // second update replace the first result before it is checked.
+  const firstExpected = await toolFingerprint(
+    revision("first revision", "firstField"),
+  );
   const firstBatch = [{ server: "first-server", tool: mutable }];
   const first = api.update(firstBatch);
 
@@ -49,9 +54,6 @@ test("queued updates use detached tool snapshots through failure, collisions, an
     removed: [],
   });
   assert.equal(api.list().length, 1);
-  const firstExpected = await toolFingerprint(
-    revision("first revision", "firstField"),
-  );
   assert.equal(api.lookUp("first-server/same-tool").fingerprint, firstExpected);
   assert.match(
     api.lookUp("first-server/same-tool").declaration,
