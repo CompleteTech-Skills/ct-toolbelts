@@ -44,6 +44,13 @@ export function createCachedSourceSearch(
         limit: input.limit ?? DEFAULT_LIMIT,
         page: input.page ?? DEFAULT_PAGE,
       };
+      const callPolicy: SourcePolicy = {
+        saveToDisk: policy.saveToDisk,
+        keepMs: policy.keepMs,
+        ...(policy.dailyLimit === undefined
+          ? {}
+          : { dailyLimit: policy.dailyLimit }),
+      };
       const key = JSON.stringify([
         connector.source,
         cacheInput.text.trim(),
@@ -85,7 +92,7 @@ export function createCachedSourceSearch(
         const controller = new AbortController();
         let pending: SharedRequest;
         const promise = cache
-          .search(connector.source, cacheInput, policy, () =>
+          .search(connector.source, cacheInput, callPolicy, () =>
             connector.search(cacheInput, controller.signal),
           )
           .finally(() => {
@@ -102,7 +109,7 @@ export function createCachedSourceSearch(
         answerPromise = cache.search(
           connector.source,
           cacheInput,
-          policy,
+          callPolicy,
           () => {
             // cache.clear() drops its pending request map without knowing
             // about this adapter's map. If this callback runs, the cache has
