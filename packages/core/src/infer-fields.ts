@@ -313,6 +313,9 @@ function inferCategory(entry: IndexEntry): Category | undefined {
   return winner.category;
 }
 
+const emptyCallPrefixPattern =
+  /(?:^|[^\p{L}\p{N}_$])[\p{L}_$][\p{L}\p{N}_$]*$/u;
+
 function splitTaskSentences(description: string): string[] {
   const sentences: string[] = [];
   let current = "";
@@ -322,6 +325,16 @@ function splitTaskSentences(description: string): string[] {
   for (let i = 0; i < description.length; i++) {
     const ch = description[i]!;
     if (ch === "(") {
+      if (
+        depth === 0 &&
+        !unbalanced &&
+        description[i + 1] === ")" &&
+        emptyCallPrefixPattern.test(current)
+      ) {
+        current += "()";
+        i++;
+        continue;
+      }
       if (depth === 0) current += " ";
       depth++;
       continue;
