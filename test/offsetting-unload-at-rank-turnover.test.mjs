@@ -82,8 +82,10 @@ test("offsetting refresh changes preserve totals while active size ranks turn ov
   assert.equal(refreshed.loaded.length + refreshed.staying.length, 4);
   assert.ok(betaBefore.tokens > alphaBefore.tokens);
   assert.ok(refreshed.loaded[0].tokens > refreshed.loaded[1].tokens);
-  assert.equal(before.warning.score, scoreWarning(before).score);
-  assert.equal(refreshed.warning.score, scoreWarning(refreshed).score);
+  assert.equal(before.warning.score, "52");
+  assert.equal(before.warning.label, "Slow down");
+  assert.equal(refreshed.warning.score, "52");
+  assert.equal(refreshed.warning.label, "Slow down");
 
   const explanation = explainUnloadOffsettingSizeChanges(before, refreshed);
   assert.match(
