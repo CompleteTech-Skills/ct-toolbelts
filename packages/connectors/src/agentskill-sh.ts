@@ -126,10 +126,15 @@ export function createAgentskillShConnector(options: {
             max: 100,
           });
         for (const key of ["installCount", "githubStars"] as const) {
-          if (typeof item[key] === "number" && Number.isFinite(item[key]))
+          const count = item[key];
+          if (
+            typeof count === "number" &&
+            Number.isSafeInteger(count) &&
+            count >= 0
+          )
             scores.push({
               label: key,
-              value: item[key],
+              value: count,
             });
         }
         candidate.scores = scores;

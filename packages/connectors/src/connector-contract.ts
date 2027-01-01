@@ -118,7 +118,10 @@ function cleanString(value: unknown, maxLength?: number): string | undefined {
   const clean = stripUnsafe(value).trim();
   if (maxLength === undefined || clean.length <= maxLength) return clean;
   const prefix = clean.slice(0, maxLength);
-  return /[\uD800-\uDBFF]$/.test(prefix) ? prefix.slice(0, -1) : prefix;
+  const clipped = /[\uD800-\uDBFF]$/.test(prefix)
+    ? prefix.slice(0, -1)
+    : prefix;
+  return clipped.trimEnd();
 }
 
 export function checkListing(value: unknown): SourceListing | null {
