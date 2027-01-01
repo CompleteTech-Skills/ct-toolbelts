@@ -122,16 +122,19 @@ test("distinguishes an absent query from an explicit empty query", () => {
 });
 
 test("keeps changed fields when unmatched spans differ in length", () => {
-  const report = diagnoseReplayRequestResynchronization(
-    trace([request(1), request(2), request(3)]),
-    trace([request(1), request(4), request(5), request(3)]),
-  );
+  const shorter = trace([request(1), request(2), request(3)]);
+  const longer = trace([request(1), request(4), request(5), request(3)]);
+  const report = diagnoseReplayRequestResynchronization(shorter, longer);
   assert.deepEqual(report.difference, {
     kind: "changed-request",
     leftPosition: 2,
     rightPosition: 2,
     fields: ["page"],
   });
+  assert.deepEqual(
+    diagnoseReplayRequestResynchronization(longer, shorter).difference.fields,
+    ["page"],
+  );
 });
 
 test("keeps source, query, and owner-filter boundaries independent", () => {
