@@ -14,6 +14,17 @@ function status(entry: SourceEntry): string {
   return entry.enabled ? "Active" : "Disabled";
 }
 
+function retainedStatus(
+  entry: SourceEntry,
+  hasPendingReplacement: boolean,
+): string {
+  const current = status(entry);
+  if (!hasPendingReplacement) return current;
+  return entry.enabled
+    ? `${current}; current entry remains active while replacement waits for review`
+    : `${current}; current entry remains disabled while replacement waits for review`;
+}
+
 function sourceRow(entry: SourceEntry, label: string): ViewNode {
   return el(
     "li",
@@ -46,6 +57,8 @@ export function sourceListRevisionActivityView(
   const enabledCount = state.list.sources.filter(
     (entry) => entry.enabled,
   ).length;
+  const disabledCount = state.list.sources.length - enabledCount;
+  const retainedIds = new Set(state.list.sources.map((entry) => entry.id));
   const updateFailures = notices.filter(
     (notice) => notice.kind === "update-failed",
   );
@@ -55,21 +68,12 @@ export function sourceListRevisionActivityView(
   const removed = notices.filter((notice) => notice.kind === "removed");
   const pendingReplacements = new Set(
     state.waiting
-      .filter((entry) =>
-        state.list.sources.some((active) => active.id === entry.id),
-      )
+      .filter((entry) => retainedIds.has(entry.id))
       .map((entry) => entry.id),
   );
-  const pendingNew = state.waiting.filter(
-    (entry) => !state.list.sources.some((active) => active.id === entry.id),
-  );
+  const pendingCount = state.waiting.length;
   const activeRows = state.list.sources.map((entry) =>
-    sourceRow(
-      entry,
-      pendingReplacements.has(entry.id)
-        ? `${status(entry)}; current entry remains active while replacement waits for review`
-        : status(entry),
-    ),
+    sourceRow(entry, retainedStatus(entry, pendingReplacements.has(entry.id))),
   );
   const waitingRows = state.waiting.map((entry) =>
     sourceRow(
@@ -84,7 +88,7 @@ export function sourceListRevisionActivityView(
     el(
       "p",
       {},
-      `Retained list revision ${state.list.revision}. ${enabledCount} active ${enabledCount === 1 ? "site" : "sites"}; ${state.list.sources.length - enabledCount} disabled.`,
+      `Retained list revision ${state.list.revision}. ${enabledCount} active ${enabledCount === 1 ? "site" : "sites"}; ${disabledCount} disabled.`,
     ),
     el("h2", {}, "Active and disabled sites"),
     el("ul", {}, ...activeRows),
@@ -137,8 +141,8 @@ export function sourceListRevisionActivityView(
 
   const summary = [
     `${enabledCount} enabled ${enabledCount === 1 ? "site" : "sites"}`,
-    `${state.list.sources.length - enabledCount} disabled`,
-    `${pendingNew.length + pendingReplacements.size} waiting for review`,
+    `${disabledCount} disabled`,
+    `${pendingCount} waiting for review`,
     `${updateFailures.length} read failures`,
     `${saveFailures.length} save failures`,
     `${removed.length} removed`,
