@@ -76,10 +76,33 @@ test("shows and speaks an exceeded limit at 52.3 with resident and new items", (
     DEFAULT_SCORE_SETTINGS,
   );
   for (const text of [textOf(result.section), result.spokenText]) {
-    assert.match(text, /Slow down limit exceeded: 50\./);
+    assert.match(text, /Slow down level at 52\.3; limit 50\./);
     assert.doesNotMatch(text, /just reached/);
     assert.match(text, /fall by 2\.4 to 49\.9 to enter Warning\./);
     assert.match(text, /At exactly 50, the score stays at Slow down\./);
+  }
+});
+
+test("uses the displayed score for a small exceedance and a jump over two levels", () => {
+  for (const [display, current, limit, distance, target, lower] of [
+    ["50.1", "Slow down", "50", "0.2", "49.9", "Warning"],
+    ["80", "Strong warning", "75", "5.1", "74.9", "Slow down"],
+  ]) {
+    const result = describeWarningLevelDistance(
+      scoreWithDisplay(display),
+      options,
+      DEFAULT_SCORE_SETTINGS,
+    );
+    for (const text of [textOf(result.section), result.spokenText]) {
+      assert.ok(
+        text.includes(`${current} level at ${display}; limit ${limit}.`),
+        text,
+      );
+      assert.ok(
+        text.includes(`fall by ${distance} to ${target} to enter ${lower}.`),
+        text,
+      );
+    }
   }
 });
 

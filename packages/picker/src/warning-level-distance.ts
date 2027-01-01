@@ -80,10 +80,12 @@ export function describeWarningLevelDistance(
     const thresholdTenths = displayedTenths(threshold);
     const targetTenths = thresholdTenths - 1n;
     const distance = formatTenths(shownTenths - targetTenths);
-    const status =
-      shownTenths === thresholdTenths ? "just reached" : "exceeded";
+    const levelLine =
+      shownTenths === thresholdTenths
+        ? `${boundary.level} limit just reached: ${threshold}.`
+        : `${boundary.level} level at ${warning.score}; limit ${threshold}.`;
     distanceLines.push(
-      `${boundary.level} limit ${status}: ${threshold}.`,
+      levelLine,
       `The score must fall by ${distance} to ${formatTenths(targetTenths)} to enter ${boundary.lowerLevel}.`,
       `At exactly ${threshold}, the score stays at ${boundary.level}.`,
     );
