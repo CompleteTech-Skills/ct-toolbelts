@@ -65,9 +65,51 @@ type TreeEntry = {
   size?: number;
 };
 type TreeResponse = { sha: string; truncated: boolean; tree: TreeEntry[] };
+type PendingTree = {
+  promise: Promise<TreeResponse>;
+  controller: AbortController;
+  waiters: number;
+};
 
 const fail = (kind: GitHubSnapshotErrorKind, message: string): never => {
   throw new GitHubSnapshotError(kind, message);
+};
+
+const awaitWithSignal = <T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+  onAbort: () => void,
+): Promise<T> => {
+  if (signal.aborted) {
+    onAbort();
+    return Promise.reject(
+      new GitHubSnapshotError("offline", "GitHub request timed out"),
+    );
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const handleAbort = () => {
+      if (settled) return;
+      settled = true;
+      onAbort();
+      reject(new GitHubSnapshotError("offline", "GitHub request timed out"));
+    };
+    signal.addEventListener("abort", handleAbort, { once: true });
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", handleAbort);
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", handleAbort);
+        reject(error);
+      },
+    );
+  });
 };
 
 export function createGitHubSnapshotReader(options: {
@@ -86,6 +128,93 @@ export function createGitHubSnapshotReader(options: {
     timeoutMs <= 0
   )
     throw new TypeError("Invalid GitHub snapshot limits");
+
+  const pendingTrees = new Map<string, PendingTree>();
+  const request = async (
+    url: string,
+    headers: Record<string, string>,
+    signal: AbortSignal,
+    body?: Uint8Array,
+  ) => {
+    let response: FetchResponseLike;
+    try {
+      response = await options.fetch(url, {
+        method: body ? "POST" : "GET",
+        headers,
+        signal,
+        ...(body ? { body } : {}),
+      });
+    } catch {
+      fail("offline", "GitHub request failed");
+    }
+    if (
+      (response!.status >= 300 && response!.status < 400) ||
+      (response! as { redirected?: boolean }).redirected === true
+    )
+      fail("bad-response", "GitHub returned a redirect");
+    if (response!.status === 404) fail("not-found", "GitHub object not found");
+    if (response!.status === 403 || response!.status === 429) {
+      const reset = response!.headers.get("x-ratelimit-reset");
+      let resetTime: string | undefined;
+      if (reset && /^\d+$/.test(reset)) {
+        const date = new Date(Number(reset) * 1000);
+        if (!Number.isNaN(date.getTime())) resetTime = date.toISOString();
+      }
+      throw new GitHubSnapshotError(
+        "rate-limited",
+        "GitHub rate limit reached",
+        resetTime,
+      );
+    }
+    if (!response!.ok)
+      fail("bad-response", "GitHub returned an unsuccessful response");
+    return response!;
+  };
+  const fetchTree = async (
+    base: string,
+    sha: string,
+    recursive: boolean,
+    signal: AbortSignal,
+  ): Promise<TreeResponse> => {
+    const response = await request(
+      `${base}/git/trees/${encodeURIComponent(sha)}${recursive ? "?recursive=1" : ""}`,
+      {
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+      },
+      signal,
+    );
+    let value: unknown;
+    try {
+      value = await response.json();
+    } catch {
+      return fail(
+        signal.aborted ? "offline" : "bad-response",
+        "Invalid GitHub tree response",
+      );
+    }
+    if (!value || typeof value !== "object")
+      return fail("bad-response", "Invalid GitHub tree response");
+    const tree = value as TreeResponse;
+    if (
+      tree.sha !== sha ||
+      typeof tree.truncated !== "boolean" ||
+      !Array.isArray(tree.tree)
+    )
+      fail("bad-response", "GitHub tree identity does not match");
+    if (tree.truncated) fail("too-large", "GitHub tree is truncated");
+    for (const entry of tree.tree) {
+      if (
+        !entry ||
+        typeof entry.path !== "string" ||
+        typeof entry.mode !== "string" ||
+        typeof entry.type !== "string" ||
+        !/^[a-f\d]{40,64}$/i.test(entry.sha)
+      )
+        fail("bad-response", "Invalid GitHub tree entry");
+    }
+    return tree;
+  };
 
   return async (identity) => {
     const match =
@@ -108,87 +237,45 @@ export function createGitHubSnapshotReader(options: {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const trees: Record<string, string> = {};
-    const request = async (
-      url: string,
-      headers: Record<string, string>,
-      body?: Uint8Array,
-    ) => {
-      let response: FetchResponseLike;
-      try {
-        response = await options.fetch(url, {
-          method: body ? "POST" : "GET",
-          headers,
-          signal: controller.signal,
-          ...(body ? { body } : {}),
-        });
-      } catch {
-        fail("offline", "GitHub request failed");
-      }
-      if (
-        (response!.status >= 300 && response!.status < 400) ||
-        (response! as { redirected?: boolean }).redirected === true
-      )
-        fail("bad-response", "GitHub returned a redirect");
-      if (response!.status === 404)
-        fail("not-found", "GitHub object not found");
-      if (response!.status === 403 || response!.status === 429) {
-        const reset = response!.headers.get("x-ratelimit-reset");
-        let resetTime: string | undefined;
-        if (reset && /^\d+$/.test(reset)) {
-          const date = new Date(Number(reset) * 1000);
-          if (!Number.isNaN(date.getTime())) resetTime = date.toISOString();
-        }
-        throw new GitHubSnapshotError(
-          "rate-limited",
-          "GitHub rate limit reached",
-          resetTime,
-        );
-      }
-      if (!response!.ok)
-        fail("bad-response", "GitHub returned an unsuccessful response");
-      return response!;
-    };
     const getTree = async (
       sha: string,
       recursive = false,
     ): Promise<TreeResponse> => {
-      const response = await request(
-        `${base}/git/trees/${encodeURIComponent(sha)}${recursive ? "?recursive=1" : ""}`,
-        {
-          accept: "application/vnd.github+json",
-          "x-github-api-version": "2022-11-28",
-        },
-      );
-      let value: unknown;
-      try {
-        value = await response.json();
-      } catch {
-        return fail(
-          controller.signal.aborted ? "offline" : "bad-response",
-          "Invalid GitHub tree response",
-        );
+      if (recursive) return fetchTree(base, sha, true, controller.signal);
+      if (controller.signal.aborted)
+        return fail("offline", "GitHub request timed out");
+      const pendingKey = `${owner!.toLowerCase()}/${repository!.toLowerCase()}\0${identity.commit.toLowerCase()}\0${sha.toLowerCase()}`;
+      let entry = pendingTrees.get(pendingKey);
+      if (!entry) {
+        const sharedController = new AbortController();
+        const created: PendingTree = {
+          promise: Promise.resolve(undefined as never),
+          controller: sharedController,
+          waiters: 0,
+        };
+        created.promise = fetchTree(
+          base,
+          sha,
+          false,
+          sharedController.signal,
+        ).finally(() => {
+          if (pendingTrees.get(pendingKey) === created)
+            pendingTrees.delete(pendingKey);
+        });
+        pendingTrees.set(pendingKey, created);
+        entry = created;
       }
-      if (!value || typeof value !== "object")
-        return fail("bad-response", "Invalid GitHub tree response");
-      const tree = value as TreeResponse;
-      if (
-        tree.sha !== sha ||
-        typeof tree.truncated !== "boolean" ||
-        !Array.isArray(tree.tree)
-      )
-        fail("bad-response", "GitHub tree identity does not match");
-      if (tree.truncated) fail("too-large", "GitHub tree is truncated");
-      for (const entry of tree.tree) {
-        if (
-          !entry ||
-          typeof entry.path !== "string" ||
-          typeof entry.mode !== "string" ||
-          typeof entry.type !== "string" ||
-          !/^[a-f\d]{40,64}$/i.test(entry.sha)
-        )
-          fail("bad-response", "Invalid GitHub tree entry");
-      }
-      return tree;
+      entry.waiters += 1;
+      const current = entry;
+      const release = () => {
+        current.waiters -= 1;
+        if (current.waiters === 0) {
+          if (pendingTrees.get(pendingKey) === current)
+            pendingTrees.delete(pendingKey);
+          current.controller.abort();
+        }
+      };
+      return awaitWithSignal(current.promise, controller.signal, release);
     };
     try {
       // Git protocol v2 fetches only the pinned commit, without its trees or blobs.
@@ -200,6 +287,7 @@ export function createGitHubSnapshotReader(options: {
           "content-type": "application/x-git-upload-pack-request",
           "Git-Protocol": "version=2",
         },
+        controller.signal,
         commitRequest(identity.commit),
       );
       const rawResponse = await readBoundedBody(packResponse, 2 * 1024 * 1024);
@@ -356,9 +444,13 @@ export function createGitHubSnapshotReader(options: {
         const encodedPath = [...parts, ...item.path.split("/")]
           .map(encodeURIComponent)
           .join("/");
-        const response = await request(`${rawBase}/${encodedPath}`, {
-          accept: "*/*",
-        });
+        const response = await request(
+          `${rawBase}/${encodedPath}`,
+          {
+            accept: "*/*",
+          },
+          controller.signal,
+        );
         if (!response.body)
           fail("bad-response", "GitHub blob has no readable body");
         const reader = response.body!.getReader();
