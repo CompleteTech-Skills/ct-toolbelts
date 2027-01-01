@@ -98,9 +98,10 @@ test("groups overlapping servers by exact package version or HTTPS address and m
 
   assert.deepEqual(
     byTool.get("write").cells.map((c) => c.status),
-    ["distinct-definition", "fingerprint-unavailable"],
+    ["comparison-unavailable", "fingerprint-unavailable"],
   );
   assert.match(byTool.get("write").cells[1].text, /fingerprint unavailable/i);
+  assert.match(byTool.get("write").cells[0].text, /comparison unavailable/i);
 
   const urlGroup = result.groups[1];
   assert.equal(urlGroup.addressKind, "url");
@@ -257,6 +258,10 @@ test("distinguishes duplicate display labels on tool rows within one group", () 
     rows.map((row) => row.displayLabel),
     ["read", "read"],
   );
+  const html = renderNodes([result.view.body[0]]);
+  assert.match(html, /exact name: read/);
+  assert.match(html, /exact name: read\\u\{200F\}/);
+  assert.equal((html.match(/<th scope="row"/g) ?? []).length, 2);
 });
 
 test("keeps addressless and other blocked entries separate from addressed matrices", () => {
@@ -297,11 +302,25 @@ test("keeps addressless and other blocked entries separate from addressed matric
     ["addressed-a"],
   );
   assert.deepEqual(result.addressless, [
-    { server: "local-only", tools: ["local_tool"] },
+    {
+      server: "local-only",
+      tools: ["local_tool"],
+      evidenceMatched: true,
+    },
   ]);
   assert.deepEqual(result.otherBlocked, [
-    { server: "bad-url", reason: "bad-address", tools: ["unsafe"] },
-    { server: "already-used", reason: "name-in-use", tools: ["clash"] },
+    {
+      server: "bad-url",
+      reason: "bad-address",
+      tools: ["unsafe"],
+      evidenceMatched: true,
+    },
+    {
+      server: "already-used",
+      reason: "name-in-use",
+      tools: ["clash"],
+      evidenceMatched: true,
+    },
   ]);
 
   const matrixHtml = renderNodes([result.view.body[0]]);
@@ -317,6 +336,25 @@ test("keeps addressless and other blocked entries separate from addressed matric
   assert.match(matrixHtml, /Other blocked entries/);
   assert.match(matrixHtml, /bad-url/);
   assert.match(matrixHtml, /already-used/);
+});
+
+test("shows unresolved blocked tool evidence instead of claiming the list is empty", () => {
+  const belt = [
+    { server: "local", tools: [tool("first", "a")] },
+    { server: "local", tools: [tool("second", "b")] },
+  ];
+  const result = serverOfferToolMatrix(planServerOffers(belt, []), belt);
+
+  assert.deepEqual(result.addressless, [
+    { server: "local", tools: [], evidenceMatched: false },
+    { server: "local", tools: [], evidenceMatched: false },
+  ]);
+  const html = renderNodes([result.view.body[0]]);
+  assert.equal(
+    (html.match(/tools unavailable \(cannot determine\)/g) ?? []).length,
+    2,
+  );
+  assert.doesNotMatch(html, /no tools listed/);
 });
 
 test("preserves each server's independent choice and never propagates answers between columns", () => {
@@ -435,9 +473,10 @@ test("marks duplicate tool names inside one server as fingerprint unavailable", 
   const row = result.groups[0].rows[0];
   assert.deepEqual(
     row.cells.map((c) => c.status),
-    ["fingerprint-unavailable", "distinct-definition"],
+    ["fingerprint-unavailable", "comparison-unavailable"],
   );
   assert.match(row.cells[0].text, /fingerprint unavailable/i);
+  assert.match(row.cells[1].text, /comparison unavailable/i);
 });
 
 test("does not borrow fingerprints from a mismatched source or stale choice", () => {

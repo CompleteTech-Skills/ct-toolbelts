@@ -29,6 +29,7 @@ export type ServerOfferMatrixCellStatus =
   | "matching-fingerprint"
   | "shared-definition-mixed"
   | "distinct-definition"
+  | "comparison-unavailable"
   | "fingerprint-unavailable";
 
 export type ServerOfferMatrixColumn = {
@@ -73,12 +74,14 @@ export type ServerOfferMatrixGroup = {
 export type ServerOfferAddresslessEntry = {
   readonly server: string;
   readonly tools: readonly string[];
+  readonly evidenceMatched: boolean;
 };
 
 export type ServerOfferOtherBlockedEntry = {
   readonly server: string;
   readonly reason: "name-in-use" | "bad-address";
   readonly tools: readonly string[];
+  readonly evidenceMatched: boolean;
 };
 
 export type ServerOfferToolMatrix = {
@@ -97,6 +100,18 @@ const unsafeTextPattern =
 
 function cleanText(value: string): string {
   return value.replace(unsafeTextPattern, "");
+}
+
+function exactText(value: string): string {
+  return [...value]
+    .map((character) =>
+      /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/u.test(
+        character,
+      )
+        ? `\\u{${character.codePointAt(0)!.toString(16).toUpperCase()}}`
+        : character,
+    )
+    .join("");
 }
 
 function compareCodeUnits(a: string, b: string): number {
@@ -170,7 +185,7 @@ function blockedToolsFor(
   server: string,
   reason: ServerPlan["blocked"][number]["reason"],
   beltServers: readonly ServerOfferToolEvidence[],
-): string[] {
+): { matched: boolean; tools: string[] } {
   const matches = beltServers.filter((entry) => {
     if (entry.server !== server) return false;
     if (reason === "no-address") {
@@ -182,8 +197,8 @@ function blockedToolsFor(
     }
     return entry.package !== undefined || entry.url !== undefined;
   });
-  if (matches.length !== 1) return [];
-  return matches[0].tools.map((tool) => tool.name);
+  if (matches.length !== 1) return { matched: false, tools: [] };
+  return { matched: true, tools: matches[0].tools.map((tool) => tool.name) };
 }
 
 type PendingColumn = {
@@ -351,6 +366,17 @@ function buildGroup(pending: PendingGroup): ServerOfferMatrixGroup {
           text: `Matching fingerprint (definition ${defNum}; distinct or unavailable definitions in row)`,
         };
       }
+      if (distinctValidCount === 1) {
+        return {
+          offerIndex: col.offerIndex,
+          server: col.offer.server,
+          present: true,
+          fingerprint: fp,
+          definitionNumber: defNum,
+          status: "comparison-unavailable",
+          text: `Fingerprint known (definition ${defNum}); comparison unavailable because another listed fingerprint is unavailable`,
+        };
+      }
       return {
         offerIndex: col.offerIndex,
         server: col.offer.server,
@@ -453,7 +479,14 @@ function renderGroup(group: ServerOfferMatrixGroup): ViewNode {
               { scope: "row" },
               el("code", {}, row.displayLabel || "(unnamed tool)"),
               ...(row.duplicateDisplayLabel
-                ? [" ", el("small", {}, "(duplicate display label)")]
+                ? [
+                    " ",
+                    el(
+                      "small",
+                      {},
+                      `(duplicate display label; exact name: ${exactText(row.tool)})`,
+                    ),
+                  ]
                 : []),
             ),
             ...row.cells.map((cell) => {
@@ -500,9 +533,11 @@ function renderAddresslessSection(
           "li",
           {},
           el("code", {}, cleanText(entry.server)),
-          entry.tools.length === 0
-            ? ": no tools listed."
-            : `: ${entry.tools.map(cleanText).join(", ")}`,
+          !entry.evidenceMatched
+            ? ": tools unavailable (cannot determine)."
+            : entry.tools.length === 0
+              ? ": no tools listed."
+              : `: ${entry.tools.map(cleanText).join(", ")}`,
         ),
       ),
     ),
@@ -532,9 +567,11 @@ function renderOtherBlockedSection(
           entry.reason === "name-in-use"
             ? " — name already in use for a different address"
             : " — invalid or ambiguous address",
-          entry.tools.length === 0
-            ? "."
-            : `: ${entry.tools.map(cleanText).join(", ")}`,
+          !entry.evidenceMatched
+            ? ": tools unavailable (cannot determine)."
+            : entry.tools.length === 0
+              ? "."
+              : `: ${entry.tools.map(cleanText).join(", ")}`,
         ),
       ),
     ),
@@ -583,14 +620,23 @@ export function serverOfferToolMatrix(
   const addressless: ServerOfferAddresslessEntry[] = [];
   const otherBlocked: ServerOfferOtherBlockedEntry[] = [];
   for (const blocked of plan.blocked) {
-    const tools = blockedToolsFor(blocked.server, blocked.reason, beltServers);
+    const evidence = blockedToolsFor(
+      blocked.server,
+      blocked.reason,
+      beltServers,
+    );
     if (blocked.reason === "no-address") {
-      addressless.push({ server: blocked.server, tools });
+      addressless.push({
+        server: blocked.server,
+        tools: evidence.tools,
+        evidenceMatched: evidence.matched,
+      });
     } else {
       otherBlocked.push({
         server: blocked.server,
         reason: blocked.reason,
-        tools,
+        tools: evidence.tools,
+        evidenceMatched: evidence.matched,
       });
     }
   }
