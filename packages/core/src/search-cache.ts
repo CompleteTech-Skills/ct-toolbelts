@@ -34,18 +34,26 @@ export type LimitReached = {
 
 type SavedFailure = Extract<SavedAnswer, { ok: false }>;
 
-// A connector deadline can be unreadable even when declared as required.
-type CopiedFailure<A> = A extends SavedFailure
-  ? SavedFailure & Pick<A, "kind" | "message">
-  : never;
-
-// Split a widened boolean before discarding optional failure details.
-type CopiedAnswer<A> = (A & { ok: true }) | CopiedFailure<A & { ok: false }>;
-
-export type CachedAnswer<A> = (CopiedAnswer<A> | LimitReached) & {
+type CacheMetadata = {
   fetchedAt?: number;
   fromCache?: boolean;
 };
+
+// A copied detail (even "results") can be present on a failure, but cloning
+// may omit the detail or strip methods from its value.
+type FailureDetails<A> = {
+  [K in Exclude<keyof A, keyof SavedFailure | keyof CacheMetadata>]?: unknown;
+};
+
+// A connector deadline can be unreadable even when declared as required.
+type CopiedFailure<A> = A extends SavedFailure
+  ? SavedFailure & Pick<A, "kind" | "message"> & FailureDetails<A>
+  : never;
+
+// Split a widened boolean before making failure details optional.
+type CopiedAnswer<A> = (A & { ok: true }) | CopiedFailure<A & { ok: false }>;
+
+export type CachedAnswer<A> = (CopiedAnswer<A> | LimitReached) & CacheMetadata;
 
 export interface SearchCache {
   search<A extends SavedAnswer>(
@@ -149,21 +157,26 @@ function copyFailureDetail(value: unknown): unknown {
   return copy;
 }
 
-function normalizeAnswer(answer: SavedAnswer): SavedAnswer {
-  const { ok } = answer;
-  if (ok) return answer;
+function readRetryAt(answer: SavedFailure): number | undefined {
+  try {
+    return answer.retryAt;
+  } catch {
+    // An unreadable optional deadline still leaves a usable failure.
+    return undefined;
+  }
+}
+
+function copyFailure(
+  answer: SavedFailure,
+  retryAt: number | undefined,
+): SavedFailure {
   // Read the contract directly, including inherited fields and Error.message.
   const failure: SavedFailure = {
-    ok,
+    ok: false,
     kind: answer.kind,
     message: answer.message,
   };
-  try {
-    const retryAt = answer.retryAt;
-    if (retryAt !== undefined) failure.retryAt = retryAt;
-  } catch {
-    // An unreadable optional deadline still leaves a usable failure.
-  }
+  if (retryAt !== undefined) failure.retryAt = retryAt;
 
   let keys: string[];
   try {
@@ -377,37 +390,35 @@ export function createSearchCache(options: {
       unsavedCounts.set(requestDay, (unsavedCounts.get(requestDay) ?? 0) + 1);
   }
 
-  async function record(
-    source: string,
+  // Keep answers and retry deadlines locally until their writes succeed.
+  async function recordSuccess(
     key: string,
     keepMs: number,
     pending: Pending,
-    answer: SavedAnswer,
+    answer: StoredResult["answer"],
     fetchedAt: number,
   ): Promise<void> {
-    // If saving the response fails, keep the answer or retry deadline locally
-    // without rewriting a stale snapshot.
-    if (answer.ok) {
+    if (inFlight.get(key) !== pending) return;
+    const result: StoredResult = {
+      fetchedAt,
+      keepMs,
+      answer: structuredClone(answer),
+    };
+    memory.set(key, result);
+    if (!pending.diskAllowed) return;
+    await withState(async (state) => {
       if (inFlight.get(key) !== pending) return;
-      const result: StoredResult = {
-        fetchedAt,
-        keepMs,
-        answer: structuredClone(answer),
-      };
-      memory.set(key, result);
-      if (!pending.diskAllowed) return;
-      await withState(async (state) => {
-        if (inFlight.get(key) !== pending) return;
-        state.results[key] = result;
-        if (await persist(state)) memory.delete(key);
-      }).catch(() => undefined);
-    } else if (answer.retryAt !== undefined && answer.retryAt > fetchedAt) {
-      unsavedBlocks.set(
-        source,
-        Math.max(unsavedBlocks.get(source) ?? 0, answer.retryAt),
-      );
-      await withState((state) => persist(state)).catch(() => undefined);
-    }
+      state.results[key] = result;
+      if (await persist(state)) memory.delete(key);
+    }).catch(() => undefined);
+  }
+
+  async function recordBlock(source: string, retryAt: number): Promise<void> {
+    unsavedBlocks.set(
+      source,
+      Math.max(unsavedBlocks.get(source) ?? 0, retryAt),
+    );
+    await withState((state) => persist(state)).catch(() => undefined);
   }
 
   return {
@@ -445,12 +456,23 @@ export function createSearchCache(options: {
         return pending;
 
         async function request(): Promise<CachedAnswer<SavedAnswer>> {
-          const answer = normalizeAnswer(await ask());
+          const answer = await ask();
           const fetchedAt = options.now();
-          await serialized(file, () =>
-            record(source, key, snapshot.keepMs, pending, answer, fetchedAt),
-          );
-          return answer.ok ? { ...answer, fetchedAt } : answer;
+          if (answer.ok) {
+            await serialized(file, () =>
+              recordSuccess(key, snapshot.keepMs, pending, answer, fetchedAt),
+            );
+            return { ...answer, fetchedAt };
+          }
+
+          const retryAt = readRetryAt(answer);
+          try {
+            return copyFailure(answer, retryAt);
+          } finally {
+            // Honor a readable deadline even if kind or message throws.
+            if (retryAt !== undefined && retryAt > fetchedAt)
+              await serialized(file, () => recordBlock(source, retryAt));
+          }
         }
       });
       return structuredClone(await promise) as CachedAnswer<A>;

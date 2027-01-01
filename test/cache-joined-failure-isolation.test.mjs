@@ -66,6 +66,7 @@ test("joined callers keep independent failure details alongside an enumerable me
     ok: false,
     kind: "offline",
     message: "Unavailable",
+    results: [],
     toJSON() {
       return "offline";
     },
@@ -86,6 +87,7 @@ test("joined callers keep independent failure details alongside an enumerable me
     ok: false,
     kind: "offline",
     message: "Unavailable",
+    results: [],
     details: { attempts: [1] },
   };
   assert.deepEqual(first, expected);
@@ -129,6 +131,53 @@ async function assertJoinedLimit(failure) {
 }
 
 const limit = { ok: false, kind: "limit-reached", message: "Wait" };
+
+for (const field of ["kind", "message"]) {
+  test(`a throwing ${field} rejects both callers but preserves the block across restart`, async () => {
+    let now = 1;
+    let calls = 0;
+    const reads = [];
+    const file = memoryFile();
+    const open = () => createSearchCache({ file, now: () => now });
+    const cache = open();
+    const error = new Error(`Cannot read ${field}`);
+    const ask = async () => {
+      calls++;
+      if (calls > 1) return { ok: true, results: [] };
+      return {
+        ...limit,
+        get retryAt() {
+          reads.push("retryAt");
+          return 50;
+        },
+        get [field]() {
+          reads.push(field);
+          throw error;
+        },
+      };
+    };
+    const search = () => cache.search("alpha", input, policy, ask);
+    for (const reply of await Promise.allSettled([search(), search()])) {
+      assert.equal(reply.status, "rejected");
+      assert.equal(reply.reason, error);
+    }
+    assert.equal(JSON.parse(file.contents).blocks.alpha, 50);
+    assert.deepEqual(reads, ["retryAt", field]);
+
+    now = 49;
+    const reopened = open();
+    const blocked = await reopened.search("alpha", input, policy, ask);
+    assert.equal(blocked.kind, "limit-reached");
+    assert.equal(blocked.retryAt, 50);
+    assert.equal(calls, 1);
+    assert.deepEqual(Object.values(JSON.parse(file.contents).counts), [1]);
+
+    now = 50;
+    const retry = await reopened.search("alpha", input, policy, ask);
+    assert.equal(retry.ok, true);
+    assert.equal(calls, 2);
+  });
+}
 
 test("unreadable metadata leaves the parallel search reason and retry deadline intact", async () => {
   await assertJoinedLimit({
@@ -314,6 +363,7 @@ test("the search type preserves success fields and only guarantees the failure c
       const failure: typeof inferred = { ok: false, kind: "offline", message: "Down" };
       inferred.toJSON();
     }
+    if ("results" in inferred) inferred.toJSON();
   `;
   const root = dirname(import.meta.dirname);
   const path = join(root, "tsconfig.json");
@@ -341,7 +391,8 @@ test("the search type preserves success fields and only guarantees the failure c
     ]),
     [
       [18048, "answer.retryAt"], // Possibly undefined on a connector failure.
-      [2339, "toJSON"], // Not part of the copied failure contract.
+      [18046, "inferred.toJSON"], // Failure extras have unknown values.
+      [18046, "inferred.toJSON"], // A failure can also retain results.
     ],
     diagnostics
       .map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"))
