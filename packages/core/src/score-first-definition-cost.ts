@@ -1,5 +1,7 @@
 import {
   calculateLoadScore,
+  exactLoadScoreRaw,
+  type ExactLoadScoreRaw,
   type LoadItem,
   type LoadScore,
   type LoadScoreInput,
@@ -92,11 +94,65 @@ function crossedLevels(before: LoadScore, after: LoadScore): LoadScoreLevel[] {
     : LEVEL_ORDER.slice(end, start).reverse();
 }
 
+function exactRatioToNumber(numerator: bigint, denominator: bigint): number {
+  if (numerator === 0n) return 0;
+
+  const negative = numerator < 0n !== denominator < 0n;
+  const absNum = numerator < 0n ? -numerator : numerator;
+  const absDen = denominator < 0n ? -denominator : denominator;
+
+  let exp = absNum.toString(2).length - absDen.toString(2).length;
+  const scaledLess =
+    exp >= 0 ? absNum < absDen << BigInt(exp) : absNum << BigInt(-exp) < absDen;
+  if (scaledLess) exp -= 1;
+
+  if (exp > 1023) return negative ? -Infinity : Infinity;
+  if (exp < -1075) return 0;
+
+  const shift = exp >= -1022 ? exp - 52 : -1074;
+  const dividend = shift >= 0 ? absNum : absNum << BigInt(-shift);
+  const divisor = shift >= 0 ? absDen << BigInt(shift) : absDen;
+
+  let mantissa = dividend / divisor;
+  const twiceRemainder = (dividend % divisor) << 1n;
+  if (
+    twiceRemainder > divisor ||
+    (twiceRemainder === divisor && (mantissa & 1n) === 1n)
+  ) {
+    mantissa += 1n;
+  }
+
+  let value: number;
+  if (exp >= -1022 && mantissa === 1n << 53n) {
+    mantissa >>= 1n;
+    exp += 1;
+    if (exp > 1023) return negative ? -Infinity : Infinity;
+    value = Number(mantissa) * 2 ** (exp - 52);
+  } else if (mantissa === 0n) {
+    return 0;
+  } else {
+    value = Number(mantissa) * 2 ** shift;
+  }
+
+  return negative ? -value : value;
+}
+
 function scoreDiff(
-  fromScore: number | null,
-  toScore: number | null,
+  fromScore: ExactLoadScoreRaw | null,
+  toScore: ExactLoadScoreRaw | null,
 ): number | null {
-  return fromScore === null || toScore === null ? null : toScore - fromScore;
+  if (fromScore === null || toScore === null) return null;
+  if (fromScore.denominator === toScore.denominator) {
+    return exactRatioToNumber(
+      toScore.numerator - fromScore.numerator,
+      toScore.denominator,
+    );
+  }
+  return exactRatioToNumber(
+    toScore.numerator * fromScore.denominator -
+      fromScore.numerator * toScore.denominator,
+    toScore.denominator * fromScore.denominator,
+  );
 }
 
 /**
@@ -159,18 +215,25 @@ export function calculateFirstDefinitionCost(
     ...residentPin,
   };
 
-  const afterCountOnly = calculateLoadScore({
+  const afterCountOnlyInput: LoadScoreInput = {
     ...input,
     items: input.items.map((item, index) =>
       index === itemIndex ? afterCountOnlyItem : item,
     ),
-  });
-  const after = calculateLoadScore({
+  };
+  const afterInput: LoadScoreInput = {
     ...input,
     items: input.items.map((item, index) =>
       index === itemIndex ? afterItem : item,
     ),
-  });
+  };
+
+  const afterCountOnly = calculateLoadScore(afterCountOnlyInput);
+  const after = calculateLoadScore(afterInput);
+
+  const beforeExact = exactLoadScoreRaw(input);
+  const afterCountOnlyExact = exactLoadScoreRaw(afterCountOnlyInput);
+  const afterExact = exactLoadScoreRaw(afterInput);
 
   const itemCountDelta = after.itemCount - before.itemCount;
   const tokenDelta = fractionToNumber(
@@ -186,18 +249,18 @@ export function calculateFirstDefinitionCost(
     firstDisclosure: !wasPresent,
     itemCountDelta,
     tokenDelta,
-    rawScoreDelta: scoreDiff(before.rawScore, after.rawScore),
+    rawScoreDelta: scoreDiff(beforeExact, afterExact),
     countChange: {
       name: "item-count",
       delta: itemCountDelta,
-      scoreDelta: scoreDiff(before.rawScore, afterCountOnly.rawScore),
+      scoreDelta: scoreDiff(beforeExact, afterCountOnlyExact),
       fromScore: before.rawScore,
       toScore: afterCountOnly.rawScore,
     },
     tokenChange: {
       name: "tokens",
       delta: tokenDelta,
-      scoreDelta: scoreDiff(afterCountOnly.rawScore, after.rawScore),
+      scoreDelta: scoreDiff(afterCountOnlyExact, afterExact),
       fromScore: afterCountOnly.rawScore,
       toScore: after.rawScore,
     },
