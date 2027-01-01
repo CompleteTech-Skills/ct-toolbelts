@@ -151,6 +151,37 @@ test("rejects a non-positive or non-integer tab width", () => {
   );
 });
 
+test("ignores a leading BOM when expanding first-line tab stops", () => {
+  const line =
+    'items: [{kind: tool, server: "ok", package: "npm:@example-org/a@1.0.0", tools: [{\tname: "bad name", fingerprint: "short"}]}]';
+  const source = `\uFEFF${fixture(line)}`;
+
+  for (const [tabWidth, expectedDisplayColumn] of [
+    [4, 85],
+    [8, 89],
+  ]) {
+    const result = readBeltWithDiagnosticTabStopLocations(
+      source,
+      "portable",
+      tabWidth,
+    );
+    assert.equal(result.ok, false);
+    const problem = result.problems.find((entry) =>
+      entry.field.endsWith(".name"),
+    );
+    assert.ok(problem);
+    assert.equal(problem.column, 83);
+    assert.equal(problem.displayColumn, expectedDisplayColumn);
+    assert.equal(problem.marker, `${" ".repeat(expectedDisplayColumn - 1)}^`);
+    assert.ok(
+      Buffer.from(source)
+        .subarray(problem.byteOffset)
+        .toString()
+        .startsWith("name"),
+    );
+  }
+});
+
 test("expands multiple tabs in quoted text and comments from the full line start", () => {
   assert.equal(displayColumnAtTabStops("a\tb\tname", 5, 4), 9);
   assert.equal(displayColumnAtTabStops("🧰\t# comment\tname", 12, 8), 18);

@@ -67,7 +67,7 @@ export function readBeltWithDiagnosticTabStopLocations(
     readBeltWithDiagnosticByteLocations(text, mode);
   if (result.ok) return result;
 
-  const lines = text.split(/\r\n|\n|\r/);
+  const lines = text.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
   const problems = result.problems.map((problem): TabStopLocatedBeltProblem => {
     const located: TabStopLocatedBeltProblem = { ...problem };
     if (problem.column === undefined) return located;
