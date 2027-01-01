@@ -211,7 +211,21 @@ export async function resolvePublisher(
   }
 
   const repository = toCanonicalRepo(ownerResult.fullName);
-  const movedFrom = asciiEqualsIgnoreCase(repository, parsed.repo)
+  const parsedRepository = parseRepo(repository);
+  if (parsedRepository === null) {
+    return {
+      status: "unknown",
+      reason: "Repository lookup returned a malformed repository.",
+    };
+  }
+  if (!asciiEqualsIgnoreCase(parsedRepository.owner, ownerResult.owner)) {
+    return {
+      status: "unknown",
+      reason: "Repository lookup returned inconsistent owner details.",
+    };
+  }
+
+  const movedFrom = asciiEqualsIgnoreCase(parsedRepository.repo, parsed.repo)
     ? null
     : parsed.repo;
 
