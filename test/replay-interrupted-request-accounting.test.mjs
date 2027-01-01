@@ -64,14 +64,29 @@ for (const pause of ["before-response", "during-body"]) {
     const firstUrl = requestUrl({ text: "amber", page: 1 });
     const interrupted = fixture(firstUrl, pause);
     const controller = new AbortController();
-    const cancelled = fetchAndRead(
-      interrupted.fetch,
-      firstUrl,
-      controller.signal,
-    );
+    let markBodyReadStarted;
+    const bodyReadStarted = new Promise((resolve) => {
+      markBodyReadStarted = resolve;
+    });
+    const fetch =
+      pause === "during-body"
+        ? async (...args) => {
+            const response = await interrupted.fetch(...args);
+            return {
+              status: response.status,
+              headers: response.headers,
+              text: () => {
+                markBodyReadStarted();
+                return response.text();
+              },
+            };
+          }
+        : interrupted.fetch;
+    const cancelled = fetchAndRead(fetch, firstUrl, controller.signal);
 
     assert.deepEqual(interrupted.requestsStarted, [firstUrl]);
     assert.deepEqual(interrupted.requestsSettled, []);
+    if (pause === "during-body") await bodyReadStarted;
     controller.abort(new Error("synthetic cancellation"));
     assert.deepEqual(await cancelled, {
       ok: false,
