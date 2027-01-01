@@ -185,7 +185,9 @@ export function approvalScopeFormView(
     state.selected === undefined ? target.current : state.selected;
   const preferenceStatus =
     target.current === null
-      ? `No saved preference. ${settingLabel(target.scope, selected === null || selected === "never-ask" ? "one-time" : selected)} is selected as a starting point; submit to propose it.`
+      ? selected === "never-ask"
+        ? "No saved preference. Previous draft: Never ask. No choice is selected; choose an available setting to make a fresh explicit choice."
+        : `No saved preference. ${settingLabel(target.scope, selected ?? "one-time")} is selected as a starting point; submit to propose it.`
       : target.scope === "skill" && target.current === "never-ask"
         ? `Saved preference: ${settingLabel(target.scope, target.current)}. This choice is unavailable for a single skill; choose an available setting to propose a change.`
         : `Saved preference: ${settingLabel(target.scope, target.current)}.`;
