@@ -81,7 +81,7 @@ export function mergeBeltItems(
         items.push(copy);
         if (trackGained) {
           addUnique(gained, gainedSet, copy.name);
-          gainedItems.push(copy);
+          gainedItems.push(cloneSkill(copy));
         }
         return;
       }
