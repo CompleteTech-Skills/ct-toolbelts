@@ -196,6 +196,29 @@ test("site removal agrees with independent merge and rank crosswalk rebuilds", (
     } else {
       assert.ok(target);
       assert.deepEqual(target.foundOn, ["folder-site", "repeat-site"]);
+      assert.deepEqual(
+        target.sites.map(({ source, positions }) => [source, positions]),
+        [
+          ["folder-site", [2]],
+          ["repeat-site", [2, 3]],
+        ],
+      );
+      assert.deepEqual(
+        target.sites.map(({ source, occurrences }) => [
+          source,
+          occurrences.map(({ inputIndex, position }) => [inputIndex, position]),
+        ]),
+        [
+          ["folder-site", [[1, 2]]],
+          [
+            "repeat-site",
+            [
+              [3, 2],
+              [4, 3],
+            ],
+          ],
+        ],
+      );
       const removedNamesake = analysis.entries.find(
         (entry) =>
           entry.beforeAttribution.status === "resolved" &&
