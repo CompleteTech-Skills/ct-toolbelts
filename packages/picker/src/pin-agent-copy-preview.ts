@@ -52,6 +52,33 @@ function memoryStore(pins: readonly SavedPin[]): PinStore {
   });
 }
 
+function normalizeTarget(
+  input: PinAgentCopyPreviewTarget,
+): PinAgentCopyPreviewTarget {
+  const invalidTarget = "Pin agent copy preview target is invalid";
+  if (input === null || typeof input !== "object") {
+    throw new TypeError(invalidTarget);
+  }
+  const { belt, madeIn, project, scope } = input;
+  if (
+    typeof belt !== "string" ||
+    !agents.includes(madeIn) ||
+    (project !== null &&
+      (typeof project !== "string" ||
+        project.includes("\0") ||
+        !isAbsolute(project))) ||
+    (scope !== "project" && scope !== "every-session")
+  ) {
+    throw new TypeError(invalidTarget);
+  }
+  return {
+    belt,
+    madeIn,
+    project: project === null ? null : resolve(project),
+    scope,
+  };
+}
+
 function scopeDescription(target: PinAgentCopyPreviewTarget): string {
   return target.scope === "every-session"
     ? "every session"
@@ -72,27 +99,12 @@ function statusText(review: PinAgentCopyAgentReview): string {
 /** Compare the proposed pin with a fresh snapshot and return a review view only. */
 export async function pinAgentCopyPreview(
   store: PinStore,
-  target: PinAgentCopyPreviewTarget,
+  input: PinAgentCopyPreviewTarget,
 ): Promise<PinAgentCopyPreview> {
-  if (
-    target === null ||
-    typeof target !== "object" ||
-    typeof target.belt !== "string" ||
-    !agents.includes(target.madeIn) ||
-    (target.project !== null &&
-      (typeof target.project !== "string" ||
-        target.project.includes("\0") ||
-        !isAbsolute(target.project))) ||
-    (target.scope !== "project" && target.scope !== "every-session")
-  ) {
-    throw new TypeError("Pin agent copy preview target is invalid");
-  }
-  const targetProject =
-    target.project === null ? null : resolve(target.project);
-  const normalizedTarget = { ...target, project: targetProject };
+  const target = normalizeTarget(input);
+  const selectedProject = target.scope === "project" ? target.project : null;
   const pins = await store.list();
   const snapshot = memoryStore(pins);
-  const selectedProject = target.scope === "project" ? targetProject : null;
   const reviews = {} as Record<PinAgent, PinAgentCopyAgentReview>;
 
   for (const agent of agents) {
@@ -119,7 +131,7 @@ export async function pinAgentCopyPreview(
                 .filter((pin) => pin.agent === agent && pin.project !== null)
                 .map((pin) => pin.project!),
             ),
-          ].filter((project) => !sameProject(project, targetProject))
+          ].filter((project) => !sameProject(project, target.project))
         : [];
     reviews[agent] = {
       agent,
@@ -134,7 +146,7 @@ export async function pinAgentCopyPreview(
     el(
       "p",
       {},
-      `Review pin for ${target.belt} — ${scopeDescription(normalizedTarget)}. No pin has been saved.`,
+      `Review pin for ${target.belt} — ${scopeDescription(target)}. No pin has been saved.`,
     ),
     el("h2", {}, "Current availability by agent"),
   ];
