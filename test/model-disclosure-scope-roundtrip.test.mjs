@@ -141,6 +141,7 @@ test("decision model disclosure round trip keeps the private scope current and r
   assert.match(returnedHtml, /Also send private skills and belts/);
   assert.match(returnedHtml, /shared-helper — Public helper description/);
   assert.doesNotMatch(returnedHtml, /Private helper description|private-belt/);
+  assert.doesNotMatch(returnedHtml, /\bchecked\b/);
 
   const returnedConsent = readModelConsent(
     valuesFromForm(formFor(returnedDisclosure), ["agree"]),
