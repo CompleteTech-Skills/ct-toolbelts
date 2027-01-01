@@ -143,6 +143,7 @@ async function rebuildInOrder(index, order) {
 test("deleted index rebuild is order independent across public and personal scopes", async () => {
   await withWorkspace(async (directory) => {
     const outcomes = [];
+    const reopenedOutcomes = [];
     for (const [label, order] of [
       ["personal-first", ["personal", "public"]],
       ["public-first", ["public", "personal"]],
@@ -165,23 +166,50 @@ test("deleted index rebuild is order independent across public and personal scop
         ...personalInputs(),
       });
 
-      assert.equal(reopened.get(`belt:public:${BELT_NAME}`)?.private, false);
-      assert.equal(reopened.get(`belt:saved:${BELT_NAME}`)?.private, true);
-      assert.equal(reopened.get(`belt:imported:${BELT_NAME}`)?.private, true);
-      assert.equal(reopened.get(toolEntryId(SERVER, "inspect"))?.private, true);
-      assert.equal(reopened.get(`belt:public:${BELT_NAME}`)?.version, "1.0.0");
-      assert.equal(reopened.get(`belt:saved:${BELT_NAME}`)?.version, "1.0.0");
-      assert.equal(
-        reopened.get(`belt:imported:${BELT_NAME}`)?.version,
-        "1.0.0",
-      );
-      assert.equal(
-        reopened.get(toolEntryId(SERVER, "inspect"))?.version,
-        FINGERPRINT,
-      );
+      const reopenedEntries = stableEntries(reopened);
+      reopenedOutcomes.push(reopenedEntries);
+      assert.deepEqual(reopenedEntries, [
+        {
+          id: `belt:imported:${BELT_NAME}`,
+          name: BELT_NAME,
+          kind: { value: "belt", origin: "stated" },
+          version: "1.0.0",
+          sources: { value: ["imported"], origin: "stated" },
+          private: true,
+          mayBeSaved: false,
+        },
+        {
+          id: `belt:public:${BELT_NAME}`,
+          name: BELT_NAME,
+          kind: { value: "belt", origin: "stated" },
+          version: "1.0.0",
+          sources: { value: ["public-catalog"], origin: "stated" },
+          private: false,
+          mayBeSaved: true,
+        },
+        {
+          id: `belt:saved:${BELT_NAME}`,
+          name: BELT_NAME,
+          kind: { value: "belt", origin: "stated" },
+          version: "1.0.0",
+          sources: { value: ["saved"], origin: "stated" },
+          private: true,
+          mayBeSaved: false,
+        },
+        {
+          id: toolEntryId(SERVER, "inspect"),
+          name: "inspect",
+          kind: { value: "tool", origin: "stated" },
+          version: FINGERPRINT,
+          sources: { value: [SERVER], origin: "stated" },
+          private: true,
+          mayBeSaved: false,
+        },
+      ]);
     }
     assert.deepEqual(outcomes[0], outcomes[2]);
     assert.deepEqual(outcomes[1], outcomes[3]);
+    assert.deepEqual(reopenedOutcomes[0], reopenedOutcomes[1]);
   });
 });
 
