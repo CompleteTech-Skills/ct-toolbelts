@@ -75,6 +75,7 @@ function pinView(
   context: PinManagementContext,
   pins: readonly SavedPin[] | null,
   message: string | null = null,
+  listing: string | null = null,
 ): PickerView {
   const body: ViewNode[] = [
     el(
@@ -84,6 +85,7 @@ function pinView(
     ),
   ];
   if (message !== null) body.push(el("p", { class: "error" }, message));
+  if (listing !== null) body.push(el("p", {}, listing));
 
   const controls: ViewNode[] = [
     el("p", {}, `Originating agent: ${context.madeIn}`),
@@ -186,12 +188,8 @@ function pinView(
   body.push(
     actionForm("pin-cancel", {}, el("button", { type: "submit" }, "Cancel")),
   );
-  const announcement =
-    pins === null
-      ? message === null
-        ? PINS_UNAVAILABLE_MESSAGE
-        : `${message} ${PINS_UNAVAILABLE_MESSAGE}`
-      : message;
+  const status = pins === null ? PINS_UNAVAILABLE_MESSAGE : listing;
+  const announcement = [message, status].filter(Boolean).join(" ") || null;
   return { title: "Manage pinned belts", body, announcement };
 }
 
@@ -219,22 +217,53 @@ export function createPinManagementScreen(
     project: project === null ? null : resolve(project),
   });
 
-  async function view(message: string | null = null): Promise<PickerView> {
-    let pins: readonly SavedPin[] | null;
+  async function readPins() {
     try {
-      pins = await store.list();
+      return await store.list();
     } catch {
-      pins = null;
+      return null;
     }
-    return pinView(boundContext, pins, message);
   }
 
-  async function update(message: string | null = null) {
-    return renderUpdate(await view(message));
+  async function update(message: string) {
+    return renderUpdate(pinView(boundContext, await readPins(), message));
+  }
+
+  async function unconfirmed(
+    action: "pin" | "unpin",
+    target: SavedPin,
+    alsoIn: readonly PinAgent[] = [],
+  ) {
+    const requested = [...new Set([target.agent, ...alsoIn])];
+    const names = new Intl.ListFormat("en");
+    const scope = pinButtonScopeLabel(target, boundContext.project);
+    const message = `Could not confirm the request to ${action} ${target.belt} for ${names.format(requested)} (${scope}).`;
+    const pins = await readPins();
+    if (pins === null)
+      return renderUpdate(pinView(boundContext, null, message));
+
+    const listed: PinAgent[] = [];
+    const missing: PinAgent[] = [];
+    for (const agent of requested) {
+      const present = pins.some(
+        (pin) =>
+          pin.belt === target.belt &&
+          pin.agent === agent &&
+          sameProject(pin.project, target.project),
+      );
+      (present ? listed : missing).push(agent);
+    }
+    const details: string[] = [];
+    if (listed.length)
+      details.push(`includes this pin for ${names.format(listed)}`);
+    if (missing.length)
+      details.push(`has no matching pin for ${names.format(missing)}`);
+    const listing = `The latest list ${details.join(" and ")}.`;
+    return renderUpdate(pinView(boundContext, pins, message, listing));
   }
 
   return {
-    page: async () => renderPage(await view()),
+    page: async () => renderPage(pinView(boundContext, await readPins())),
     script: PICKER_SCRIPT,
     style: PICKER_STYLE,
     actions: {
@@ -253,12 +282,13 @@ export function createPinManagementScreen(
         ) {
           return update("The selected agents were invalid; no pin was saved.");
         }
-        await store.pin({
-          belt: boundContext.belt,
-          project: scope === "project" ? boundContext.project : null,
-          madeIn: boundContext.madeIn,
-          alsoIn: selected as PinAgent[],
-        });
+        const project = scope === "project" ? boundContext.project : null;
+        const alsoIn = [...selected] as PinAgent[];
+        try {
+          await store.pin({ belt, project, madeIn, alsoIn });
+        } catch {
+          return unconfirmed("pin", { belt, project, agent: madeIn }, alsoIn);
+        }
         return update("Pin saved.");
       },
       "pin-remove": async (values) => {
@@ -271,10 +301,8 @@ export function createPinManagementScreen(
         } catch {
           return update("That pin is no longer available.");
         }
-        let current: SavedPin[];
-        try {
-          current = await store.list();
-        } catch {
+        const current = await readPins();
+        if (current === null) {
           return renderUpdate(
             pinView(
               boundContext,
@@ -287,7 +315,13 @@ export function createPinManagementScreen(
         if (!Array.isArray(parsed) || !target) {
           return update("That pin is no longer available.");
         }
-        await store.unpin(target);
+        let confirmed: boolean;
+        try {
+          confirmed = await store.unpin(target);
+        } catch {
+          confirmed = false;
+        }
+        if (!confirmed) return unconfirmed("unpin", target);
         return update(`Unpinned ${pinLabel(target, boundContext.project)}.`);
       },
       "pin-cancel": async () => ({
