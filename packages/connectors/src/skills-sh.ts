@@ -3,6 +3,7 @@ import {
   type SearchInput,
   checkListing,
   checkSearchInput,
+  stripUnsafe,
 } from "./connector-contract.ts";
 
 // The searchSkills call signature and item shape (name, source, installs) come
@@ -224,9 +225,11 @@ export function createSkillsShConnector(options: {
           (officialOwners.has(parsed.provider.toLowerCase()) ||
             officialRepos.has(parsed.repo));
 
+        const cleanName = stripUnsafe(name).trim();
         const listing = checkListing({
           source: SOURCE_NAME,
-          name,
+          name: cleanName,
+          ...(parsed.kind === "domain" ? { identityName: cleanName } : {}),
           listingUrl: parsed.listingUrl,
           scores: [{ label: SCORE_LABEL, value: installs }],
           ...(parsed.kind === "github"

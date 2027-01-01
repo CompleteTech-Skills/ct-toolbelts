@@ -11,6 +11,7 @@ import {
   readIndexSnapshot,
   type IndexFile,
   type LocalIndex,
+  type ScopedEntry,
 } from "./local-index.ts";
 
 export type LedgerScopeInput = {
@@ -81,7 +82,6 @@ export type IndexRefreshStorageLedger = {
   unexpectedLosses: string[];
 };
 
-type ScopedRecord = { scope: string; entry: IndexEntry };
 type SuppliedRecord = {
   scope: string;
   entry: IndexEntry;
@@ -255,20 +255,24 @@ export async function buildIndexRefreshStorageLedger(
     ...reopened,
     ...supplied.map(({ entry }) => entry),
   ]);
-  const normalize = (
-    entries: IndexEntry[],
-    records: (ScopedRecord & { fullHomeName?: boolean })[],
-  ) => {
+  const privateIds = new Set<string>();
+  const normalize = (entries: IndexEntry[], records?: ScopedEntry[]) => {
     const confirmed = new Set<string>();
-    for (const record of records) {
+    // An all()-only snapshot has no provenance of its own. A matching
+    // confirmed file ID is still evidence for that exact name.
+    for (const record of records ?? storedRecords) {
       if (record.fullHomeName) confirmed.add(record.entry.id);
-      else record.entry = upgradeLegacyListing(record.entry, false, displays);
+      else if (records) {
+        if (record.privateHomeDisplay === false && record.entry.private)
+          privateIds.add(record.entry.id);
+        record.entry = upgradeLegacyListing(record.entry, false, displays);
+      }
     }
     return entries.map((entry) =>
       upgradeLegacyListing(entry, confirmed.has(entry.id), displays),
     );
   };
-  const runningEntries = normalize(captured, runningRecords ?? []);
+  const runningEntries = normalize(captured, runningRecords);
   const recovered = normalize(reopened, storedRecords);
   const runningById = new Map(runningEntries.map((entry) => [entry.id, entry]));
   const recoveredById = new Map(recovered.map((entry) => [entry.id, entry]));
@@ -281,7 +285,7 @@ export async function buildIndexRefreshStorageLedger(
     );
   }
 
-  const storedById = new Map<string, ScopedRecord[]>();
+  const storedById = new Map<string, ScopedEntry[]>();
   for (const record of storedRecords) {
     if (!record.recovered) continue;
     const list = storedById.get(record.entry.id) ?? [];
@@ -298,14 +302,18 @@ export async function buildIndexRefreshStorageLedger(
 
   // Hide every alias and scope of a private identity, even if the write
   // failed. Only explicitly private prefixes restrict possible full names.
-  const privateIds = new Set<string>();
   const prefixes = new Set<string>();
-  for (const record of [...storedRecords, ...(runningRecords ?? [])]) {
-    for (const id of record.privateHomeIds ?? []) privateIds.add(id);
-  }
-  const scoped = [...supplied, ...storedRecords, ...(runningRecords ?? [])];
-  for (const { entry } of scoped) {
-    if (entry.private && isLegacyHomePrefix(entry)) prefixes.add(entry.name);
+  const scoped: ScopedEntry[] = [
+    ...supplied,
+    ...storedRecords,
+    ...(runningRecords ?? []),
+  ];
+  for (const { entry, privateHomeIds, privateHomeDisplay } of scoped) {
+    for (const id of privateHomeIds ?? []) privateIds.add(id);
+    const display =
+      privateHomeDisplay ??
+      (entry.private && isLegacyHomePrefix(entry) && entry.name);
+    if (display) prefixes.add(display);
     if (entry.private || isLegacyHomePrefix(entry)) privateIds.add(entry.id);
   }
   for (const entry of runningEntries) {

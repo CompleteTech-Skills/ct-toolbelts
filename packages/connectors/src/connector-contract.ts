@@ -138,6 +138,31 @@ export function fullListingName(name: string, identityName?: unknown): string {
     : clean;
 }
 
+// Older connectors kept only the display, sometimes stopping one code unit
+// early for a surrogate pair. Check before trimming any trailing whitespace.
+export function unconfirmedHomeDisplay(
+  name: string,
+  identityName?: unknown,
+): boolean {
+  return (
+    name.length >= 199 &&
+    name.length <= 200 &&
+    (typeof identityName !== "string" ||
+      cleanString(identityName) !== identityName ||
+      displayPrefix(identityName, 200) !== name)
+  );
+}
+
+export function isUnconfirmedHomeListing(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    value.listingUrl === "https://skills.sh/" &&
+    !(value.repo && value.path) &&
+    typeof value.name === "string" &&
+    unconfirmedHomeDisplay(value.name, value.identityName)
+  );
+}
+
 export function checkListing(value: unknown): SourceListing | null {
   if (!isRecord(value)) return null;
   const source = cleanString(value.source);
@@ -200,9 +225,6 @@ export function checkListing(value: unknown): SourceListing | null {
     listingUrl: parsedUrl.href,
     scores,
   };
-  // Even a complete 199- or 200-unit name needs positive evidence. Cached
-  // answers from before identityName can have the same display text.
-  if (sharedHome && fullName.length >= 199) result.identityName = fullName;
   const description = cleanString(value.description, 2000);
   if (description !== undefined) result.description = description;
   for (const field of ["provider", "refAndPath", "sourceVersion"] as const) {
@@ -229,6 +251,21 @@ export function checkListing(value: unknown): SourceListing | null {
           .every((part) => part !== "" && part !== "." && part !== "..")))
   ) {
     result.path = path;
+  }
+  if (sharedHome && !(result.repo && result.path)) {
+    // Only the source has the original name. Rechecking a bounded display
+    // cannot establish that it was complete.
+    if (
+      typeof value.name === "string" &&
+      unconfirmedHomeDisplay(value.name, value.identityName)
+    )
+      return null;
+    // An input longer than the display limit is itself the raw name.
+    if (
+      name.length > 200 ||
+      (fullName.length >= 199 && value.identityName === fullName)
+    )
+      result.identityName = fullName;
   }
   const contentHash = cleanString(value.contentHash);
   if (contentHash !== undefined && /^[a-fA-F0-9]{64}$/.test(contentHash))

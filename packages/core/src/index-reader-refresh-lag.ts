@@ -7,7 +7,7 @@ import { checkIndexEntry } from "./index-entry.ts";
 
 export type IndexReadSnapshot = Pick<
   LocalIndex,
-  "get" | "getOutsideScope" | "all" | "shareable"
+  "get" | "getOutsideScope" | "all" | "shareable" | "scopedEntries"
 >;
 
 export type IndexReaderRefresh =
@@ -26,6 +26,7 @@ function readOnly(index: LocalIndex): IndexReadSnapshot {
     getOutsideScope: (scope, id) => index.getOutsideScope(scope, id),
     all: () => index.all(),
     shareable: () => index.shareable(),
+    scopedEntries: index.scopedEntries,
   };
 }
 

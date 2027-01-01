@@ -1,11 +1,12 @@
 import {
-  fullListingName,
+  unconfirmedHomeDisplay,
   type SourceListing,
 } from "../../connectors/src/connector-contract.ts";
 import type { CombinedSearchResults } from "./combined-search-results.ts";
 import {
   entryFromListing,
   listingEntryId,
+  MISSING_HOME_NAME,
   usesHomeName,
   type IndexEntry,
   type ListingForIndex,
@@ -35,8 +36,6 @@ type SearchEntriesResult = Pick<
 
 const MAX_LIST = 20;
 const MAX_LABEL_LENGTH = 120;
-const MISSING_HOME_NAME =
-  "This skills.sh result has only a display prefix. A fresh search is needed.";
 
 const compare = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
@@ -148,10 +147,7 @@ function listingFields(
   if (
     typeof linked?.name === "string" &&
     usesHomeName(result) &&
-    linked.name.length >= 199 &&
-    linked.name.length <= 200 &&
-    (!result.identityName ||
-      fullListingName(result.name, result.identityName) !== result.identityName)
+    unconfirmedHomeDisplay(linked.name, result.identityName)
   ) {
     return undefined;
   }

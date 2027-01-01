@@ -1,5 +1,6 @@
 import {
   fullListingName,
+  isUnconfirmedHomeListing,
   stripUnsafe,
 } from "../../connectors/src/connector-contract.ts";
 
@@ -56,6 +57,8 @@ const MAX_LIST = 20;
 const MAX_ID_LENGTH = 500;
 const MAX_NAME_LENGTH = 200;
 const SKILLS_SH_HOME = "https://skills.sh/";
+export const MISSING_HOME_NAME =
+  "This skills.sh result has only a display prefix. A fresh search is needed.";
 export const LEGACY_HOME_ID = `skill:${JSON.stringify(["url", SKILLS_SH_HOME])}`;
 const HOME_ID_START = `skill:["home","${SKILLS_SH_HOME}",`;
 const HOME_PREFIX_ID = "skill:home-prefix:";
@@ -380,6 +383,15 @@ export function isLegacyHomePrefix(entry: IndexEntry): boolean {
   );
 }
 
+/** An older key longer than the display limit already proves the full name. */
+export function legacyHomeDisplay(entry: IndexEntry): string | undefined {
+  if (isLegacyHomePrefix(entry)) return entry.name;
+  const name = storedHomeName(entry.id);
+  return name !== undefined && name.length <= MAX_NAME_LENGTH
+    ? name
+    : undefined;
+}
+
 // Compare against the same display limit that shortened the old name.
 // Group by the space left after leading whitespace, so each full name
 // normally needs just one prefix lookup, regardless of the number of scopes.
@@ -395,6 +407,9 @@ export function indexLegacyHomePrefixes(
   };
   for (const prefix of prefixes) {
     add(exact, homeId(prefix), prefix);
+    // A refresh can have only old displays on both sides. The batch
+    // converter trimmed the same bounded text that direct saves retained.
+    add(exact, HOME_PREFIX_ID + prefix.trimEnd(), prefix);
     const start = stripUnsafe(prefix).trimStart();
     const limit = MAX_NAME_LENGTH - (prefix.length - start.length);
     const names = byLimit.get(limit) ?? new Map<string, string[]>();
@@ -402,7 +417,9 @@ export function indexLegacyHomePrefixes(
     byLimit.set(limit, names);
   }
   return (id) => {
-    const matches = new Set(exact.get(id));
+    const matches = new Set(
+      exact.get(id.startsWith(HOME_PREFIX_ID) ? id.trimEnd() : id),
+    );
     const name = storedHomeName(id);
     if (name !== undefined) {
       for (const [limit, names] of byLimit) {
@@ -430,6 +447,14 @@ export function entryFromListing(
   listing: ListingForIndex,
   options: { mayBeSaved: boolean; private?: boolean },
 ): IndexEntry {
+  // Direct raw names can be exactly 199 or 200 units. A connector row
+  // passed through with its source label has already been display-bounded.
+  if (
+    ("source" in listing || "scores" in listing) &&
+    usesHomeName(listing) &&
+    isUnconfirmedHomeListing(listing)
+  )
+    throw new TypeError(MISSING_HOME_NAME);
   const category =
     listing.categories?.length === 1 &&
     listing.categories[0] !== "other" &&
