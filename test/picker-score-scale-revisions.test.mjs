@@ -343,6 +343,145 @@ async function search(replies) {
   return { ...progressSearchState(snapshot).state, repliesBySource };
 }
 
+test("duplicate IDs in either site's unmerged reply prevent comparison", async () => {
+  const lint = { ...row("a", [score(4, 5)]), name: "Lint" };
+  const deploy = { ...row("a", [score(4, 10)]), name: "Deploy" };
+  const before = await search({ North: [lint] });
+  const after = await search({ North: [deploy] });
+  const first = await search({ North: [lint, { ...deploy, scores: [] }] });
+  const second = await search({ North: [{ ...lint, scores: [] }, deploy] });
+  assert.equal(first.rows.length, 1);
+  assert.equal(second.rows[0].name, "Lint");
+  for (const [a, b] of [
+    [first, after],
+    [before, second],
+    [first, second],
+  ]) {
+    assert.deepEqual(compareScoreScaleRevisions(a, b), {
+      status: "omitted",
+      reason: "ambiguous-ids",
+    });
+    assert.match(render(a, b), /Duplicate result IDs/);
+  }
+  const shared = await search({ North: [deploy], South: [row("a", [])] });
+  assert.equal(revisions(before, shared)[0].confirmed, true);
+});
+
+test("a new kind using the same ID has its own score history", async () => {
+  const lint = { ...row("a", [score(4, 5)]), name: "Lint" };
+  const deploy = { ...row("a", [score(4, 10)]), name: "Deploy", kind: "tool" };
+  const before = await search({ North: [lint] });
+  const after = await search({ North: [deploy] });
+  for (const current of [after, { ...after, state: "offline" }]) {
+    assert.deepEqual(
+      revisions(before, current).map((r) => [
+        r.id,
+        r.name,
+        r.kind,
+        r.previous ?? r.current,
+      ]),
+      [
+        ["a", "Lint", "result-absent", score(4, 5)],
+        ["a", "Deploy", "result-appeared", score(4, 10)],
+      ],
+    );
+    assert.doesNotMatch(render(before, current), /Maximum changed/);
+  }
+  const unscored = await search({ North: [{ ...deploy, scores: [] }] });
+  assert.deepEqual(
+    revisions(before, unscored).map((r) => [r.kind, r.name]),
+    [["result-absent", "Lint"]],
+  );
+  const copied = await search({
+    North: [{ ...deploy, scores: [] }],
+    catalog: [deploy],
+  });
+  assert.deepEqual(revisions(before, copied), revisions(before, after));
+});
+
+test("a different kind in a reply cannot confirm a score or a drop for a merged row", async () => {
+  const skill = row("a", [score(4, 5)]);
+  const tool = { ...row("a", [score(4, 10)]), kind: "tool" };
+  const before = await search({ North: [skill] });
+  for (const scores of [tool.scores, []]) {
+    const mixed = await search({
+      catalog: [row("a", [])],
+      North: [{ ...tool, scores }],
+    });
+    assert.equal(mixed.rows[0].kind, "skill");
+    assert.deepEqual(compareScoreScaleRevisions(before, mixed), {
+      status: "omitted",
+      reason: "ambiguous-ids",
+    });
+  }
+});
+
+test("blank grades do not establish a maximum, an addition or a drop", async () => {
+  const blank = (max) => listed({ label: "Quality", value: " ", max }).rows[0];
+  assert.equal(blank(5).scores[0].value, "");
+  const before = await search({ "skills.sh": [blank(5)] });
+  const after = await search({ "skills.sh": [blank(10)] });
+  const empty = await search({ "skills.sh": [row("a", [])] });
+  assert.deepEqual(revisions(before, after), []);
+  assert.deepEqual(revisions(before, empty), []);
+  assert.deepEqual(revisions(empty, after), []);
+  const offline = { ...single(score(" \t ", 10)), state: "offline" };
+  assert.deepEqual(revisions(single(), offline), []);
+  assert.deepEqual(revisions(offline, snapshot([])), []);
+});
+
+test("blank entries in replies and displayed rows leave numeric zero published", async () => {
+  const before = await search({ North: [row("a", [score(0, 0)])] });
+  const blank = score("  ", 5);
+  const after = await search({ North: [row("a", [blank, score(0, 10)])] });
+  const [change] = revisions(before, after);
+  assert.equal(change.confirmed, true);
+  assert.match(scoreText(before, after), /0 \/ 0.*0 \/ 10/);
+  const missing = await search({ North: [row("a", [blank])] });
+  assert.equal(revisions(before, missing)[0].kind, "dropped-by-source");
+  assert.doesNotMatch(render(before, missing), /&quot;/);
+  assert.equal(revisions(missing, before)[0].kind, "added");
+});
+
+test("retained scores need a matching reply before the view credits another site", async () => {
+  const quality = score(4, 5);
+  const before = await search({ North: [row("a", [quality])] });
+  for (const North of [[row("a", [])], []]) {
+    const current = await search({ North });
+    const retained = { ...current, rows: before.rows };
+    const text = scoreText(before, retained);
+    assert.match(text, /snapshot still shows 4 \/ 5/i);
+    assert.doesNotMatch(text, /Other sources show/);
+
+    const catalog = await search({ North, catalog: before.rows });
+    assert.match(scoreText(before, catalog), /Other sources show 4 \/ 5/);
+    const pending = { ...catalog, pendingSources: ["catalog"] };
+    assert.doesNotMatch(render(before, pending), /Other sources show/);
+  }
+});
+
+test("each retained score needs the same ID, source, label, value type and maximum in a reply", async () => {
+  const quality = score(4, 5);
+  const before = await search({ North: [row("a", [quality])] });
+  const copy = score(4, 10);
+  const after = await search({
+    North: [row("a", [])],
+    catalog: [
+      row("a", [
+        copy,
+        score("4", 5),
+        score(4, 5, "South"),
+        score(4, 5, "North", "Stars"),
+      ]),
+      row("b", [quality]),
+    ],
+  });
+  const retained = { ...after, rows: [row("a", [quality, copy])] };
+  const text = scoreText(before, retained);
+  assert.match(text, /Other sources show 4 \/ 10\./);
+  assert.match(text, /snapshot still shows 4 \/ 5\./i);
+});
+
 test("a skipped or pending site cannot confirm a cached maximum on a partial refresh", async () => {
   const live = row("a", [score(4, 10, "skills.sh")]);
   const cached = row("a", [score(4, 5, "skills.sh")]);

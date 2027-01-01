@@ -6,16 +6,17 @@ import {
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 import type { ResultRow, SearchState } from "./search-view.ts";
 
+type ReplyRow = Pick<ResultRow, "id" | "scores"> &
+  Partial<Pick<ResultRow, "kind">>;
+
 export type ScoreScaleSnapshot = SearchState & {
   /**
    * Successful replies for this search, keyed by the responding site. Keep
    * rows before merging and include an empty array for a successful empty
-   * reply. A catalog can return scores credited to other sites.
+   * reply. Keep the kind when available to detect conflicting listings.
+   * A catalog can return scores credited to other sites.
    */
-  readonly repliesBySource?: ReadonlyMap<
-    string,
-    readonly Pick<ResultRow, "id" | "scores">[]
-  >;
+  readonly repliesBySource?: ReadonlyMap<string, readonly ReplyRow[]>;
   /** IDs alone establish a reply and its listings, but not score ownership. */
   readonly returnedIdsBySource?: ReadonlyMap<string, ReadonlySet<string>>;
 };
@@ -31,6 +32,7 @@ type ValueChange = "changed" | "unchanged" | "type-changed";
 type Omission = {
   kind: "dropped-by-source" | "source-not-listed";
   otherScores: readonly ResultScore[];
+  retainedScores: readonly ResultScore[];
 };
 
 type Revision =
@@ -93,24 +95,48 @@ function ratingKey({ value, max }: ResultScore): string {
   return JSON.stringify([value, max]);
 }
 
+function published({ value }: ResultScore): boolean {
+  return typeof value === "number"
+    ? Number.isFinite(value)
+    : value.trim() !== "";
+}
+
 function sourceEvidence(state: ScoreScaleSnapshot | null | undefined) {
   const skipped = new Map<string, string>();
+  const kinds = new Map<string, ResultRow["kind"]>();
+  let ambiguousIds = false;
   if (state?.state === "results" || state?.state === "offline") {
     for (const entry of state.skipped)
       skipped.set(entry.source, `skipped (${entry.reason})`);
+    for (const { id, kind } of state.rows) {
+      if (kinds.has(id)) ambiguousIds = true;
+      kinds.set(id, kind);
+    }
   }
   const unavailable = new Map(skipped);
   const listings = new Map<string, ReadonlySet<string>>();
   const groups = new Map<
     string,
-    { merged: ResultScore[]; own: ResultScore[]; verified: boolean }
+    {
+      own: ResultScore[];
+      verified: boolean;
+      copies: Set<string>;
+      otherScores: ResultScore[];
+      retainedScores: ResultScore[];
+    }
   >();
 
   function group(id: string, { source, label }: ResultScore) {
     const key = JSON.stringify([id, source, label]);
     let scores = groups.get(key);
     if (!scores) {
-      scores = { merged: [], own: [], verified: false };
+      scores = {
+        own: [],
+        verified: false,
+        copies: new Set(),
+        otherScores: [],
+        retainedScores: [],
+      };
       groups.set(key, scores);
     }
     return scores;
@@ -127,21 +153,35 @@ function sourceEvidence(state: ScoreScaleSnapshot | null | undefined) {
       if (unavailable.has(source)) continue;
       const ids = new Set<string>();
       listings.set(source, ids);
-      for (const { id, scores } of rows) {
+      for (const { id, kind, scores } of rows) {
+        // The progress merge keeps only the first row's name and kind.
+        const displayedKind = kinds.get(id);
+        if (ids.has(id) || (kind && displayedKind && kind !== displayedKind))
+          ambiguousIds = true;
         ids.add(id);
         for (const score of scores) {
-          if (score.source === source) group(id, score).own.push(score);
+          if (!published(score)) continue;
+          const entry = group(id, score);
+          if (score.source === source) entry.own.push(score);
+          else entry.copies.add(ratingKey(score));
         }
       }
     }
     if (listings.size) {
       for (const { id, scores } of state.rows) {
-        for (const score of scores) group(id, score).merged.push(score);
+        for (const score of scores) {
+          if (!published(score)) continue;
+          const entry = group(id, score);
+          if (entry.copies.has(ratingKey(score))) entry.otherScores.push(score);
+          else entry.retainedScores.push(score);
+        }
       }
       // An inconsistent reply must never replace a displayed value.
       for (const scores of groups.values()) {
         if (!scores.own.length) continue;
-        const shown = new Set(scores.merged.map(ratingKey));
+        const shown = new Set(
+          [...scores.otherScores, ...scores.retainedScores].map(ratingKey),
+        );
         scores.verified = scores.own.every((s) => shown.has(ratingKey(s)));
       }
     }
@@ -150,14 +190,16 @@ function sourceEvidence(state: ScoreScaleSnapshot | null | undefined) {
   function report(id: string, score: ResultScore): ScoreReport | undefined {
     const ids = listings.get(score.source);
     if (!ids) return;
-    const { merged, own, verified } = group(id, score);
-    if (!ids.has(id)) return { kind: "source-not-listed", otherScores: merged };
+    const { own, verified, otherScores, retainedScores } = group(id, score);
+    if (!ids.has(id))
+      return { kind: "source-not-listed", otherScores, retainedScores };
     if (!state?.repliesBySource?.has(score.source)) return;
-    if (!own.length) return { kind: "dropped-by-source", otherScores: merged };
+    if (!own.length)
+      return { kind: "dropped-by-source", otherScores, retainedScores };
     if (verified) return { kind: "reported", scores: own };
   }
 
-  return { skipped, unavailable, listings, report };
+  return { skipped, unavailable, listings, report, kinds, ambiguousIds };
 }
 
 type Evidence = ReturnType<typeof sourceEvidence>;
@@ -168,26 +210,37 @@ function comparisonState(
   state: ScoreScaleSnapshot,
   evidence: Evidence,
   prior?: Evidence,
-): SearchState {
-  if (state.state !== "results" || !evidence.listings.size) return state;
-  const rows = state.rows.map((row) => {
+): { state: SearchState; replacements: ResultRow[] } {
+  const replacements: ResultRow[] = [];
+  if (state.state !== "results" && state.state !== "offline")
+    return { state, replacements };
+  const rows: ResultRow[] = [];
+  for (const row of state.rows) {
+    const previousKind = prior?.kinds.get(row.id);
+    const replaced = previousKind !== undefined && previousKind !== row.kind;
     const included = new Set<readonly ResultScore[]>();
     const scores = row.scores.flatMap((score) => {
+      if (!published(score)) return [];
       const report = evidence.report(row.id, score);
       if (!report) return [score];
       if (report.kind !== "reported") {
-        return prior?.report(row.id, score)?.kind === "reported" ? [] : [score];
+        return !replaced && prior?.report(row.id, score)?.kind === "reported"
+          ? []
+          : [score];
       }
       if (included.has(report.scores)) return [];
       included.add(report.scores);
       return report.scores;
     });
-    return { ...row, scores };
-  });
-  return { ...state, rows };
+    // The shared matcher keys only by ID. Set replacements aside so the old
+    // result is absent and the new one appears with its own scores.
+    const target = replaced ? replacements : rows;
+    target.push({ ...row, scores });
+  }
+  return { state: { ...state, rows }, replacements };
 }
 
-/** Use the picker's ID and (source, label) matching, including its duplicate checks.
+/** Match results by ID and kind, and their scores by source and label.
  * A missing maximum or a change of value type alone cannot establish a scale change.
  */
 export function compareScoreScaleRevisions(
@@ -196,11 +249,14 @@ export function compareScoreScaleRevisions(
 ): ScoreScaleComparison {
   const before = sourceEvidence(previous);
   const after = sourceEvidence(current);
+  const { state, replacements } = comparisonState(current, after, before);
   const comparison = compareSourceScoreChanges(
-    previous && comparisonState(previous, before),
-    comparisonState(current, after, before),
+    previous && comparisonState(previous, before).state,
+    state,
   );
   if (comparison.status === "omitted") return comparison;
+  if (before.ambiguousIds || after.ambiguousIds)
+    return { status: "omitted", reason: "ambiguous-ids" };
 
   const revisions: ScoreScaleRevision[] = [];
   const recoveries = [];
@@ -282,7 +338,10 @@ export function compareScoreScaleRevisions(
       });
     }
   }
-  for (const { id, name, scores } of comparison.appearedResults) {
+  for (const { id, name, scores } of [
+    ...comparison.appearedResults,
+    ...replacements,
+  ]) {
     for (const score of scores) {
       revisions.push({
         id,
@@ -373,6 +432,13 @@ function describe(change: Revision): ViewNode[] {
         ".",
         ...(change.otherScores.length
           ? [" Other sources show ", ...displayScores(change.otherScores), "."]
+          : []),
+        ...(change.retainedScores.length
+          ? [
+              " The snapshot still shows ",
+              ...displayScores(change.retainedScores),
+              ".",
+            ]
           : []),
       ];
     case "added":
