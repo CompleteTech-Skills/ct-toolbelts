@@ -90,6 +90,69 @@ test("keeps symbols that form part of a visible name alongside a decorative icon
   ]);
 });
 
+test("keeps visible units even when an aria-hidden symbol is the whole label", () => {
+  const symbol = (text) => el("span", { "aria-hidden": "true" }, text);
+  const picker = view(
+    el("button", { "aria-label": "Convert to ℉" }, "Convert to ", symbol("℃")),
+    el("button", { "aria-label": "Show °C" }, "Show ", symbol("°"), "C"),
+    el("button", { "aria-label": "℉" }, symbol("℃")),
+    el(
+      "a",
+      { href, "aria-label": "Show °C" },
+      "Show ",
+      symbol("°"),
+      "C",
+      symbol(" ↗"),
+    ),
+  );
+  assert.deepEqual(
+    auditPickerVisibleLabels(picker).map(
+      ({ control, visibleText, accessibleName }) => [
+        control,
+        visibleText,
+        accessibleName,
+      ],
+    ),
+    [
+      ["button at body[0]", "Convert to ℃", "Convert to ℉"],
+      ["button at body[2]", "℃", "℉"],
+    ],
+  );
+});
+
+test("keeps a directional arrow on a button", () => {
+  const picker = view(
+    el(
+      "button",
+      { "aria-label": "Move ↙" },
+      "Move ",
+      el("span", { "aria-hidden": "true" }, "↗"),
+    ),
+  );
+  assert.deepEqual(
+    auditPickerVisibleLabels(picker).map((p) => p.visibleText),
+    ["Move ↗"],
+  );
+});
+
+test("folds Unicode case independently of surrounding text and preserves diagnostic spelling", () => {
+  const picker = view(
+    el("button", { "aria-label": "Open ΑΤΛΑΣ.pdf" }, "Open ΑΤΛΑΣ"),
+    el("a", { href, "aria-labelledby": "file" }, "Straße"),
+    el("span", { id: "file" }, "Open STRASSE.pdf"),
+    el("button", { "aria-label": "Open ΑΤΛΑΣ.pdf" }, "Open ΑΤΛΑΣ.txt"),
+  );
+  assert.deepEqual(auditPickerVisibleLabels(picker), [
+    {
+      rule: "label-in-name",
+      control: "button at body[3]",
+      source: "aria-label",
+      visibleText: "Open ΑΤΛΑΣ.txt",
+      accessibleName: "Open ΑΤΛΑΣ.pdf",
+    },
+  ]);
+});
+
 test("excludes inline CSS-hidden text, controls and reference targets", () => {
   const picker = view(
     el(
@@ -254,6 +317,126 @@ test("honors naming overrides in referenced content without chaining aria-labell
       accessibleName: "Archive Atlas",
     },
   ]);
+});
+
+function checkReferencedName(target, accessibleName, wrongLabel) {
+  const picker = view(
+    target,
+    el("button", { "aria-labelledby": target.attrs.id }, accessibleName),
+    el(
+      "button",
+      { id: "wrong", "aria-labelledby": target.attrs.id },
+      wrongLabel,
+    ),
+  );
+  assert.deepEqual(auditPickerVisibleLabels(picker), [
+    {
+      rule: "label-in-name",
+      control: "button#wrong",
+      source: "aria-labelledby",
+      visibleText: wrongLabel,
+      accessibleName,
+    },
+  ]);
+}
+
+test("uses the selected option's text in a referenced label", () => {
+  const label = el(
+    "label",
+    { id: "choice" },
+    "Choose ",
+    el(
+      "select",
+      {},
+      el("option", {}, "Atlas"),
+      el("option", { selected: true, value: "o" }, "Orion"),
+    ),
+  );
+  checkReferencedName(label, "Choose Orion", "Choose Atlas");
+});
+
+test("uses the default single selection and only selected options in a multi-select", () => {
+  checkReferencedName(
+    el(
+      "select",
+      { id: "default" },
+      el("option", { disabled: true }, "Unavailable"),
+      el("option", {}, "Atlas"),
+      el("option", {}, "Orion"),
+    ),
+    "Atlas",
+    "Orion",
+  );
+  checkReferencedName(
+    el(
+      "select",
+      { id: "many", multiple: true, "aria-label": "Results" },
+      el("option", { selected: "" }, "Atlas"),
+      el("option", {}, "Orion"),
+      el("option", { selected: true, "aria-label": "Luna" }, "Moon"),
+    ),
+    "Atlas Luna",
+    "Orion",
+  );
+});
+
+test("uses the last explicit single selection even when the view reuses an option", () => {
+  const option = el("option", { selected: true, label: "Orion" }, "O");
+  checkReferencedName(
+    el(
+      "select",
+      { id: "choice" },
+      option,
+      el("option", { selected: true }, "Atlas"),
+      option,
+    ),
+    "Orion",
+    "Atlas",
+  );
+});
+
+test("leaves unselected list boxes and hidden inputs out of referenced text", () => {
+  checkReferencedName(
+    el(
+      "label",
+      { id: "choice" },
+      "Cho",
+      el("input", { type: "hidden", value: "Atlas" }),
+      "ose",
+      el("select", { size: "2" }, el("option", {}, "Orion")),
+    ),
+    "Choose",
+    "Choose Orion",
+  );
+});
+
+test("uses text box values in references, including default and named search inputs", () => {
+  checkReferencedName(
+    el(
+      "label",
+      { id: "query" },
+      "Find ",
+      el("input", { type: "text", value: "Orion" }),
+    ),
+    "Find Orion",
+    "Find Atlas",
+  );
+  checkReferencedName(
+    el("input", { id: "name", value: "Orion" }),
+    "Orion",
+    "Atlas",
+  );
+  checkReferencedName(
+    el(
+      "label",
+      { id: "search" },
+      "Find",
+      el("input", { type: "search", value: "Orion", "aria-label": "Name" }),
+      el("input", { type: "hidden", value: "Atlas" }),
+    ),
+    "Find Orion",
+    "Find Atlas",
+  );
 });
 
 test("counts each referenced ID once per control in first-occurrence order", () => {

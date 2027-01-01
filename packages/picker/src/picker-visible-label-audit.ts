@@ -19,15 +19,79 @@ function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+function foldCase(text: string): string {
+  // As in filter-recovery-examples, fold each code point independently so
+  // a suffix cannot change how the last letter of a label (e.g. Σ) folds.
+  return text
+    .normalize("NFD")
+    .replace(/\p{Changes_When_Casefolded}/gu, (ch) => {
+      if (/\p{Script=Cherokee}/u.test(ch)) return ch.toUpperCase();
+      return ch.toLowerCase().toUpperCase().toLowerCase();
+    })
+    .normalize("NFC");
+}
+
 function isVisuallyHidden(node: ViewElement): boolean {
   if (attribute(node, "hidden") !== undefined) return true;
+  if (
+    node.tag.toLowerCase() === "input" &&
+    attribute(node, "type")?.toLowerCase() === "hidden"
+  ) {
+    return true;
+  }
   const style = attribute(node, "style") ?? "";
   return /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!\s*important\s*)?(?:;|$)/i.test(
     style,
   );
 }
 
-// The picker's blocks, table cells and explicit breaks separate adjacent words.
+// A single-select uses the last explicit selection. Only a drop-down
+// defaults to the first enabled option when there is no explicit selection.
+function selectedOptionIndexes(select: ViewElement): Set<number> {
+  const multiple = attribute(select, "multiple") !== undefined;
+  const size = Number.parseInt(attribute(select, "size") ?? "", 10) || 1;
+  const selected = new Set<number>();
+  for (const [index, child] of select.children.entries()) {
+    if (typeof child === "string" || child.tag.toLowerCase() !== "option")
+      continue;
+    if (attribute(child, "selected") !== undefined) {
+      if (!multiple) selected.clear();
+      selected.add(index);
+    } else if (
+      !multiple &&
+      size <= 1 &&
+      selected.size === 0 &&
+      attribute(child, "disabled") === undefined
+    ) {
+      selected.add(index);
+    }
+  }
+  return selected;
+}
+
+const textInputTypes = new Set(["", "text", "search", "email", "tel", "url"]);
+
+function referencedText(
+  node: ViewElement,
+  tag: string,
+  content: string,
+): string {
+  // Embedded controls contribute their value before their own aria-label.
+  if (tag === "select") return content;
+  if (
+    tag === "input" &&
+    textInputTypes.has(attribute(node, "type")?.toLowerCase() ?? "")
+  ) {
+    return attribute(node, "value") ?? "";
+  }
+  // Honor aria-label even on self-references, without chaining aria-labelledby.
+  const label = attribute(node, "aria-label")?.trim();
+  if (label) return label;
+  if (tag === "option") return attribute(node, "label")?.trim() || content;
+  return content;
+}
+
+// Blocks, table cells, embedded controls and explicit breaks separate words.
 const textBoundaries = new Set([
   "br",
   "hr",
@@ -56,6 +120,8 @@ const textBoundaries = new Set([
   "form",
   "fieldset",
   "legend",
+  "input",
+  "select",
   "option",
 ]);
 
@@ -79,11 +145,18 @@ export function auditPickerVisibleLabels(
     nodes: readonly ViewNode[],
     path: string,
     ancestorExcluded: boolean,
+    parent?: ViewElement,
   ): { visible: string; accessible: string } {
+    const parentTag = parent?.tag.toLowerCase();
+    const selection =
+      parent && parentTag === "select"
+        ? selectedOptionIndexes(parent)
+        : undefined;
     let visible = "";
     let accessible = "";
     for (const [index, node] of nodes.entries()) {
       if (typeof node === "string") {
+        if (selection) continue;
         visible += node;
         accessible += node;
         continue;
@@ -95,27 +168,27 @@ export function auditPickerVisibleLabels(
       const ariaHidden =
         attribute(node, "aria-hidden")?.trim().toLowerCase() === "true";
       const excluded = ancestorExcluded || visuallyHidden || ariaHidden;
-      const content = collect(node.children, `${location}.children`, excluded);
-
-      // A labelled-by traversal honors aria-label, including on self-references,
-      // but never follows a second aria-labelledby.
-      const alternative =
-        attribute(node, "aria-label")?.trim() || content.accessible;
+      const content = collect(
+        node.children,
+        `${location}.children`,
+        excluded,
+        node,
+      );
+      const alternative = referencedText(node, tag, content.accessible);
       if (id) {
         alternativeById.set(
           id,
           excluded || alternativeById.has(id) ? undefined : alternative,
         );
       }
-      if (visuallyHidden) continue;
+      // Unselected options can still be referenced independently by ID.
+      if (visuallyHidden || (selection && !selection.has(index))) continue;
       const space = textBoundaries.has(tag) ? " " : "";
-      // Strip a standalone aria-hidden icon (such as ↗), preserving its spacing.
-      const label = ariaHidden
-        ? content.visible.replace(
-            /^(\s*)\p{Other_Symbol}\uFE0F?(\s*)$/u,
-            "$1$2",
-          )
-        : content.visible;
+      // Only the picker's new-window cue is decorative. Keep visible units.
+      const label =
+        parentTag === "a" && tag === "span" && ariaHidden
+          ? content.visible.replace(/^(\s*)↗(\s*)$/u, "$1$2")
+          : content.visible;
       visible += space + label + space;
       if (excluded) continue;
       accessible += space + alternative + space;
@@ -150,7 +223,7 @@ export function auditPickerVisibleLabels(
     }
     if (
       accessibleName &&
-      !accessibleName.toLowerCase().includes(visibleText.toLowerCase())
+      !foldCase(accessibleName).includes(foldCase(visibleText))
     ) {
       problems.push({
         rule: "label-in-name",
