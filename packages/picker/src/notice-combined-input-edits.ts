@@ -35,60 +35,132 @@ function record(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
-function hasNumericBound(value: unknown): boolean {
-  const property = record(value);
+// Compare JSON structurally so object key order alone does not create a warning.
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((value, index) => sameJson(value, b[index]))
+    );
+  }
+  const left = record(a);
+  const right = record(b);
+  if (left === null || right === null) return false;
+  const keys = Object.keys(left);
   return (
-    property !== null &&
-    ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"].some((key) =>
-      Object.hasOwn(property, key),
+    keys.length === Object.keys(right).length &&
+    keys.every(
+      (key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]),
     )
   );
 }
 
-function hasUnsupportedNumericComparison(
+// Only remove differences known to be displayed by the two detail sections.
+// Everything else retains the warning, including equivalent but differently
+// expressed bounds and reordered enum choices.
+function hasUnshownChanges(
   before: ToolDefinition,
   after: ToolDefinition,
+  notice: UpdateNotice,
 ): boolean {
-  const priorSchema = record(before.inputSchema);
-  const currentSchema = record(after.inputSchema);
-  const priorProperties = record(priorSchema?.properties);
-  const currentProperties = record(currentSchema?.properties);
-  if (priorProperties === null || currentProperties === null) return false;
-
-  return [
-    ...new Set([
-      ...Object.keys(priorProperties),
-      ...Object.keys(currentProperties),
-    ]),
-  ].some((name) => {
+  if (notice.changedFields.some((field) => field !== "inputSchema"))
+    return true;
+  for (const field of [
+    "name",
+    "description",
+    "outputSchema",
+    "annotations",
+  ] as const) {
+    if (!sameJson(before[field], after[field])) return true;
+  }
+  const prior = record(before.inputSchema);
+  const current = record(after.inputSchema);
+  if (prior === null || current === null) return true;
+  const priorProperties = record(prior.properties);
+  const currentProperties = record(current.properties);
+  if (priorProperties === null || currentProperties === null) return true;
+  const { properties: _priorProperties, ...priorRest } = prior;
+  const { properties: _currentProperties, ...currentRest } = current;
+  if (!sameJson(priorRest, currentRest)) return true;
+  const names = new Set([
+    ...Object.keys(priorProperties),
+    ...Object.keys(currentProperties),
+  ]);
+  for (const name of names) {
     if (
       !Object.hasOwn(priorProperties, name) ||
       !Object.hasOwn(currentProperties, name)
+    )
+      return true;
+    const left = record(priorProperties[name]);
+    const right = record(currentProperties[name]);
+    if (left === null || right === null) {
+      if (!sameJson(priorProperties[name], currentProperties[name]))
+        return true;
+      continue;
+    }
+    const remainingLeft = { ...left };
+    const remainingRight = { ...right };
+    if (
+      (left.type === "integer" || left.type === "number") &&
+      left.type === right.type
     ) {
-      const property = record(
-        Object.hasOwn(priorProperties, name)
-          ? priorProperties[name]
-          : currentProperties[name],
-      );
-      return (
-        property !== null &&
-        (property.type === "number" || property.type === "integer") &&
-        hasNumericBound(property)
-      );
+      for (const [inclusive, exclusive] of [
+        ["minimum", "exclusiveMinimum"],
+        ["maximum", "exclusiveMaximum"],
+      ]) {
+        // The simple numeric form always corresponds to the rendered endpoint.
+        if (
+          !Object.hasOwn(left, exclusive) &&
+          !Object.hasOwn(right, exclusive) &&
+          (!Object.hasOwn(left, inclusive) ||
+            typeof left[inclusive] === "number") &&
+          (!Object.hasOwn(right, inclusive) ||
+            typeof right[inclusive] === "number")
+        ) {
+          delete remainingLeft[inclusive];
+          delete remainingRight[inclusive];
+        }
+        if (
+          !Object.hasOwn(left, inclusive) &&
+          !Object.hasOwn(right, inclusive) &&
+          (!Object.hasOwn(left, exclusive) ||
+            typeof left[exclusive] === "number") &&
+          (!Object.hasOwn(right, exclusive) ||
+            typeof right[exclusive] === "number")
+        ) {
+          delete remainingLeft[exclusive];
+          delete remainingRight[exclusive];
+        }
+      }
     }
-    const prior = record(priorProperties[name]);
-    const current = record(currentProperties[name]);
-    if (prior === null || current === null || prior.type === current.type) {
-      return false;
+    const leftEnum = left.enum;
+    const rightEnum = right.enum;
+    if (
+      left.type === "string" &&
+      right.type === "string" &&
+      Object.keys(left).every((key) => key === "type" || key === "enum") &&
+      Object.keys(right).every((key) => key === "type" || key === "enum") &&
+      Array.isArray(leftEnum) &&
+      Array.isArray(rightEnum) &&
+      leftEnum.every((value) => typeof value === "string") &&
+      rightEnum.every((value) => typeof value === "string") &&
+      new Set(leftEnum).size === leftEnum.length &&
+      new Set(rightEnum).size === rightEnum.length &&
+      sameJson(
+        leftEnum.filter((value) => rightEnum.includes(value)),
+        rightEnum.filter((value) => leftEnum.includes(value)),
+      )
+    ) {
+      delete remainingLeft.enum;
+      delete remainingRight.enum;
     }
-    const priorNumeric = prior.type === "integer" || prior.type === "number";
-    const currentNumeric =
-      current.type === "integer" || current.type === "number";
-    return (
-      (priorNumeric || currentNumeric) &&
-      (hasNumericBound(prior) || hasNumericBound(current))
-    );
-  });
+    if (!sameJson(remainingLeft, remainingRight)) return true;
+  }
+  return false;
 }
 
 function warningDetail(notice: UpdateNotice): string {
@@ -97,13 +169,19 @@ function warningDetail(notice: UpdateNotice): string {
       ? notice.name
       : `${notice.name} on server ${notice.server}`;
   const prefix = `${identity} changed from `;
-  if (notice.text.startsWith(prefix)) {
-    const separator = notice.text.indexOf(". ", prefix.length);
-    if (separator !== -1) return notice.text.slice(separator + 2);
+  const separator = notice.text.startsWith(prefix)
+    ? notice.text.indexOf(". ", prefix.length)
+    : -1;
+  const detail =
+    separator !== -1 ? notice.text.slice(separator + 2) : notice.text;
+  const fields = `Changed fields: ${notice.changedFields.join(", ")}.`;
+  if (detail.trim().length > 0) {
+    return notice.changedFields.length > 0 && !detail.includes(fields)
+      ? `${detail} ${fields}`
+      : detail;
   }
-  if (notice.text.trim().length > 0) return notice.text;
   return notice.changedFields.length > 0
-    ? `Changed fields: ${notice.changedFields.join(", ")}.`
+    ? fields
     : "No comparison is available.";
 }
 
@@ -139,7 +217,7 @@ export async function noticeCombinedInputEditsSection(
   let warningAdded = false;
   if (ranges.tag === "section") {
     details.push(...ranges.children.filter((child) => !isLinkRow(child)));
-    if (hasUnsupportedNumericComparison(before, after)) {
+    if (hasUnshownChanges(before, after, notice)) {
       details.push(el("p", {}, warningDetail(notice)));
       warningAdded = true;
     }

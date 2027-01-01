@@ -48,6 +48,7 @@ test("combines numeric bounds and string choices under one update header", async
   );
   assert.match(text(section), /Added choices: "audit"/);
   assert.match(text(section), /Removed choices: "write"/);
+  assert.doesNotMatch(text(section), /Changed fields:/);
   assert.equal((rendered.match(/Compare versions/g) ?? []).length, 1);
   assert.equal((rendered.match(/href=/g) ?? []).length, 1);
 });
@@ -187,4 +188,86 @@ test("renders without a comparison link when none is supplied", async () => {
   );
   assert.match(text(section), /Added choices: "new"/);
   assert.doesNotMatch(renderNodes([section]), /href=/);
+});
+
+test("warns when mixed details omit definition or schema changes", async () => {
+  const base = {
+    count: { type: "integer", minimum: 1 },
+    mode: { type: "string", enum: ["a"] },
+  };
+  const updated = {
+    count: { type: "integer", minimum: 2 },
+    mode: { type: "string", enum: ["b"] },
+  };
+  const cases = [
+    [
+      definition(base),
+      {
+        ...definition({ ...updated, token: { type: "string" } }),
+        inputSchema: {
+          ...definition({ ...updated, token: { type: "string" } }).inputSchema,
+          required: ["token"],
+        },
+      },
+      ["inputSchema"],
+    ],
+    [
+      {
+        ...definition(base),
+        inputSchema: { ...definition(base).inputSchema, required: [] },
+      },
+      {
+        ...definition(updated),
+        inputSchema: { ...definition(updated).inputSchema, required: ["mode"] },
+      },
+      ["inputSchema"],
+    ],
+    [
+      definition({ ...base, extra: { type: "string", maxLength: 5 } }),
+      definition({ ...updated, extra: { type: "string", maxLength: 5000 } }),
+      ["inputSchema"],
+    ],
+    [
+      definition({ ...base, extra: { type: "string" } }),
+      definition({ ...updated, extra: { type: "boolean" } }),
+      ["inputSchema"],
+    ],
+    [
+      { ...definition(base), description: "Read" },
+      { ...definition(updated), description: "Read and delete" },
+      ["description", "inputSchema"],
+    ],
+    [
+      definition({ ...base, n: { type: ["integer", "null"], minimum: 1 } }),
+      definition({ ...updated, n: { type: ["integer", "null"], minimum: 50 } }),
+      ["inputSchema"],
+    ],
+    [
+      definition({ ...base, n: { minimum: 1 } }),
+      definition({ ...updated, n: { minimum: 50 } }),
+      ["inputSchema"],
+    ],
+    [
+      definition({ ...base, n: { type: "integer", minimum: 1 } }),
+      definition({
+        ...updated,
+        n: { type: "integer", minimum: 1, exclusiveMinimum: false },
+      }),
+      ["inputSchema"],
+    ],
+  ];
+  for (const [before, after, changedFields] of cases) {
+    const itemNotice = { ...(await notice(before, after)), changedFields };
+    const section = await noticeCombinedInputEditsSection(
+      itemNotice,
+      before,
+      after,
+    );
+    assert.match(text(section), /count: minimum 1/);
+    assert.match(text(section), /Added choices: "b"/);
+    assert.match(
+      text(section),
+      new RegExp(`Changed fields: ${changedFields.join(", ")}\\.`),
+    );
+  }
 });
