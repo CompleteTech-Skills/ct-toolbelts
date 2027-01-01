@@ -182,6 +182,22 @@ test("reload origin stays correct when a reader resumes in a later item lifetime
     root,
     `${createHash("sha256").update(sessionId).digest("hex")}.jsonl`,
   );
+  const persistedBeforeRejectedInput = await readFile(persistedPath, "utf8");
+  const eventsBeforeRejectedInput = writer.list();
+  await assert.rejects(
+    writer.record({
+      type: "use",
+      item: skill,
+      conversation: conversationMarker,
+    }),
+    TypeError,
+  );
+  assert.deepEqual(writer.list(), eventsBeforeRejectedInput);
+  assert.equal(
+    await readFile(persistedPath, "utf8"),
+    persistedBeforeRejectedInput,
+  );
+
   const persisted = await readFile(persistedPath, "utf8");
   assert.equal(persisted.includes(conversationMarker), false);
   const records = persisted
