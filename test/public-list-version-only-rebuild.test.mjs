@@ -178,7 +178,10 @@ async function runVersionOnlyRebuildCheck({
   assert.equal(isListCurrent(rebuilt.text, secondRebuild.text), true);
 
   // Reversing the input order produces the exact same bytes.
-  const reversedRebuild = buildBeltList([...rebuiltFiles].reverse());
+  const oppositeOrderFiles = reverseAfterRebuild
+    ? rebuiltFiles
+    : [...rebuiltFiles].reverse();
+  const reversedRebuild = buildBeltList(oppositeOrderFiles);
   assert.equal(reversedRebuild.ok, true);
   assert.equal(reversedRebuild.text, rebuilt.text);
   assert.equal(isListCurrent(rebuilt.text, reversedRebuild.text), true);
