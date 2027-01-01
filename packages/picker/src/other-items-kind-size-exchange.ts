@@ -46,7 +46,19 @@ const CONTEXT_NOTE =
   "These items are not loaded by Tool Belts. They use context too, do not change the load score, and Tool Belts cannot unload them.";
 
 function formatSigned(value: number): string {
-  return value > 0 ? `+${value}` : String(value);
+  const normalized = normalizeEstimate(value);
+  return normalized > 0 ? `+${normalized}` : String(normalized);
+}
+
+function normalizeEstimate(value: number): number {
+  return value === 0 ? 0 : Number(value.toPrecision(12));
+}
+
+function estimateDelta(before: number, after: number): number {
+  const delta = after - before;
+  const roundoff =
+    Number.EPSILON * Math.max(1, Math.abs(before), Math.abs(after)) * 8;
+  return Math.abs(delta) <= roundoff ? 0 : normalizeEstimate(delta);
 }
 
 function formatItemCount(count: number): string {
@@ -75,6 +87,31 @@ function summarizeByKind(items: readonly OtherItem[]): {
   };
 }
 
+function matchedKindDeltas(
+  before: readonly OtherItem[],
+  after: readonly OtherItem[],
+): { skills: number; tools: number } {
+  const afterByIdentity = new Map<string, OtherItem[]>();
+  for (const item of after) {
+    const key = JSON.stringify([item.kind, item.name]);
+    const matches = afterByIdentity.get(key) ?? [];
+    matches.push(item);
+    afterByIdentity.set(key, matches);
+  }
+
+  let skills = 0;
+  let tools = 0;
+  for (const item of before) {
+    const matches = afterByIdentity.get(JSON.stringify([item.kind, item.name]));
+    const match = matches?.shift();
+    if (item.tokens === null || match?.tokens == null) continue;
+    const delta = match.tokens - item.tokens;
+    if (item.kind === "skill") skills += delta;
+    else tools += delta;
+  }
+  return { skills: normalizeEstimate(skills), tools: normalizeEstimate(tools) };
+}
+
 function compareSummary(
   before: OtherItemsSummary,
   after: OtherItemsSummary,
@@ -83,7 +120,7 @@ function compareSummary(
     before,
     after,
     countDelta: after.count - before.count,
-    knownTokensDelta: after.knownTokens - before.knownTokens,
+    knownTokensDelta: estimateDelta(before.knownTokens, after.knownTokens),
     unknownSizesDelta: after.unknownSizes - before.unknownSizes,
     coverage:
       before.unknownSizes > 0 || after.unknownSizes > 0
@@ -205,12 +242,25 @@ export function compareOtherItemsKindSizeExchange(
   const skills = compareSummary(before.skills, after.skills);
   const tools = compareSummary(before.tools, after.tools);
   const total = compareSummary(before.total, after.total);
+  const matchedDeltas = matchedKindDeltas(
+    previousFiltered.items,
+    currentFiltered.items,
+  );
   const coverage: "complete" | "incomplete" =
     total.coverage === "incomplete" ? "incomplete" : "complete";
+  const matchedNetDelta = matchedDeltas.skills + matchedDeltas.tools;
+  const matchedScale =
+    Math.abs(matchedDeltas.skills) + Math.abs(matchedDeltas.tools);
   const exchanged =
     total.knownTokensDelta === 0 &&
-    skills.knownTokensDelta !== 0 &&
-    skills.knownTokensDelta === -tools.knownTokensDelta;
+    matchedScale > 0 &&
+    Math.abs(matchedNetDelta) <=
+      Number.EPSILON * Math.max(1, matchedScale) * 8 &&
+    matchedDeltas.skills !== 0 &&
+    matchedDeltas.tools !== 0 &&
+    Math.sign(matchedDeltas.skills) !== Math.sign(matchedDeltas.tools) &&
+    skills.knownTokensDelta === matchedDeltas.skills &&
+    tools.knownTokensDelta === matchedDeltas.tools;
 
   return {
     status: "available",

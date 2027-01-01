@@ -130,6 +130,77 @@ test("explains equal totals with opposite changes between skills and tools", () 
   assert.deepEqual(sharedSnapshot.warning, warning);
 });
 
+test("does not describe replacing unrelated items as a size exchange", () => {
+  const snap = snapshot([]);
+  const previous = {
+    snapshot: snap,
+    report: {
+      supported: true,
+      items: [
+        { kind: "skill", name: "old-skill", tokens: 300 },
+        { kind: "tool", name: "kept-tool", tokens: 100 },
+      ],
+    },
+  };
+  const current = {
+    snapshot: snap,
+    report: {
+      supported: true,
+      items: [
+        { kind: "tool", name: "kept-tool", tokens: 100 },
+        { kind: "tool", name: "new-tool", tokens: 300 },
+      ],
+    },
+  };
+
+  const result = compareOtherItemsKindSizeExchange(previous, current);
+  assert.equal(result.status, "available");
+  assert.equal(result.total.knownTokensDelta, 0);
+  assert.equal(result.exchanged, false);
+  assert.doesNotMatch(result.summaryText, /shifted from/);
+  assert.match(result.summaryText, /changed by 0 tokens/);
+});
+
+test("recognizes fractional exchanges and normalizes floating point residuals", () => {
+  const snap = snapshot([]);
+  const previous = {
+    snapshot: snap,
+    report: {
+      supported: true,
+      items: [
+        { kind: "skill", name: "fractional-skill", tokens: 100.1 },
+        { kind: "tool", name: "fractional-tool", tokens: 200.2 },
+      ],
+    },
+  };
+  const current = {
+    snapshot: snap,
+    report: {
+      supported: true,
+      items: [
+        { kind: "skill", name: "fractional-skill", tokens: 100.2 },
+        { kind: "tool", name: "fractional-tool", tokens: 200.1 },
+      ],
+    },
+  };
+
+  const result = compareOtherItemsKindSizeExchange(previous, current);
+  assert.equal(result.status, "available");
+  assert.equal(result.exchanged, true);
+  assert.equal(result.total.knownTokensDelta, 0);
+  assert.equal(result.skills.knownTokensDelta, 0.1);
+  assert.equal(result.tools.knownTokensDelta, -0.1);
+  const html = renderNodes([
+    otherItemsKindSizeExchangeSection(previous, current),
+  ]);
+  assert.match(
+    html,
+    /while 0\.1 tokens \(estimate\) shifted from tools to skills/,
+  );
+  assert.match(html, /size \+0\.1 tokens/);
+  assert.match(html, /size -0\.1 tokens/);
+});
+
 test("marks coverage incomplete when one reported item has a missing size", () => {
   const snap = snapshot([]);
   const previous = {
@@ -252,7 +323,7 @@ test("applies loaded-item exclusion separately to each snapshot when a same-name
 
   const result = compareOtherItemsKindSizeExchange(previous, current);
   assert.equal(result.status, "available");
-  assert.equal(result.exchanged, true);
+  assert.equal(result.exchanged, false);
   assert.equal(result.coverage, "complete");
   assert.deepEqual(result.skills, {
     before: { count: 1, knownTokens: 150, unknownSizes: 0 },
@@ -293,6 +364,7 @@ test("applies loaded-item exclusion separately to each snapshot when a same-name
     html,
     /Total: 2 items, about 250 tokens to 1 item, about 250 tokens/,
   );
+  assert.doesNotMatch(html, /shifted from/);
   assert.doesNotMatch(html, /<(form|button|input)\b/i);
 });
 
