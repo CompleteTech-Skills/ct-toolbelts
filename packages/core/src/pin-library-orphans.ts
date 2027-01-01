@@ -57,11 +57,10 @@ function normalizeProject(project: string | null): string | null {
   return resolve(project);
 }
 
-function sameProject(a: string | null, b: string | null): boolean {
-  if (a === null || b === null) return a === b;
-  return process.platform === "win32"
-    ? a.toLowerCase() === b.toLowerCase()
-    : a === b;
+function projectKey(project: string | null): string | null {
+  return project !== null && process.platform === "win32"
+    ? project.toLowerCase()
+    : project;
 }
 
 function compareScopes(a: PinLibraryScope, b: PinLibraryScope): number {
@@ -87,18 +86,27 @@ function groupScopesByBelt(
   pins: readonly SavedPin[],
 ): Map<string, PinLibraryScope[]> {
   const grouped = new Map<string, PinLibraryScope[]>();
+  const seenProjects = new Map<string, Map<PinAgent, Set<string | null>>>();
   for (const pin of pins) {
     const project = normalizeProject(pin.project);
-    const scopes = grouped.get(pin.belt) ?? [];
-    if (
-      !scopes.some(
-        (scope) =>
-          scope.agent === pin.agent && sameProject(scope.project, project),
-      )
-    ) {
-      scopes.push({ agent: pin.agent, project });
+    const { belt, agent } = pin;
+    let byAgent = seenProjects.get(belt);
+    if (!byAgent) {
+      byAgent = new Map();
+      seenProjects.set(belt, byAgent);
     }
-    grouped.set(pin.belt, scopes);
+    let projects = byAgent.get(agent);
+    if (!projects) {
+      projects = new Set();
+      byAgent.set(agent, projects);
+    }
+    const key = projectKey(project);
+    if (projects.has(key)) continue;
+    projects.add(key);
+
+    const scopes = grouped.get(belt) ?? [];
+    scopes.push({ agent, project });
+    grouped.set(belt, scopes);
   }
   for (const scopes of grouped.values()) {
     scopes.sort(compareScopes);
