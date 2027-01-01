@@ -96,6 +96,7 @@ export type ExportPortabilityReview = {
   readonly entryName: string;
   readonly entryVersion: string;
   readonly entryRevision: string;
+  readonly entryLicense: string | null;
   readonly skills: readonly ReviewedSkillEntry[];
   readonly servers: readonly ReviewedServerEntry[];
   readonly privateSkills: readonly ReviewedSkillEntry[];
@@ -114,6 +115,7 @@ export type ExportPortabilityCancelledReview = {
   readonly entryName: string;
   readonly entryVersion: string;
   readonly entryRevision: string;
+  readonly entryLicense: string | null;
   readonly skills: readonly [];
   readonly servers: readonly [];
   readonly privateSkills: readonly [];
@@ -235,15 +237,21 @@ export function computeExportEntryRevision(
       format_version: entry.belt.format_version,
       name: entry.belt.name,
       version: entry.belt.version,
+      license: hasNonBlankText(entry.belt.license) ? entry.belt.license : null,
       items: entry.belt.items.map(canonicalItemPayload),
     },
   };
   return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
 }
 
+function declaredLicense(license: string | undefined): string | null {
+  return hasNonBlankText(license) ? license : null;
+}
+
 function makeCancelledReview(
   entry: Pick<SelectedLibraryEntry, "id" | "origin" | "name" | "version">,
   entryRevision: string,
+  entryLicense: string | null,
 ): ExportPortabilityCancelledReview {
   return Object.freeze({
     status: "cancelled",
@@ -253,6 +261,7 @@ function makeCancelledReview(
     entryName: entry.name,
     entryVersion: entry.version,
     entryRevision,
+    entryLicense,
     skills: Object.freeze([] as const),
     servers: Object.freeze([] as const),
     privateSkills: Object.freeze([] as const),
@@ -284,9 +293,10 @@ export function reviewExportPortability(
 ): ExportPortabilityPreflightResult {
   const { entry, repositoryVisibility, signal } = request;
   const entryRevision = computeExportEntryRevision(entry);
+  const entryLicense = declaredLicense(entry.belt.license);
 
   if (signal?.aborted) {
-    return makeCancelledReview(entry, entryRevision);
+    return makeCancelledReview(entry, entryRevision, entryLicense);
   }
 
   const skills: ReviewedSkillEntry[] = [];
@@ -382,6 +392,7 @@ export function reviewExportPortability(
     entryName: entry.name,
     entryVersion: entry.version,
     entryRevision,
+    entryLicense,
     skills: Object.freeze(skills),
     servers: Object.freeze(servers),
     privateSkills: Object.freeze(privateSkills),
@@ -407,6 +418,7 @@ export function cancelExportPortabilityReview(
       version: review.entryVersion,
     },
     review.entryRevision,
+    review.entryLicense,
   );
 }
 
