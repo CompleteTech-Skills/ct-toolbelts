@@ -2,20 +2,50 @@
 
 A belt file is UTF-8 YAML 1.2 that holds one mapping. JSON works too, because JSON is valid YAML. Parse the file into plain data, then validate that data against the [Draft 2020-12 schema](../packages/core/src/belt.schema.json). The [README example](../README.md#a-belt-file) uses placeholders for the commit ID and tool fingerprints. Replace them before validation. Computing fingerprints from canonical tool definitions is a separate step.
 
+The reader accepts a restricted YAML subset. In particular, it rejects block scalars and quoted scalars that span physical lines. A literal block (`|`) keeps line breaks, while a folded block (`>`) normally turns line breaks between nonempty lines into spaces; neither form is accepted in a belt. These descriptions are rejected:
+
+```yaml
+description: |
+  Build a small site.
+  Verify the release.
+```
+
+```yaml
+description: >
+  Build a small site
+  and verify the release.
+```
+
+For a folded description, write the intended text on one quoted line:
+
+```yaml
+description: "Build a small site and verify the release."
+```
+
+When the description needs actual line breaks, use JSON string escapes. JSON is accepted as YAML, and `\n` is decoded as a line break in the description value:
+
+```json
+{
+  "description": "Build a small site.\nVerify the release."
+}
+```
+
+The description schema allows 1–500 characters, including decoded line breaks. The same scalar rules apply to other fields; JSON escapes are useful only where the field's schema permits the decoded value.
+
 ## Versions and fields
 
 `format_version` is required and currently `1`. It tells a reader how to interpret the file. `version` is required SemVer for the belt itself and changes when the belt's contents or intent change. They are independent.
 
-| Field | Required? | Meaning and limits |
-|---|---|---|
-| `format_version` | Yes | Integer `1`; file format version. |
-| `name` | Yes | 1–64 ASCII characters; starts with a letter or digit, then letters, digits, `.`, `_` or `-`. |
-| `version` | Yes | Belt SemVer, up to 64 characters. |
-| `description` | No | 1–500 characters when present. |
-| `license` | No | 1–128 characters when present; use an SPDX identifier where possible. |
-| `tasks` | No | Up to 20 distinct task labels, each 1–120 characters. |
-| `category` | No | One category label, 1–64 characters. |
-| `items` | Yes | 1–50 skill or tool-server entries. |
+| Field            | Required? | Meaning and limits                                                                           |
+| ---------------- | --------- | -------------------------------------------------------------------------------------------- |
+| `format_version` | Yes       | Integer `1`; file format version.                                                            |
+| `name`           | Yes       | 1–64 ASCII characters; starts with a letter or digit, then letters, digits, `.`, `_` or `-`. |
+| `version`        | Yes       | Belt SemVer, up to 64 characters.                                                            |
+| `description`    | No        | 1–500 characters when present.                                                               |
+| `license`        | No        | 1–128 characters when present; use an SPDX identifier where possible.                        |
+| `tasks`          | No        | Up to 20 distinct task labels, each 1–120 characters.                                        |
+| `category`       | No        | One category label, 1–64 characters.                                                         |
+| `items`          | Yes       | 1–50 skill or tool-server entries.                                                           |
 
 The example includes both item kinds, discovery sources, tasks, category, and license. It is written as JSON to show the parsed data:
 
@@ -42,8 +72,14 @@ The example includes both item kinds, discovery sources, tasks, category, and li
       "server": "site-tools",
       "package": "npm:@example-org/site-tools@1.4.2",
       "tools": [
-        { "name": "create_page", "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
-        { "name": "check_page", "fingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+        {
+          "name": "create_page",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "name": "check_page",
+          "fingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
       ]
     },
     {
@@ -51,7 +87,10 @@ The example includes both item kinds, discovery sources, tasks, category, and li
       "server": "team-preview",
       "url": "https://mcp.example.org/team-preview",
       "tools": [
-        { "name": "preview_site", "fingerprint": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" }
+        {
+          "name": "preview_site",
+          "fingerprint": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
       ]
     }
   ]
@@ -111,17 +150,17 @@ The schema rejects identical entries in `items` and in each server's `tools`, ev
 
 These fragments show why the corresponding entries are rejected:
 
-| Invalid value | Reason |
-|---|---|
-| `"commit": "0123456789abcdef"` | Abbreviated commit; a full 40- or 64-character id is required. |
-| `"package": "npm:site-tools@latest"` | Floating package version; an exact version is required. |
-| `{"package":"npm:site-tools@1.2.3","url":"https://mcp.example.org"}` | Conflicting origins; exactly one origin may be present. |
-| `{"code_mode":true}` at belt level | Unknown field; a belt cannot switch on code mode or a decision model. |
-| belt, skill or server name with 65 characters | Exceeds the 64-character name limit. |
-| tool name with 129 characters | Exceeds the 128-character MCP tool name limit. |
-| description with 501 characters | Exceeds the 500-character description limit. |
-| 51 entries in `items` | Exceeds the 50-item limit. |
-| 50 distinct entries in `items` | Valid boundary; the maximum is inclusive. |
+| Invalid value                                                        | Reason                                                                |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `"commit": "0123456789abcdef"`                                       | Abbreviated commit; a full 40- or 64-character id is required.        |
+| `"package": "npm:site-tools@latest"`                                 | Floating package version; an exact version is required.               |
+| `{"package":"npm:site-tools@1.2.3","url":"https://mcp.example.org"}` | Conflicting origins; exactly one origin may be present.               |
+| `{"code_mode":true}` at belt level                                   | Unknown field; a belt cannot switch on code mode or a decision model. |
+| belt, skill or server name with 65 characters                        | Exceeds the 64-character name limit.                                  |
+| tool name with 129 characters                                        | Exceeds the 128-character MCP tool name limit.                        |
+| description with 501 characters                                      | Exceeds the 500-character description limit.                          |
+| 51 entries in `items`                                                | Exceeds the 50-item limit.                                            |
+| 50 distinct entries in `items`                                       | Valid boundary; the maximum is inclusive.                             |
 
 ## Testing the schema
 

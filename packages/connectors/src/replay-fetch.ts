@@ -11,6 +11,33 @@ function canonicalUrl(input: string): string {
   return url.href;
 }
 
+function snapshotValue(
+  value: unknown,
+  seen = new Map<object, unknown>(),
+): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const existing = seen.get(value);
+  if (existing !== undefined) return existing;
+  const snapshot: unknown[] | Record<string, unknown> = Array.isArray(value)
+    ? new Array<unknown>(value.length)
+    : {};
+  seen.set(value, snapshot);
+  for (const [key, child] of Object.entries(value)) {
+    if (Array.isArray(snapshot)) {
+      const index = Number(key);
+      if (
+        Number.isInteger(index) &&
+        index >= 0 &&
+        index < snapshot.length &&
+        String(index) === key
+      ) {
+        snapshot[index] = snapshotValue(child, seen);
+      }
+    } else snapshot[key] = snapshotValue(child, seen);
+  }
+  return snapshot;
+}
+
 // Fixtures describe authentication by state only; they never contain credentials.
 function matchesRequestHeaders(
   request: Record<string, unknown>,
@@ -76,14 +103,42 @@ export function createReplayFetch(
     throw new RangeError("Unknown replay mode.");
   }
   const sequential = options?.mode === "sequential";
-  const exchanges =
+  const sourceExchanges =
     typeof saved === "object" &&
     saved !== null &&
     "exchanges" in saved &&
     Array.isArray(saved.exchanges)
       ? saved.exchanges
       : [];
+  const exchanges = snapshotValue(sourceExchanges) as unknown[];
   const consumed = new Set<number>();
+  const indexes = new Map<string, number[]>();
+  exchanges.forEach((candidate, index) => {
+    if (
+      typeof candidate !== "object" ||
+      candidate === null ||
+      !("request" in candidate) ||
+      !("response" in candidate)
+    )
+      return;
+    const request = candidate.request;
+    if (
+      typeof request !== "object" ||
+      request === null ||
+      !("method" in request) ||
+      !("url" in request) ||
+      request.method !== "GET"
+    )
+      return;
+    try {
+      const key = canonicalUrl(String(request.url));
+      const bucket = indexes.get(key);
+      if (bucket) bucket.push(index);
+      else indexes.set(key, [index]);
+    } catch {
+      // Invalid fixture URLs remain in exchanges for completion accounting.
+    }
+  });
   const fetch: ReplayFetch = async (url, init) => {
     if (init.method !== "GET")
       throw new UnexpectedRequestError("Replay only accepts GET requests.");
@@ -93,33 +148,17 @@ export function createReplayFetch(
     } catch {
       throw new UnexpectedRequestError("Replay request URL is invalid.");
     }
-    const matchIndex = exchanges.findIndex((candidate, index) => {
+    const bucket = indexes.get(requested) ?? [];
+    const matchOffset = bucket.findIndex((index) => {
       if (sequential && consumed.has(index)) return false;
-      if (
-        typeof candidate !== "object" ||
-        candidate === null ||
-        !("request" in candidate) ||
-        !("response" in candidate)
-      )
-        return false;
+      const candidate = exchanges[index] as Record<string, unknown>;
       const request = candidate.request;
-      if (
-        typeof request !== "object" ||
-        request === null ||
-        !("method" in request) ||
-        !("url" in request)
-      )
-        return false;
-      try {
-        return (
-          request.method === "GET" &&
-          canonicalUrl(String(request.url)) === requested &&
-          matchesRequestHeaders(request, init.headers)
-        );
-      } catch {
-        return false;
-      }
+      return matchesRequestHeaders(
+        request as Record<string, unknown>,
+        init.headers,
+      );
     });
+    const matchIndex = matchOffset === -1 ? -1 : bucket[matchOffset]!;
     const exchange = matchIndex === -1 ? undefined : exchanges[matchIndex];
     if (
       !exchange ||
@@ -140,13 +179,22 @@ export function createReplayFetch(
         "Saved exchange has an invalid response.",
       );
     }
+    const responseRecord = response as Record<string, unknown>;
+    const hasBody = Object.hasOwn(responseRecord, "body");
+    const hasRawText = Object.hasOwn(responseRecord, "rawText");
+    if (hasRawText && (hasBody || typeof responseRecord.rawText !== "string")) {
+      throw new UnexpectedRequestError(
+        "Saved exchange has an invalid response text representation.",
+      );
+    }
     if (sequential) consumed.add(matchIndex);
     const headers =
-      typeof response.headers === "object" && response.headers !== null
-        ? response.headers
+      typeof responseRecord.headers === "object" &&
+      responseRecord.headers !== null
+        ? responseRecord.headers
         : {};
     return {
-      status: Number(response.status),
+      status: Number(responseRecord.status),
       headers: {
         get: (name) => {
           const match = Object.entries(headers).find(
@@ -156,16 +204,22 @@ export function createReplayFetch(
         },
       },
       text: async () =>
-        "body" in response ? JSON.stringify(response.body) : "",
+        hasRawText
+          ? (responseRecord.rawText as string)
+          : hasBody
+            ? JSON.stringify(responseRecord.body)
+            : "",
     };
   };
   if (sequential && options?.trackCompletion === true) {
+    // Absent exchanges (sparse holes) are skipped by flatMap; only present
+    // exchanges are tracked, at their original one-based fixture positions.
     const remainingPositions = () =>
       exchanges.flatMap((_exchange, index) =>
         consumed.has(index) ? [] : [index + 1],
       );
     Object.defineProperties(fetch, {
-      remainingCount: { get: () => exchanges.length - consumed.size },
+      remainingCount: { get: () => remainingPositions().length },
       remainingPositions: { get: remainingPositions },
       assertComplete: {
         value: () => {

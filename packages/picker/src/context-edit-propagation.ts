@@ -129,7 +129,7 @@ function buildResult(
  * existing `UsageContextState` via `updateUsageContextSetting`.
  *
  * Refuses to apply changes when the agent and model do not match exactly, when
- * the prompt has a problem or is still open, or when reported capacity takes
+ * the prompt is cancelled, invalid or still open, or when reported capacity takes
  * precedence over fallback user settings. Existing item observations and
  * measurement-time resident costs are preserved.
  */
@@ -151,7 +151,7 @@ export function applyContextPromptEdit(
     return buildResult(prompt, state, false, prompt.problem);
   }
 
-  if (prompt.view !== null) {
+  if (prompt.cancelled || prompt.view !== null) {
     return buildResult(prompt, state, false, null);
   }
 

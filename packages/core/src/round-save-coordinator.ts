@@ -15,7 +15,18 @@ export type SessionEventStore = {
 export type SaveQuestionPresenter = (
   question: SaveQuestion,
   eligibleItems: readonly ItemRef[],
-) => unknown | Promise<unknown>;
+) =>
+  | unknown
+  | SaveQuestionPresentationFailure
+  | Promise<unknown | SaveQuestionPresentationFailure>;
+
+/** Return this only when the presenter knows the question was never displayed. */
+export const SAVE_QUESTION_NOT_DISPLAYED = Object.freeze({
+  status: "not-displayed",
+} as const);
+
+export type SaveQuestionPresentationFailure =
+  typeof SAVE_QUESTION_NOT_DISPLAYED;
 
 export type SaveAnswerHandler = (
   question: SaveQuestion,
@@ -24,6 +35,7 @@ export type SaveAnswerHandler = (
 
 export type RoundSaveOutcome =
   | { status: "skipped"; reason: SaveReason }
+  | { status: "not-displayed"; items: ItemRef[] }
   | { status: "presented"; items: ItemRef[]; optedOut: boolean };
 
 export type RoundSaveCoordinatorOptions = {
@@ -46,6 +58,16 @@ export type RoundSaveCoordinator = SessionEventStore & {
 
 function refKey(ref: ItemRef): string {
   return `${ref.kind}\0${ref.id}`;
+}
+
+function sameRefSet(a: readonly ItemRef[], b: readonly ItemRef[]): boolean {
+  const left = new Set(a.map(refKey));
+  const right = new Set(b.map(refKey));
+  if (left.size !== right.size) return false;
+  for (const key of left) {
+    if (!right.has(key)) return false;
+  }
+  return true;
 }
 
 function isExplicitOptOut(answer: unknown): boolean {
@@ -91,6 +113,8 @@ export function createRoundSaveCoordinator(
   }
 
   let checkQueue: Promise<void> = Promise.resolve();
+  let pendingPresentation:
+    { question: SaveQuestion; items: ItemRef[] } | undefined;
 
   async function evaluate(): Promise<RoundSaveOutcome> {
     const events = options.events.list();
@@ -104,45 +128,126 @@ export function createRoundSaveCoordinator(
         : {}),
     });
 
-    if (!decision.ask) {
+    const retryPending =
+      pendingPresentation !== undefined &&
+      (decision.ask || decision.reason === "already-asked") &&
+      sameRefSet(decision.items, pendingPresentation.items);
+    if (!decision.ask && !retryPending) {
+      if (decision.reason !== "memory-unreadable") {
+        pendingPresentation = undefined;
+      }
       return { status: "skipped", reason: decision.reason };
     }
 
     const available = await options.candidates();
     const matched = matchCandidates(decision.items, available);
-    if (matched.length < 2) {
+    if (matched.length < 2 || matched.length !== decision.items.length) {
       return { status: "skipped", reason: "too-few" };
     }
 
-    const eligibleItems = decision.items.map((item) => ({
-      kind: item.kind,
-      id: item.id,
-    }));
+    const takenNames = options.takenNames ? await options.takenNames() : [];
+    const job = options.job ? await options.job() : undefined;
 
-    // Claim the set under the memory lock before presenting so a dismissed,
-    // interrupted, or concurrent session cannot re-prompt it.
+    // Recheck eligibility against current belt membership before claiming.
+    // A belt arriving or changing while preparation was pending can cover
+    // previously individual items or alter the remaining eligible set.
+    const currentBeltItems = await options.beltItems();
+    let currentDecision = decision;
+    let currentMatched = matched;
+    if (!sameRefSet(beltItems, currentBeltItems)) {
+      currentDecision = await options.memory.shouldAsk({
+        project: options.project,
+        events,
+        beltItems: currentBeltItems,
+        ...(options.afterRounds !== undefined
+          ? { afterRounds: options.afterRounds }
+          : {}),
+      });
+      if (!currentDecision.ask) {
+        return { status: "skipped", reason: currentDecision.reason };
+      }
+      const refreshedCandidates = await options.candidates();
+      currentMatched = matchCandidates(
+        currentDecision.items,
+        refreshedCandidates,
+      );
+      if (
+        currentMatched.length < 2 ||
+        currentMatched.length !== currentDecision.items.length
+      ) {
+        return { status: "skipped", reason: "too-few" };
+      }
+    }
+
+    const eligibleItems = currentMatched.map((candidate) => candidate.ref);
+
+    let retrySameQuestion =
+      pendingPresentation !== undefined &&
+      currentDecision.reason === "already-asked" &&
+      sameRefSet(eligibleItems, pendingPresentation.items);
+    if (retrySameQuestion) {
+      const retryDecision = await options.memory.shouldAsk({
+        project: options.project,
+        events,
+        beltItems: currentBeltItems,
+        ...(options.afterRounds !== undefined
+          ? { afterRounds: options.afterRounds }
+          : {}),
+      });
+      if (
+        retryDecision.reason === "opted-out" ||
+        retryDecision.reason === "memory-unreadable"
+      ) {
+        return { status: "skipped", reason: retryDecision.reason };
+      }
+      if (retryDecision.reason === "ask") {
+        retrySameQuestion = false;
+      } else if (retryDecision.reason !== "already-asked") {
+        return { status: "skipped", reason: retryDecision.reason };
+      }
+    }
+    const question =
+      retrySameQuestion && pendingPresentation
+        ? pendingPresentation.question
+        : buildSaveQuestion({
+            candidates: currentMatched,
+            events,
+            takenNames,
+            ...(job !== undefined ? { job } : {}),
+          });
+    const previousPending = pendingPresentation;
+    pendingPresentation = undefined;
+
+    // Claim only after preparation succeeds. A failed lookup must leave this
+    // eligible set available for a retry.
     if (options.memory.claimAsk) {
       const claim = await options.memory.claimAsk(
         options.project,
         eligibleItems,
       );
-      if (!claim.claimed) {
+      if (
+        !claim.claimed &&
+        !(retrySameQuestion && claim.reason === "already-asked")
+      ) {
+        if (
+          claim.reason === "memory-unreadable" &&
+          previousPending !== undefined &&
+          sameRefSet(previousPending.items, eligibleItems)
+        ) {
+          pendingPresentation = previousPending;
+        }
         return { status: "skipped", reason: claim.reason };
       }
-    } else {
+    } else if (!retrySameQuestion) {
       await options.memory.markAsked(options.project, eligibleItems);
     }
 
-    const takenNames = options.takenNames ? await options.takenNames() : [];
-    const job = options.job ? await options.job() : undefined;
-    const question = buildSaveQuestion({
-      candidates: matched,
-      events,
-      takenNames,
-      ...(job !== undefined ? { job } : {}),
-    });
-
     const answer = await options.present(question, eligibleItems);
+    if (answer === SAVE_QUESTION_NOT_DISPLAYED) {
+      pendingPresentation = { question, items: eligibleItems };
+      return { status: "not-displayed", items: eligibleItems };
+    }
+    pendingPresentation = undefined;
     const optedOut = isExplicitOptOut(answer);
     if (optedOut) {
       await options.memory.optOut(options.project);

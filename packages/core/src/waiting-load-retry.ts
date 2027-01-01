@@ -69,7 +69,11 @@ export function planWaitingLoadRetry(
       waitingRequest: pending,
       whatWasLeftOut:
         plan.status === "go-ahead"
-          ? whatWasLeftOut(plan.score, plan.leftOut)
+          ? whatWasLeftOut(
+              plan.score,
+              plan.leftOut,
+              context.settings?.strongWarning,
+            )
           : "",
     };
   }

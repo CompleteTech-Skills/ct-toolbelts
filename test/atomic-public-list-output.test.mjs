@@ -20,6 +20,7 @@ const SAMPLE_BELT = [
   "format_version: 1",
   "name: alpha",
   "version: 1.0.0",
+  "license: CC-BY-4.0",
   "items:",
   "  - kind: skill",
   "    name: site-review",

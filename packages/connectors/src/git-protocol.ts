@@ -240,6 +240,10 @@ function rateLimitError(response: FetchResponseLike): GitHubSnapshotError {
   );
 }
 
+function cloneHead(head: GitHead): GitHead {
+  return { commit: head.commit, branch: head.branch };
+}
+
 export function createHeadReader(o: {
   fetch: FetchLike;
   now(): number;
@@ -277,9 +281,9 @@ export function createHeadReader(o: {
     const [, owner, repository] = match;
     const key = `${owner!.toLowerCase()}/${repository!.toLowerCase()}`;
     const cached = cache.get(key);
-    if (cached && o.now() < cached.expiresAt) return cached.value;
+    if (cached && o.now() < cached.expiresAt) return cloneHead(cached.value);
     const inflight = pending.get(key);
-    if (inflight) return inflight;
+    if (inflight) return cloneHead(await inflight);
 
     const task = (async () => {
       const controller = new AbortController();
@@ -323,7 +327,10 @@ export function createHeadReader(o: {
         const bytes = await readBoundedBody(response, MAX_LS_REFS_BYTES);
         const head = parseHeadResponse(bytes);
         if (keepMs > 0)
-          cache.set(key, { value: head, expiresAt: o.now() + keepMs });
+          cache.set(key, {
+            value: cloneHead(head),
+            expiresAt: o.now() + keepMs,
+          });
         return head;
       } catch (error) {
         if (error instanceof GitHubSnapshotError) throw error;
@@ -340,7 +347,7 @@ export function createHeadReader(o: {
 
     pending.set(key, task);
     try {
-      return await task;
+      return cloneHead(await task);
     } finally {
       pending.delete(key);
     }

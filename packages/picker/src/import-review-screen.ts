@@ -10,6 +10,7 @@ import {
   type PickerView,
   type ViewNode,
 } from "./picker-view.ts";
+import { importDiscoveryReview } from "./import-discovery-review.ts";
 
 export const IMPORT_REVIEW_CONTINUE_ACTION = "import-review-continue";
 export const IMPORT_REVIEW_CANCEL_ACTION = "import-review-cancel";
@@ -78,11 +79,79 @@ function resolvePreviewId(
   return importPreviewBinding(preview);
 }
 
+type ImportInventoryCounts = {
+  skills: number;
+  servers: number;
+  tools: number;
+};
+
+function countImportInventory(
+  belt: ImportPreviewResult["belt"],
+): ImportInventoryCounts {
+  let skills = 0;
+  let servers = 0;
+  let tools = 0;
+  for (const item of belt.items) {
+    if (item.kind === "skill") {
+      skills += 1;
+    } else {
+      servers += 1;
+      tools += item.tools.length;
+    }
+  }
+  return { skills, servers, tools };
+}
+
+function pluralize(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
 function formatAddress(address: string | null): string {
   if (address === null || address.trim().length === 0) {
     return "Address not provided";
   }
   return cleanText(address);
+}
+
+function descriptionNode(description: string): ViewNode {
+  const lines = description.split(/\r\n|\r|\n/u);
+  const children: ViewNode[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (index > 0) children.push(el("br", {}));
+    children.push(cleanText(line));
+  }
+  return el("dd", {}, ...children);
+}
+
+function metadataValue(value: string | undefined): string {
+  return value === undefined || value.trim().length === 0
+    ? "Not provided."
+    : cleanText(value);
+}
+
+function renderBeltDetails(result: ImportPreviewResult): ViewNode {
+  const tasks = result.belt.tasks;
+  return el(
+    "section",
+    {},
+    el("h3", {}, "Belt details"),
+    el(
+      "dl",
+      {},
+      el("dt", {}, "Belt license"),
+      el("dd", {}, metadataValue(result.belt.license)),
+      el("dt", {}, "Tasks"),
+      tasks === undefined || tasks.length === 0
+        ? el("dd", {}, "Not provided.")
+        : el(
+            "dd",
+            {},
+            el("ul", {}, ...tasks.map((task) => el("li", {}, cleanText(task)))),
+          ),
+      el("dt", {}, "Category"),
+      el("dd", {}, metadataValue(result.belt.category)),
+    ),
+  );
 }
 
 function renderRow(row: ImportRow): ViewNode {
@@ -224,11 +293,14 @@ export function importReviewView(
   const name = cleanText(result.belt.name);
   const version = cleanText(result.belt.version);
   const description =
-    result.description !== null && result.description.trim().length > 0
-      ? cleanText(result.description)
-      : "No description provided.";
+    result.belt.description !== undefined &&
+    result.belt.description.trim().length > 0
+      ? result.belt.description
+      : null;
   const previewId = resolvePreviewId(result, options);
   const rowCount = result.rows.length;
+  const inventory = countImportInventory(result.belt);
+  const inventorySummary = `${pluralize(inventory.skills, "skill", "skills")}, ${pluralize(inventory.servers, "server", "servers")}, and ${pluralize(inventory.tools, "named tool", "named tools")}`;
 
   body.push(
     el("h2", {}, name),
@@ -238,7 +310,26 @@ export function importReviewView(
       el("dt", {}, "Version"),
       el("dd", {}, version),
       el("dt", {}, "Description"),
-      el("dd", {}, description),
+      description === null
+        ? el("dd", {}, "No description provided.")
+        : descriptionNode(description),
+    ),
+    renderBeltDetails(result),
+    el(
+      "section",
+      { "aria-label": "Preview summary" },
+      el("h3", {}, "Review summary"),
+      el(
+        "dl",
+        {},
+        el("dt", {}, "Skills"),
+        el("dd", {}, String(inventory.skills)),
+        el("dt", {}, "Servers"),
+        el("dd", {}, String(inventory.servers)),
+        el("dt", {}, "Named tools"),
+        el("dd", {}, String(inventory.tools)),
+      ),
+      el("p", {}, `You are reviewing ${inventorySummary}.`),
     ),
     el(
       "p",
@@ -271,6 +362,8 @@ export function importReviewView(
     );
   }
 
+  body.push(importDiscoveryReview(result));
+
   body.push(
     actionForm(
       IMPORT_REVIEW_CONTINUE_ACTION,
@@ -283,7 +376,7 @@ export function importReviewView(
   return {
     title: "Import review",
     body,
-    announcement: `Preview ready for ${name} ${version}: ${rowCount} ${rowCount === 1 ? "item" : "items"}.`,
+    announcement: `Preview ready for ${name} ${version}: ${pluralize(rowCount, "item", "items")} (${inventorySummary}).`,
   };
 }
 

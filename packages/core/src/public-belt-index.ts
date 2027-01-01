@@ -20,6 +20,13 @@ type SavedIndex = {
 const DEFAULT_KEEP_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 10_000;
 
+function copyResult(result: PublicIndexResult): PublicIndexResult {
+  return {
+    ...result,
+    entries: result.entries.map((entry) => structuredClone(entry)),
+  };
+}
+
 function parseSaved(
   text: string | undefined,
   url: string,
@@ -133,10 +140,11 @@ export function createPublicBeltIndex(o: {
   async function get(options?: {
     refresh?: boolean;
   }): Promise<PublicIndexResult> {
-    if (pending) return pending;
+    if (pending) return copyResult(await pending);
     if (downloaded && !options?.refresh) {
       const age = o.now().getTime() - Date.parse(downloaded.fetchedAt);
-      if (age >= 0 && age < keepMs) return { ...downloaded, from: "saved" };
+      if (age >= 0 && age < keepMs)
+        return copyResult({ ...downloaded, from: "saved" });
     }
     const operation: Promise<PublicIndexResult> = (async () => {
       let saved: SavedIndex | undefined;
@@ -209,7 +217,7 @@ export function createPublicBeltIndex(o: {
     })();
     pending = operation;
     try {
-      return await operation;
+      return copyResult(await operation);
     } finally {
       if (pending === operation) pending = undefined;
     }

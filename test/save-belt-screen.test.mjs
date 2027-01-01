@@ -70,7 +70,9 @@ function question() {
 test("renders distinct labelled candidates and submits the changed selection through core", async () => {
   const q = question();
   const html = renderPage(saveQuestionView(q));
-  assert.equal((html.match(/same-label/g) ?? []).length, 2);
+  const candidateLabels =
+    html.match(/<label><input[^>]*name="selected"[^>]*>same-label/g) ?? [];
+  assert.equal(candidateLabels.length, 2);
   assert.match(html, /name="selected" value="0" checked/);
   assert.match(html, /name="selected" value="1"/);
   assert.match(html, /name="selected" value="2"/);

@@ -13,6 +13,10 @@ export type ContextSizeStore = {
   get(key: ContextKey): Promise<ContextSizeAnswer>;
   set(key: ContextKey, tokens: number): Promise<void>;
   skip(key: ContextKey): Promise<void>;
+  setIfSkipped(key: ContextKey, tokens: number): Promise<boolean>;
+  skipIfSkipped(key: ContextKey): Promise<boolean>;
+  setIfUnasked(key: ContextKey, tokens: number): Promise<boolean>;
+  skipIfUnasked(key: ContextKey): Promise<boolean>;
 };
 
 const minimum = 1_000;
@@ -101,6 +105,74 @@ export function openContextSizes(file: SettingsFile): ContextSizeStore {
     }
   }
 
+  async function updateIfSkipped(
+    key: ContextKey,
+    value: number | "skipped",
+  ): Promise<boolean> {
+    const encodedKey = validateKey(key);
+    const previous = updateQueues.get(file) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => current);
+    updateQueues.set(file, tail);
+    await previous;
+    try {
+      let applied = false;
+      const apply = async (): Promise<void> => {
+        const values = readMap(await file.read());
+        if (values[encodedKey] !== "skipped") return;
+        values[encodedKey] = value;
+        await file.replace(JSON.stringify(values));
+        applied = true;
+      };
+      if (file.withLock) {
+        await file.withLock(apply);
+      } else {
+        await apply();
+      }
+      return applied;
+    } finally {
+      if (updateQueues.get(file) === tail) updateQueues.delete(file);
+      release();
+    }
+  }
+
+  async function updateIfUnasked(
+    key: ContextKey,
+    value: number | "skipped",
+  ): Promise<boolean> {
+    const encodedKey = validateKey(key);
+    const previous = updateQueues.get(file) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => current);
+    updateQueues.set(file, tail);
+    await previous;
+    try {
+      let applied = false;
+      const apply = async (): Promise<void> => {
+        const values = readMap(await file.read());
+        if (Object.hasOwn(values, encodedKey)) return;
+        values[encodedKey] = value;
+        await file.replace(JSON.stringify(values));
+        applied = true;
+      };
+      if (file.withLock) {
+        await file.withLock(apply);
+      } else {
+        await apply();
+      }
+      return applied;
+    } finally {
+      if (updateQueues.get(file) === tail) updateQueues.delete(file);
+      release();
+    }
+  }
+
   return {
     async get(key) {
       const encodedKey = validateKey(key);
@@ -117,6 +189,20 @@ export function openContextSizes(file: SettingsFile): ContextSizeStore {
     },
     async skip(key) {
       await update(key, "skipped");
+    },
+    async setIfSkipped(key, tokens) {
+      validateTokens(tokens);
+      return updateIfSkipped(key, tokens);
+    },
+    async skipIfSkipped(key) {
+      return updateIfSkipped(key, "skipped");
+    },
+    async setIfUnasked(key, tokens) {
+      validateTokens(tokens);
+      return updateIfUnasked(key, tokens);
+    },
+    async skipIfUnasked(key) {
+      return updateIfUnasked(key, "skipped");
     },
   };
 }

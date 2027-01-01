@@ -16,6 +16,8 @@ import { decideApproval } from "../packages/core/src/approval-decisions.ts";
 import {
   createTrustRemovalScreen,
   TRUST_CANCEL_ACTION,
+  TRUST_INSPECT_ACTION,
+  TRUST_INSPECT_CANCEL_ACTION,
   TRUST_REFRESH_ACTION,
   TRUST_REMOVE_ACTION,
 } from "../packages/picker/src/trust-removal-screen.ts";
@@ -364,6 +366,51 @@ test("shows persistence errors without claiming success", async () => {
   assert.match(result.main, /Alpha/);
 });
 
+test("keeps the failed-save message when the follow-up read also fails", async () => {
+  const key = listTrust({
+    grants: [saved(approval(), "Alpha")],
+    organizations: [],
+  })[0].key;
+  const store = {
+    async read() {
+      throw new Error("read failed");
+    },
+    async update() {
+      throw new Error("write failed");
+    },
+  };
+  const result = await createTrustRemovalScreen(store).actions[
+    TRUST_REMOVE_ACTION
+  ]({ key: [key] });
+  assert.match(
+    result.main,
+    /Could not save the change\. No changes were saved\./,
+  );
+  assert.match(
+    result.main,
+    /Current settings could not be read\. Refresh to try again\./,
+  );
+});
+
+test("keeps the missing-key prompt when settings cannot be read", async () => {
+  const store = {
+    async read() {
+      throw new Error("read failed");
+    },
+    async update() {
+      throw new Error("must not write");
+    },
+  };
+  const result = await createTrustRemovalScreen(store).actions[
+    TRUST_REMOVE_ACTION
+  ]({});
+  assert.match(result.main, /Choose one saved entry to remove\./);
+  assert.match(
+    result.main,
+    /Current settings could not be read\. Refresh to try again\./,
+  );
+});
+
 test("cancel and refresh leave the store untouched", async () => {
   const initial = {
     grants: [saved(approval(), "Alpha")],
@@ -466,6 +513,8 @@ test("ignores any actor value in form data and exposes no agent action", async (
     const screen = createTrustRemovalScreen(store);
     assert.deepEqual(Object.keys(screen.actions).sort(), [
       TRUST_CANCEL_ACTION,
+      TRUST_INSPECT_ACTION,
+      TRUST_INSPECT_CANCEL_ACTION,
       TRUST_REFRESH_ACTION,
       TRUST_REMOVE_ACTION,
     ]);

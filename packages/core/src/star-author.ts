@@ -77,6 +77,15 @@ export function sayNotNow(notNow: readonly string[], repo: string): string[] {
   return next;
 }
 
+function authorChoice(repo: string, loads: bigint): AuthorChoice {
+  if (loads > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new TypeError(
+      `Author load count for ${repo} is out of range (${loads}).`,
+    );
+  }
+  return { repo, loads: Number(loads) };
+}
+
 export function chooseAuthor(o: {
   skills: readonly LoadedSkill[];
   starred: readonly string[];
@@ -98,7 +107,7 @@ export function chooseAuthor(o: {
     }
   }
 
-  const totals = new Map<string, number>();
+  const totals = new Map<string, bigint>();
 
   for (const skill of o.skills) {
     const repo = normalizeRepo(skill.repo);
@@ -130,7 +139,7 @@ export function chooseAuthor(o: {
     if (!Number.isSafeInteger(skill.loads) || skill.loads <= 0) {
       continue;
     }
-    totals.set(repo, (totals.get(repo) ?? 0) + skill.loads);
+    totals.set(repo, (totals.get(repo) ?? 0n) + BigInt(skill.loads));
   }
 
   if (totals.size === 0) {
@@ -140,7 +149,7 @@ export function chooseAuthor(o: {
   const deferred = normalizeNotNow(o.notNow);
   const deferredSet = new Set<string>(deferred);
 
-  let bestFresh: AuthorChoice | null = null;
+  let bestFresh: { repo: string; loads: bigint } | null = null;
   for (const [repo, loads] of totals) {
     if (deferredSet.has(repo)) {
       continue;
@@ -155,13 +164,13 @@ export function chooseAuthor(o: {
   }
 
   if (bestFresh !== null) {
-    return bestFresh;
+    return authorChoice(bestFresh.repo, bestFresh.loads);
   }
 
   for (const repo of deferred) {
     const loads = totals.get(repo);
     if (loads !== undefined) {
-      return { repo, loads };
+      return authorChoice(repo, loads);
     }
   }
 

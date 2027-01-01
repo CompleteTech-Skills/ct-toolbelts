@@ -1,5 +1,7 @@
 import { calculateLoadScore } from "./load-score.ts";
 import type { LoadItem, LoadScore, LoadScoreInput } from "./load-score.ts";
+import { scoreWithSettings } from "./score-settings.ts";
+import type { ScoreSettings } from "./score-settings.ts";
 import type { CacheFile } from "./search-cache.ts";
 
 export type CodeModeGain = "gain" | "no-gain" | "not-measured";
@@ -24,11 +26,16 @@ export function compareCodeMode(o: {
   items: readonly LoadItem[];
   context: Omit<LoadScoreInput, "items">;
   listingTokens: number;
+  settings?: ScoreSettings;
 }): CodeModeComparison {
   if (!Number.isFinite(o.listingTokens) || o.listingTokens < 0) {
     throw new RangeError("listingTokens must be finite and non-negative");
   }
-  const normal = calculateLoadScore({ ...o.context, items: o.items });
+  const score = (items: readonly LoadItem[]): LoadScore =>
+    o.settings
+      ? scoreWithSettings({ ...o.context, items }, o.settings)
+      : calculateLoadScore({ ...o.context, items });
+  const normal = score(o.items);
   const codeItems = o.items.map((item) => ({
     ...item,
     ...(item.kind === "tool" &&
@@ -52,23 +59,46 @@ export function compareCodeMode(o: {
     }
     listingItem.tokens += o.listingTokens;
   }
-  const calculated = calculateLoadScore(
-    {
-      ...o.context,
-      items: listingItem
-        ? codeItems
-        : [
-            ...codeItems,
+  const calculatedItems = listingItem
+    ? codeItems
+    : [
+        ...codeItems,
+        {
+          kind: "skill" as const,
+          tokens: o.listingTokens,
+          loaded: false,
+          inContext: true,
+        },
+      ];
+  const calculated = o.settings
+    ? listingItem
+      ? score(calculatedItems)
+      : (() => {
+          const raw = calculateLoadScore(
             {
-              kind: "skill",
-              tokens: o.listingTokens,
-              loaded: false,
-              inContext: true,
+              ...o.context,
+              items: calculatedItems,
+              multiplier: o.settings!.multiplier,
             },
-          ],
-    },
-    listingItem ? 0 : -1,
-  );
+            -1,
+          );
+          const shown = Number(raw.display);
+          const level: LoadScore["level"] =
+            raw.level === null
+              ? null
+              : shown >= o.settings!.strongWarning
+                ? "strong-warning"
+                : shown >= o.settings!.slowDown
+                  ? "slow-down"
+                  : shown >= o.settings!.warning
+                    ? "warning"
+                    : "good";
+          return { ...raw, level };
+        })()
+    : calculateLoadScore(
+        { ...o.context, items: calculatedItems },
+        listingItem ? 0 : -1,
+      );
   const codeMode = calculated;
   const rank = (level: LoadScore["level"]): number =>
     level === null ? -1 : levels.indexOf(level);

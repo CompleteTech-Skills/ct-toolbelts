@@ -1,7 +1,6 @@
 import {
   CATEGORIES,
   taskText,
-  type Category,
   type FieldOrigin,
   type IndexEntry,
 } from "../../core/src/index-entry.ts";
@@ -10,7 +9,10 @@ import type {
   IndexQuery,
   IndexSearchResult,
 } from "../../core/src/index-search.ts";
-import { searchIndex } from "../../core/src/index-search.ts";
+import {
+  searchAllIndexHits,
+  searchIndex,
+} from "../../core/src/index-search.ts";
 import { inferFields } from "../../core/src/infer-fields.ts";
 import type { LocalIndex } from "../../core/src/local-index.ts";
 import {
@@ -19,6 +21,7 @@ import {
 } from "../../core/src/local-query-pages.ts";
 import {
   readIndexFilters,
+  taskOptions,
   type FilterName,
   type IndexFilters,
 } from "./index-filters.ts";
@@ -29,6 +32,10 @@ import {
   type PickerView,
   type ViewNode,
 } from "./picker-view.ts";
+import {
+  buildCategoryBrowseCounts,
+  categoryBrowseCountsView,
+} from "./filter-browse-category-counts.ts";
 
 const DEFAULT_PAGE_LIMIT = 5;
 const MAX_PAGE_LIMIT = 50;
@@ -146,20 +153,6 @@ function snapshotEntries(index: Pick<LocalIndex, "all">): IndexEntry[] {
   return index.all().map((entry) => inferFields(structuredClone(entry)));
 }
 
-function matchesFilters(
-  entry: IndexEntry,
-  text: string,
-  filters: IndexFilters,
-): boolean {
-  return (
-    searchIndex([entry], {
-      ...(text === "" ? {} : { text }),
-      filters,
-      limit: 1,
-    }).total > 0
-  );
-}
-
 function countMatches(
   entries: readonly IndexEntry[],
   text: string,
@@ -175,6 +168,98 @@ function countMatches(
 
 function resultCountText(count: number): string {
   return `${count} ${count === 1 ? "result" : "results"}`;
+}
+
+type CategoryProvenanceCounts = {
+  readonly stated: number;
+  readonly workedOut: number;
+  readonly absent: number;
+};
+
+function matchingEntriesForFilters(
+  entries: readonly IndexEntry[],
+  text: string,
+  filters: IndexFilters,
+): IndexEntry[] {
+  if (text === "" && !hasAnyFilter(filters)) {
+    return [...entries];
+  }
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const result = searchAllIndexHits(entries, text, filters);
+  return result.hits.flatMap((hit) => {
+    const entry = byId.get(hit.id);
+    return entry === undefined ? [] : [entry];
+  });
+}
+
+function categoryProvenanceCounts(
+  entries: readonly IndexEntry[],
+): CategoryProvenanceCounts {
+  let stated = 0;
+  let workedOut = 0;
+  let absent = 0;
+  for (const entry of entries) {
+    if (entry.category === undefined) {
+      absent += 1;
+    } else if (entry.category.origin === "worked-out") {
+      workedOut += 1;
+    } else {
+      stated += 1;
+    }
+  }
+  return { stated, workedOut, absent };
+}
+
+function formatCategoryProvenancePreview(
+  counts: CategoryProvenanceCounts,
+): string {
+  const workedOutSummary =
+    counts.workedOut > 0
+      ? "Includes worked-out categories."
+      : "No worked-out categories.";
+  const absentLabel =
+    counts.absent === 1
+      ? "1 with no category"
+      : `${counts.absent} with no category`;
+  return `${workedOutSummary} Returning categories: ${counts.stated} stated by the source, ${counts.workedOut} worked out by Tool Belts, ${absentLabel}.`;
+}
+
+function categoryRemovalPreview(
+  entries: readonly IndexEntry[],
+  text: string,
+  filters: IndexFilters,
+): string | undefined {
+  const without = cloneFilters(filters);
+  delete without.category;
+  const matches = matchingEntriesForFilters(entries, text, without);
+  if (matches.length === 0) return undefined;
+  return formatCategoryProvenancePreview(categoryProvenanceCounts(matches));
+}
+
+function filterRemovalForm(
+  text: string,
+  filters: IndexFilters,
+  filter: FilterName,
+  id: string,
+  label: string,
+  categoryPreview: string | undefined,
+): ViewNode {
+  const preview = filter === "category" ? categoryPreview : undefined;
+  const descriptionId = "remove-filter-category-provenance";
+  return actionForm(
+    "filter-index",
+    hiddenStateFields(text, filters, filter),
+    el(
+      "button",
+      {
+        type: "submit",
+        id,
+        ...(preview === undefined ? {} : { "aria-describedby": descriptionId }),
+      },
+      label,
+    ),
+    ...(preview === undefined ? [] : [el("p", { id: descriptionId }, preview)]),
+  );
 }
 
 function suggestFilterRemoval(
@@ -231,6 +316,12 @@ function suggestFilterPairRemoval(
   );
 }
 
+// Match index-search's normalization order. Lowercasing first can change
+// which combining marks compose with the preceding letter.
+function searchTaskKey(value: string): string {
+  return value.normalize("NFKC").toLowerCase();
+}
+
 function selectField(
   name: FilterName,
   label: string,
@@ -253,7 +344,9 @@ function selectField(
             value,
             ...((
               name === "task"
-                ? value.toLowerCase() === current?.toLowerCase()
+                ? current !== undefined &&
+                  value.toLowerCase() === current.toLowerCase() &&
+                  searchTaskKey(value) === searchTaskKey(current)
                 : value === current
             )
               ? { selected: true }
@@ -290,37 +383,6 @@ function buildFilterForm(
     selectField("category", "Category", filters.category, CATEGORIES),
     selectField("kind", "Type", filters.kind, KINDS),
     el("button", { type: "submit", id: "filter-submit" }, "Show results"),
-  );
-}
-
-function buildCategoryBrowse(
-  entries: readonly IndexEntry[],
-  text: string,
-  filters: IndexFilters,
-): ViewNode {
-  const counts = CATEGORIES.flatMap((category: Category) => {
-    const count = entries.filter((entry) =>
-      matchesFilters(entry, text, { ...filters, category }),
-    ).length;
-    return count > 0 ? [{ category, count }] : [];
-  });
-  return el(
-    "section",
-    { "aria-label": "Browse by category" },
-    el("h2", {}, "Browse by category"),
-    ...(counts.length === 0
-      ? [el("p", {}, "No categories match the current filters.")]
-      : counts.map(({ category, count }) =>
-          actionForm(
-            "filter-index",
-            { ...hiddenStateFields(text, filters, "category"), category },
-            el(
-              "button",
-              { type: "submit", id: `browse-category-${category}` },
-              `${category} (${count})`,
-            ),
-          ),
-        )),
   );
 }
 
@@ -443,7 +505,7 @@ function renderHiddenSection(
   result: IndexSearchResult,
   text: string,
   filters: IndexFilters,
-): { nodes: ViewNode[]; summaryText: string } {
+): { nodes: ViewNode[]; announcement: string } {
   const hiddenTotal = result.hidden.total;
   const obscuring = obscuringFiltersForAll(entries, text, filters);
   const filterPhrase =
@@ -467,15 +529,18 @@ function renderHiddenSection(
     return el("li", {}, `${hit.line} (hidden by ${by})`);
   });
 
+  const categoryPreview =
+    result.total === 0 && obscuring.includes("category")
+      ? categoryRemovalPreview(entries, text, filters)
+      : undefined;
   const clearForms = obscuring.map((filter) =>
-    actionForm(
-      "filter-index",
-      hiddenStateFields(text, filters, filter),
-      el(
-        "button",
-        { type: "submit", id: `clear-hidden-${filter}` },
-        `Clear the ${filterLabel(filter)} filter`,
-      ),
+    filterRemovalForm(
+      text,
+      filters,
+      filter,
+      `clear-hidden-${filter}`,
+      `Clear the ${filterLabel(filter)} filter`,
+      categoryPreview,
     ),
   );
 
@@ -490,7 +555,14 @@ function renderHiddenSection(
     ),
   ];
 
-  return { nodes, summaryText };
+  let announcement = summaryText;
+  if (result.total === 0 && obscuring.length === 1) {
+    announcement += ` Clear the ${filterLabel(obscuring[0]!)} filter to view it.`;
+  }
+  if (obscuring[0] === "category" && categoryPreview !== undefined) {
+    announcement += ` ${categoryPreview}`;
+  }
+  return { nodes, announcement };
 }
 
 function renderPagination(
@@ -541,13 +613,16 @@ function renderViewForState(
   session: LocalQuerySession | null,
   result: IndexSearchResult | null,
 ): PickerView {
-  const tasks = [
-    ...new Set(
-      allEntries.flatMap((entry) => entry.tasks?.value.map(taskText) ?? []),
-    ),
-  ];
-  const form = buildFilterForm(text, filters, tasks);
-  const browse = buildCategoryBrowse(allEntries, text, filters);
+  const form = buildFilterForm(
+    text,
+    filters,
+    taskOptions(allEntries, searchTaskKey),
+  );
+  const browse = categoryBrowseCountsView(
+    buildCategoryBrowseCounts(allEntries, text, filters),
+    text,
+    filters,
+  );
 
   if (session === null || result === null) {
     const announcement =
@@ -607,15 +682,10 @@ function renderViewForState(
       filters,
     );
     body.push(...hiddenSection.nodes);
-    const obscuring = obscuringFiltersForAll(allEntries, text, filters);
-    const clearHint =
-      obscuring.length === 1
-        ? ` Clear the ${filterLabel(obscuring[0]!)} filter to view it.`
-        : "";
     announcement =
       result.hits.length === 0
-        ? `0 results; ${hiddenSection.summaryText}${clearHint}`
-        : `${announcement} ${hiddenSection.summaryText}`;
+        ? `0 results; ${hiddenSection.announcement}`
+        : `${announcement} ${hiddenSection.announcement}`;
   } else if (result.hits.length === 0) {
     const suggestions = suggestFilterRemoval(allEntries, text, filters);
     const first = suggestions[0];
@@ -677,20 +747,27 @@ function renderViewForState(
             : "0 results match these filters.";
       }
     } else {
-      for (const suggestion of suggestions) {
+      const categoryPreview = suggestions.some(
+        ({ filter }) => filter === "category",
+      )
+        ? categoryRemovalPreview(allEntries, text, filters)
+        : undefined;
+      for (const { filter, found } of suggestions) {
         body.push(
-          actionForm(
-            "filter-index",
-            hiddenStateFields(text, filters, suggestion.filter),
-            el(
-              "button",
-              { type: "submit", id: `remove-filter-${suggestion.filter}` },
-              `Remove the ${filterLabel(suggestion.filter)} filter (${resultCountText(suggestion.found)})`,
-            ),
+          filterRemovalForm(
+            text,
+            filters,
+            filter,
+            `remove-filter-${filter}`,
+            `Remove the ${filterLabel(filter)} filter (${resultCountText(found)})`,
+            categoryPreview,
           ),
         );
       }
       announcement = `0 results; remove the ${filterLabel(first.filter)} filter (${resultCountText(first.found)}).`;
+      if (first.filter === "category" && categoryPreview !== undefined) {
+        announcement += ` ${categoryPreview}`;
+      }
     }
   }
 
@@ -772,13 +849,12 @@ function buildState(
     limit,
     offset,
   };
-  let session = startLocalQuery(index, query);
+  const session = startLocalQuery({ all: () => allEntries }, query);
   let result = session.result;
   if (offset > 0 && offset >= result.total) {
     const safeOffset =
       result.total === 0 ? 0 : Math.floor((result.total - 1) / limit) * limit;
-    session = startLocalQuery(index, { ...query, offset: safeOffset });
-    result = session.result;
+    result = session.page({ offset: safeOffset });
     offset = safeOffset;
   }
   const view = renderViewForState(

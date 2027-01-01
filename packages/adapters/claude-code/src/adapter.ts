@@ -67,8 +67,8 @@ export function createClaudeCodeAdapter(deps: ClaudeCodeDeps): {
       if (raw.session_id !== sessionId) return;
       if (raw.hook_event_name !== "Stop") return;
 
-      const event: RoundEnd = { sessionId };
       for (const listener of [...roundListeners]) {
+        const event: RoundEnd = { sessionId };
         try {
           const result: unknown = listener(event);
           void Promise.resolve(result).catch(() => {});

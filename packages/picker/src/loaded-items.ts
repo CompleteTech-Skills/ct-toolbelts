@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   actionForm,
   el,
@@ -31,6 +32,17 @@ export type UnloadDeps = {
   newSession?: NewSessionSupport;
 };
 
+// Only the outcome remains valid when a later read supersedes this view.
+type UnloadView = PickerView & {
+  outcome: string;
+  initialReadFailed?: true;
+};
+
+const pendingUnloads = new WeakMap<
+  UnloadDeps,
+  Map<string, Promise<UnloadView>>
+>();
+
 export const REFRESH_LOADED_ITEMS_ACTION = "refresh-loaded-items";
 
 function compareCodeUnits(a: string, b: string): number {
@@ -60,6 +72,70 @@ export function sortBySize(rows: readonly LoadedRow[]): LoadedRow[] {
 
 function rowText(row: LoadedRow): string {
   return `${row.kind}: ${row.name} — about ${row.tokens} tokens (estimate)`;
+}
+
+function normalizeLabelKey(value: string): string {
+  return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function unloadButtonLabels(rows: readonly LoadedRow[]): string[] {
+  const nameCounts = new Map<string, number>();
+  const nameKindCounts = new Map<string, number>();
+  for (const row of rows) {
+    const nameKey = normalizeLabelKey(row.name);
+    nameCounts.set(nameKey, (nameCounts.get(nameKey) ?? 0) + 1);
+    const nameKindKey = `${row.kind}\0${nameKey}`;
+    nameKindCounts.set(nameKindKey, (nameKindCounts.get(nameKindKey) ?? 0) + 1);
+  }
+
+  const qualified = new Set<number>();
+  function labelWithId(index: number): string {
+    qualified.add(index);
+    const row = rows[index];
+    return `Unload ${row.kind} ${row.name} (${row.id})`;
+  }
+
+  const labels = rows.map((row, index) => {
+    const nameKey = normalizeLabelKey(row.name);
+    if ((nameCounts.get(nameKey) ?? 0) <= 1) {
+      return `Unload ${row.name}`;
+    }
+    const nameKindKey = `${row.kind}\0${nameKey}`;
+    if ((nameKindCounts.get(nameKindKey) ?? 0) <= 1) {
+      return `Unload ${row.kind} ${row.name}`;
+    }
+    return labelWithId(index);
+  });
+
+  // A generated label, even a numbered one, can match another item's name.
+  // Qualify each row at most once, then number any remaining ties in list order.
+  while (true) {
+    const groups = new Map<string, number[]>();
+    for (const [index, label] of labels.entries()) {
+      const key = normalizeLabelKey(label);
+      const group = groups.get(key);
+      if (group) group.push(index);
+      else groups.set(key, [index]);
+    }
+    if (groups.size === labels.length) return labels;
+
+    for (const group of groups.values()) {
+      if (group.length === 1) continue;
+      const unqualified = group.filter((index) => !qualified.has(index));
+      if (unqualified.length > 0) {
+        for (const index of unqualified) labels[index] = labelWithId(index);
+      } else {
+        for (const [position, index] of group.entries()) {
+          labels[index] += ` (${position + 1} of ${group.length})`;
+        }
+      }
+    }
+  }
+}
+
+export function unloadControlId(itemId: string): string {
+  const digest = createHash("sha256").update(itemId, "utf8").digest("hex");
+  return `unload-item-${digest}`;
 }
 
 function warningSection(warning: ScoreWarning): ViewNode {
@@ -98,11 +174,12 @@ export function loadedItemsView(
   if (loaded.length === 0) {
     loadedChildren.push(el("p", {}, "No loaded items."));
   } else {
+    const buttonLabels = unloadButtonLabels(loaded);
     loadedChildren.push(
       el(
         "ul",
         {},
-        ...loaded.map((row) =>
+        ...loaded.map((row, index) =>
           el(
             "li",
             {},
@@ -111,7 +188,11 @@ export function loadedItemsView(
             actionForm(
               "unload",
               { item: row.id },
-              el("button", { type: "submit" }, `Unload ${row.name}`),
+              el(
+                "button",
+                { type: "submit", id: unloadControlId(row.id) },
+                buttonLabels[index],
+              ),
             ),
           ),
         ),
@@ -152,35 +233,80 @@ export function loadedItemsView(
   };
 }
 
-export async function handleUnload(
+function snapshotView(
+  snapshot: LoadedSnapshot,
+  outcome: string,
+  newSession: NewSessionSupport | undefined,
+  includeScore = false,
+): UnloadView {
+  const parts = [outcome];
+  if (includeScore) {
+    parts.push(scoreWarningText(snapshot.warning));
+    if (newSession === undefined) {
+      const stayingNames = sortBySize(snapshot.staying).map((row) => row.name);
+      if (stayingNames.length > 0) {
+        parts.push(`Still counting: ${stayingNames.join(", ")}.`);
+      }
+    }
+  }
+  return { ...loadedItemsView(snapshot, parts.join(" "), newSession), outcome };
+}
+
+export function initialReadFailureView(): UnloadView {
+  return {
+    ...unavailableSnapshotView(
+      "The unload was not attempted because the loaded items could not be read.",
+    ),
+    initialReadFailed: true,
+  };
+}
+
+async function handleUnloadRequest(
   values: ActionValues,
   deps: UnloadDeps,
-): Promise<PickerView> {
-  const rawActions = Object.hasOwn(values, "action")
-    ? values.action
-    : undefined;
+): Promise<UnloadView> {
+  const hasExplicitAction = Object.hasOwn(values, "action");
+  const rawActions = hasExplicitAction ? values.action : undefined;
+  const rawItems = Object.hasOwn(values, "item") ? values.item : undefined;
   if (
     Array.isArray(rawActions) &&
     rawActions.length === 1 &&
     rawActions[0] === REFRESH_LOADED_ITEMS_ACTION
   ) {
-    const refreshed = await deps.read();
-    return loadedItemsView(
+    let refreshed: LoadedSnapshot;
+    try {
+      refreshed = await deps.read();
+    } catch {
+      return unavailableSnapshotView("Refresh failed.");
+    }
+    return snapshotView(
       refreshed,
-      `Loaded items and score refreshed. ${scoreWarningText(refreshed.warning)}`,
+      "Loaded items and score refreshed.",
       deps.newSession,
+      true,
     );
   }
 
-  const before = await deps.read();
-  const rawItems = Object.hasOwn(values, "item") ? values.item : undefined;
+  const explicitUnload =
+    rawActions !== undefined &&
+    Array.isArray(rawActions) &&
+    rawActions.length === 1 &&
+    rawActions[0] === "unload";
+  let before: LoadedSnapshot;
+  try {
+    before = await deps.read();
+  } catch {
+    return initialReadFailureView();
+  }
+
   if (
+    (hasExplicitAction && !explicitUnload) ||
     !Array.isArray(rawItems) ||
     rawItems.length !== 1 ||
     typeof rawItems[0] !== "string" ||
     rawItems[0] === ""
   ) {
-    return loadedItemsView(
+    return snapshotView(
       before,
       "Choose one loaded item to unload.",
       deps.newSession,
@@ -190,7 +316,7 @@ export async function handleUnload(
   const id = rawItems[0];
   const target = before.loaded.find((row) => row.id === id);
   if (target === undefined) {
-    return loadedItemsView(before, "That item is not loaded.", deps.newSession);
+    return snapshotView(before, "That item is not loaded.", deps.newSession);
   }
 
   let result: { ok: true } | { ok: false; message: string } | undefined;
@@ -217,21 +343,49 @@ export async function handleUnload(
   } catch {
     return unavailableSnapshotView(outcome);
   }
-  if (result?.ok !== true) {
-    return loadedItemsView(after, outcome, deps.newSession);
-  }
-
-  const parts = [`${target.name} unloaded.`, scoreWarningText(after.warning)];
-  if (deps.newSession === undefined) {
-    const stayingNames = sortBySize(after.staying).map((row) => row.name);
-    if (stayingNames.length > 0) {
-      parts.push(`Still counting: ${stayingNames.join(", ")}.`);
-    }
-  }
-  return loadedItemsView(after, parts.join(" "), deps.newSession);
+  return snapshotView(after, outcome, deps.newSession, result?.ok === true);
 }
 
-function unavailableSnapshotView(outcome: string): PickerView {
+export function handleUnload(
+  values: ActionValues,
+  deps: UnloadDeps,
+): Promise<UnloadView> {
+  const rawActions = Object.hasOwn(values, "action")
+    ? values.action
+    : undefined;
+  const rawItems = Object.hasOwn(values, "item") ? values.item : undefined;
+  if (
+    (rawActions !== undefined &&
+      (!Array.isArray(rawActions) ||
+        rawActions.length !== 1 ||
+        rawActions[0] !== "unload")) ||
+    !Array.isArray(rawItems) ||
+    rawItems.length !== 1 ||
+    typeof rawItems[0] !== "string" ||
+    rawItems[0] === ""
+  ) {
+    return handleUnloadRequest(values, deps);
+  }
+
+  let pending = pendingUnloads.get(deps);
+  if (pending === undefined) {
+    pending = new Map();
+    pendingUnloads.set(deps, pending);
+  }
+  const id = rawItems[0];
+  const existing = pending.get(id);
+  if (existing !== undefined) return existing;
+
+  const request = handleUnloadRequest(values, deps);
+  pending.set(id, request);
+  const clear = () => {
+    if (pending?.get(id) === request) pending.delete(id);
+  };
+  void request.then(clear, clear);
+  return request;
+}
+
+function unavailableSnapshotView(outcome: string): UnloadView {
   const notice = `${outcome} The updated size and score data are unavailable. Refresh to read the current state.`;
   return {
     title: "Loaded items",
@@ -244,5 +398,6 @@ function unavailableSnapshotView(outcome: string): PickerView {
       ),
     ],
     announcement: notice,
+    outcome,
   };
 }

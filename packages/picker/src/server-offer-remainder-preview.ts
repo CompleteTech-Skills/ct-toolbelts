@@ -30,10 +30,19 @@ export type PreviewTool = {
   readonly tool: string;
 };
 
+export type PreviewSkill = {
+  readonly itemIndex: number;
+  readonly name: string;
+  readonly repo: string;
+  readonly path: string;
+  readonly commit: string;
+};
+
 export type ServerOfferRemainderPreview = {
   readonly status: "proposed";
   readonly proposedOnly: true;
   readonly choices: readonly ServerOfferChoice[];
+  readonly skills: readonly PreviewSkill[];
   readonly available: readonly PreviewTool[];
   readonly excluded: readonly ExcludedServerEntry[];
   readonly pending: readonly PendingServerOffer[];
@@ -126,6 +135,24 @@ export function serverOfferRemainderPreview(
       tool,
     })),
   );
+  const skillIndexes = options.belt.items.flatMap((item, itemIndex) =>
+    item.kind === "skill" ? [itemIndex] : [],
+  );
+  let skillOrdinal = 0;
+  const skills: PreviewSkill[] = result.remainder.items.flatMap(
+    (item, index) =>
+      item.kind === "skill"
+        ? [
+            {
+              itemIndex: skillIndexes[skillOrdinal++]!,
+              name: item.name,
+              repo: item.repo,
+              path: item.path,
+              commit: item.commit,
+            },
+          ]
+        : [],
+  );
 
   const details = serverOfferDetailsView(plan, {
     choices: choiceResult.choices,
@@ -135,9 +162,24 @@ export function serverOfferRemainderPreview(
   const body: ViewNode[] = [...details.body];
   body.push(
     previewSection(
+      "Skills remaining",
+      skills.map((skill) =>
+        el(
+          "span",
+          {},
+          el("strong", {}, skill.name),
+          ` — ${skill.repo}/`,
+          el("code", {}, skill.path),
+          ` at `,
+          el("code", {}, skill.commit),
+        ),
+      ),
+      "No skills remain in this preview.",
+    ),
+    previewSection(
       "Available tools",
       available.map(toolRow),
-      "No tools remain available in this preview.",
+      "No tools remain available in this preview; skills are listed separately.",
     ),
     previewSection(
       "Excluded tools",
@@ -201,6 +243,7 @@ export function serverOfferRemainderPreview(
     status: "proposed",
     proposedOnly: true,
     choices: choiceResult.choices,
+    skills,
     available,
     excluded: result.excluded,
     pending: result.pendingOffers,
@@ -212,7 +255,7 @@ export function serverOfferRemainderPreview(
       body,
       announcement: result.emptyRemainder
         ? "Preview has no remaining belt items."
-        : `${available.length} individual tools remain available; ${result.excluded.length} servers are excluded; ${result.pendingOffers.length} offers await an answer; ${result.needsSetup.length} servers need setup.`,
+        : `${skills.length} skills and ${available.length} individual tools remain in the preview; ${result.excluded.length} servers are excluded; ${result.pendingOffers.length} offers remain pending; ${result.needsSetup.length} servers need separate setup.`,
     },
   };
 }

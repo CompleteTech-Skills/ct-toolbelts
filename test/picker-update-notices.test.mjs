@@ -59,16 +59,79 @@ test("renders same-name tools on separate server rows without a comparison URL",
   );
   const html = renderNodes([updateNoticesSection([first, second])]);
 
-  assert.equal((html.match(/<li>/g) ?? []).length, 2);
+  assert.equal((html.match(/<h3>tool:/g) ?? []).length, 2);
+  assert.equal((html.match(/<ul>/g) ?? []).length, 3);
   assert.match(html, /search on server alpha/);
   assert.match(html, /search on server beta/);
-  assert.match(html, /Changed fields: description, inputSchema/);
-  assert.match(html, /Changed fields: outputSchema/);
+  assert.match(html, /<li><code>description<\/code><\/li>/);
+  assert.match(html, /<li><code>inputSchema<\/code><\/li>/);
+  assert.match(html, /<li><code>outputSchema<\/code><\/li>/);
   assert.ok(html.includes(first.previousVersion));
   assert.ok(html.includes(first.currentVersion));
   assert.ok(html.includes(second.previousVersion));
   assert.ok(html.includes(second.currentVersion));
   assert.doesNotMatch(html, /<a\b/);
+});
+
+test("keeps field punctuation and field boundaries distinct per tool row", () => {
+  const prefix = "e".repeat(12);
+  const commaField = tool(
+    "comma-server",
+    ["description, <inputSchema>"],
+    `${prefix}${"1".repeat(52)}`,
+    `${prefix}${"2".repeat(52)}`,
+  );
+  const separateFields = tool(
+    "separate-server",
+    ["description", "inputSchema"],
+    `${prefix}${"3".repeat(52)}`,
+    `${prefix}${"4".repeat(52)}`,
+  );
+  const unavailable = tool(
+    "unknown-server",
+    [],
+    `${prefix}${"5".repeat(52)}`,
+    `${prefix}${"6".repeat(52)}`,
+  );
+  const adjacentSkill = skill("writer <&>", "a".repeat(40), "b".repeat(40));
+  const html = renderNodes([
+    updateNoticesSection([
+      commaField,
+      separateFields,
+      unavailable,
+      adjacentSkill,
+    ]),
+  ]);
+  const noticeHeads = [...html.matchAll(/<h3>[\s\S]*?<\/h3>/g)];
+  const noticeSections = noticeHeads.map((head, index) =>
+    html.slice(head.index, noticeHeads[index + 1]?.index ?? html.length),
+  );
+
+  assert.match(
+    noticeSections[0],
+    /<h3>tool: search on server comma-server<\/h3>[\s\S]*?<li><code>description, &lt;inputSchema&gt;<\/code><\/li>/,
+  );
+  assert.match(
+    noticeSections[1],
+    /<h3>tool: search on server separate-server<\/h3>[\s\S]*?<li><code>description<\/code><\/li><li><code>inputSchema<\/code><\/li>/,
+  );
+  assert.match(
+    noticeSections[2],
+    /<h3>tool: search on server unknown-server<\/h3>[\s\S]*?Changed fields: Field evidence unavailable\./,
+  );
+  assert.match(
+    noticeSections[3],
+    /<h3>skill: writer &lt;&amp;&gt;<\/h3>[\s\S]*?<a href="https:\/\/github\.com\/example\/skills\/compare\//,
+  );
+  for (const notice of [
+    commaField,
+    separateFields,
+    unavailable,
+    adjacentSkill,
+  ]) {
+    assert.ok(html.includes(notice.previousVersion));
+    assert.ok(html.includes(notice.currentVersion));
+  }
 });
 
 test("escapes literal punctuation through renderNodes", () => {

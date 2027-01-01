@@ -7,12 +7,20 @@ import {
 } from "../../core/src/score-settings.ts";
 import type { ActionValues, PickerView } from "./picker-view.ts";
 import { readScoreSettings, scoreSettingsView } from "./score-settings-view.ts";
-import { describeScore, type ScoreWarning } from "./score-warning.ts";
+import {
+  describeScore,
+  type DescribeScoreOptions,
+  type ScoreWarning,
+} from "./score-warning.ts";
 
 export type ScorePreferencesInput = {
   file: SettingsFile;
   loadInput: Omit<LoadScoreInput, "multiplier">;
   estimate: boolean;
+  usageBasis?: Parameters<typeof describeScore>[1]["usageBasis"];
+  contextBasis?: Parameters<typeof describeScore>[1]["contextBasis"];
+  usageEstimate?: Parameters<typeof describeScore>[1]["usageEstimate"];
+  contextEstimate?: Parameters<typeof describeScore>[1]["contextEstimate"];
   personPresent: boolean;
 };
 
@@ -28,6 +36,46 @@ export type ScorePreferencesFlow = {
   open(): Promise<ScorePreferencesState>;
   handle(values: ActionValues): Promise<ScorePreferencesState>;
 };
+
+type Observation = {
+  loadInput: Omit<LoadScoreInput, "multiplier">;
+  warningOptions: DescribeScoreOptions;
+};
+
+function captureLoadInput(
+  loadInput: Omit<LoadScoreInput, "multiplier">,
+): Omit<LoadScoreInput, "multiplier"> {
+  // Read each field once, including getters and non-enumerable properties.
+  return {
+    items: loadInput.items.map((item) => ({
+      kind: item.kind,
+      tokens: item.tokens,
+      loaded: item.loaded,
+      definitionInContext: item.definitionInContext,
+      inContext: item.inContext,
+      resident: item.resident,
+      residentTokens: item.residentTokens,
+    })),
+    totalContext: loadInput.totalContext,
+    freeContext: loadInput.freeContext,
+    residentTokens: loadInput.residentTokens,
+    residentCount: loadInput.residentCount,
+  };
+}
+
+function captureObservation(input: ScorePreferencesInput): Observation {
+  return {
+    loadInput: captureLoadInput(input.loadInput),
+    warningOptions: {
+      estimate: input.estimate,
+      personPresent: input.personPresent,
+      usageBasis: input.usageBasis,
+      contextBasis: input.contextBasis,
+      usageEstimate: input.usageEstimate,
+      contextEstimate: input.contextEstimate,
+    },
+  };
+}
 
 function captureValues(values: ActionValues): ActionValues {
   const captured: Record<string, string[]> = Object.create(null);
@@ -58,15 +106,14 @@ export function createScorePreferencesFlow(
 
   const buildState = (
     settings: ScoreSettings,
+    observation: Observation,
     problems: readonly string[] = [],
+    submittedValues?: ActionValues,
   ): ScorePreferencesState => {
-    const score = scoreWithSettings(input.loadInput, settings);
-    const warning = describeScore(score, {
-      estimate: input.estimate,
-      personPresent: input.personPresent,
-    });
+    const score = scoreWithSettings(observation.loadInput, settings);
+    const warning = describeScore(score, observation.warningOptions);
     const problemList = [...problems];
-    const view = scoreSettingsView(settings, problemList);
+    const view = scoreSettingsView(settings, problemList, submittedValues);
     return {
       settings: { ...settings },
       score,
@@ -78,16 +125,18 @@ export function createScorePreferencesFlow(
 
   return {
     open(): Promise<ScorePreferencesState> {
+      const observation = captureObservation(input);
       return enqueue(async () => {
         const loaded = await store.read();
         current = { ...loaded.settings };
         const problems = loaded.problem === null ? [] : [loaded.problem];
-        return buildState(current, problems);
+        return buildState(current, observation, problems);
       });
     },
 
     handle(values: ActionValues): Promise<ScorePreferencesState> {
       const captured = captureValues(values);
+      const observation = captureObservation(input);
       return enqueue(async () => {
         if (current === undefined) {
           const loaded = await store.read();
@@ -105,23 +154,26 @@ export function createScorePreferencesFlow(
         if (action === "save-levels") {
           const checked = readScoreSettings(captured);
           if (!checked.ok) {
-            return buildState(current, checked.problems);
+            return buildState(current, observation, checked.problems, captured);
           }
 
           let saved;
           try {
             saved = await store.save(checked.settings);
           } catch {
-            return buildState(current, [
-              "Could not save score settings. Previous values were kept.",
-            ]);
+            return buildState(
+              current,
+              observation,
+              ["Could not save score settings. Previous values were kept."],
+              captured,
+            );
           }
           if (!saved.ok) {
-            return buildState(current, saved.problems);
+            return buildState(current, observation, saved.problems, captured);
           }
 
           current = { ...saved.settings };
-          return buildState(current);
+          return buildState(current, observation);
         }
 
         if (action === "reset-levels") {
@@ -129,16 +181,18 @@ export function createScorePreferencesFlow(
           try {
             defaults = await store.restoreDefaults();
           } catch {
-            return buildState(current, [
+            return buildState(current, observation, [
               "Could not restore default score settings. Previous values were kept.",
             ]);
           }
 
           current = { ...defaults };
-          return buildState(current);
+          return buildState(current, observation);
         }
 
-        return buildState(current, ["Unknown score settings action."]);
+        return buildState(current, observation, [
+          "Unknown score settings action.",
+        ]);
       });
     },
   };

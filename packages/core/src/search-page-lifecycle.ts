@@ -32,6 +32,7 @@ export type SearchPageSnapshot<R> = SearchAllResult<R> & {
 
 export type SearchPageLifecycle<R> = {
   snapshot(): SearchPageSnapshot<R>;
+  lastSuccessfulMoreBySource(): Readonly<Record<string, boolean>> | undefined;
   next(options?: SearchPageNextOptions): Promise<SearchPageSnapshot<R>>;
   readonly hasMore: boolean;
 };
@@ -61,6 +62,13 @@ function cloneState<R>(state: SourcePageState<R>): SourcePageState<R> {
       more: entry.more,
     })),
     skipped: state.skipped.map((entry) => ({ ...entry })),
+    ...(state.lastSuccessfulMoreBySource === undefined
+      ? {}
+      : {
+          lastSuccessfulMoreBySource: {
+            ...state.lastSuccessfulMoreBySource,
+          },
+        }),
   };
 }
 
@@ -74,19 +82,29 @@ function hasContinuingSources<R>(state: SourcePageState<R>): boolean {
 function buildSnapshot<R>(
   state: SourcePageState<R>,
   round: number,
+  shared = false,
 ): SearchPageSnapshot<R> {
-  const cloned = cloneState(state);
-  return {
-    found: cloned.progress.map(({ source, results, more }) => ({
-      source,
-      results: cloneResults(results),
-      more,
-    })),
-    skipped: cloned.skipped,
-    progress: cloned.progress,
-    hasMore: hasContinuingSources(cloned),
+  const snapshot = {
+    get found() {
+      return state.progress.map(({ source, results, more }) => ({
+        source,
+        results: cloneResults(results),
+        more,
+      }));
+    },
+    get skipped() {
+      return state.skipped.map((entry) => ({ ...entry }));
+    },
+    get progress() {
+      return structuredClone(state.progress);
+    },
+    hasMore: hasContinuingSources(state),
     round,
   };
+
+  // A shared promise has one fulfillment value. Keep the getters for joined
+  // callers, but materialize ordinary snapshots once for a single reader.
+  return shared ? Object.freeze(snapshot) : { ...snapshot };
 }
 
 /**
@@ -113,11 +131,17 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
     skipped: initial.skipped.map((entry) => ({ ...entry })),
   };
   let round = 1;
-  let inFlight: Promise<SearchPageSnapshot<R>> | undefined;
+  let joinInFlight: (() => Promise<SearchPageSnapshot<R>>) | undefined;
 
   return {
     snapshot(): SearchPageSnapshot<R> {
       return buildSnapshot(current, round);
+    },
+    lastSuccessfulMoreBySource():
+      Readonly<Record<string, boolean>> | undefined {
+      return current.lastSuccessfulMoreBySource === undefined
+        ? undefined
+        : { ...current.lastSuccessfulMoreBySource };
     },
     get hasMore(): boolean {
       return hasContinuingSources(current);
@@ -130,15 +154,14 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
         return Promise.reject(nextOptions.signal.reason);
       }
 
-      if (inFlight !== undefined) {
-        return inFlight;
-      }
+      if (joinInFlight !== undefined) return joinInFlight();
 
       if (!hasContinuingSources(current)) {
         return Promise.resolve(buildSnapshot(current, round));
       }
 
       const startTimer = nextOptions?.startTimer ?? options.startTimer;
+      let joined = false;
       const run = continueSourcePages(
         sourceList,
         baseInput,
@@ -160,18 +183,28 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
               more: entry.more,
             })),
             skipped: result.skipped.map((entry) => ({ ...entry })),
+            ...(result.lastSuccessfulMoreBySource === undefined
+              ? {}
+              : {
+                  lastSuccessfulMoreBySource: {
+                    ...result.lastSuccessfulMoreBySource,
+                  },
+                }),
           };
           round += 1;
-          inFlight = undefined;
-          return buildSnapshot(current, round);
+          joinInFlight = undefined;
+          return buildSnapshot(current, round, joined);
         },
         (error) => {
-          inFlight = undefined;
+          joinInFlight = undefined;
           throw error;
         },
       );
 
-      inFlight = run;
+      joinInFlight = () => {
+        joined = true;
+        return run;
+      };
       return run;
     },
   };

@@ -8,16 +8,16 @@ import {
 
 const SOURCE = "skills-directory";
 const PUBLIC_SKILL_BASE_URL = "https://www.skillsdirectory.com/skills/";
-const BAD_RESPONSE: ConnectorFailure = {
+const badResponse = (): ConnectorFailure => ({
   ok: false,
   kind: "bad-response",
   message: "The source returned an invalid response.",
-};
-const SIGN_IN_NEEDED: ConnectorFailure = {
+});
+const signInNeeded = (): ConnectorFailure => ({
   ok: false,
   kind: "sign-in-needed",
   message: "Skills Directory was skipped because it needs a user API key.",
-};
+});
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -61,7 +61,7 @@ function mapRegistrySkill(item: unknown): SourceListing | null {
   const scores: SourceScore[] = [];
   if (
     typeof item.stars === "number" &&
-    Number.isFinite(item.stars) &&
+    Number.isSafeInteger(item.stars) &&
     item.stars >= 0
   ) {
     scores.push({ label: "GitHub stars", value: item.stars });
@@ -107,9 +107,9 @@ export function mapSkillsDirectoryMainApiResponse(response: {
     !isRecord(response.body.error) ||
     response.body.error.code !== "MISSING_API_KEY"
   ) {
-    return BAD_RESPONSE;
+    return badResponse();
   }
-  return SIGN_IN_NEEDED;
+  return signInNeeded();
 }
 
 export function mapSkillsDirectoryRegistryResponse(
@@ -120,7 +120,7 @@ export function mapSkillsDirectoryRegistryResponse(
     body.registry !== "skillsdirectory" ||
     !Array.isArray(body.skills)
   ) {
-    return BAD_RESPONSE;
+    return badResponse();
   }
 
   const results: SourceListing[] = [];
@@ -136,7 +136,7 @@ export function mapSkillsDirectoryRegistryResponse(
   const total =
     pagination !== undefined &&
     typeof pagination.total === "number" &&
-    Number.isInteger(pagination.total) &&
+    Number.isSafeInteger(pagination.total) &&
     pagination.total >= 0
       ? { count: pagination.total, exact: false }
       : undefined;

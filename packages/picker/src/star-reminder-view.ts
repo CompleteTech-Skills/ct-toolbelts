@@ -18,7 +18,7 @@ export type ReminderAnswer = "not-now" | "never";
 
 const REPO_PART = /^[A-Za-z0-9._-]+$/;
 
-export function repoPage(repo: string): string {
+function parseRepo(repo: string): { fullName: string; href: string } {
   if (typeof repo !== "string") {
     throw new TypeError("Repository must be an owner/name string");
   }
@@ -37,7 +37,12 @@ export function repoPage(repo: string): string {
   ) {
     throw new TypeError("Repository owner and name contain invalid characters");
   }
-  return `https://github.com/${owner}/${name}`;
+  const fullName = `${owner}/${name}`;
+  return { fullName, href: `https://github.com/${fullName}` };
+}
+
+export function repoPage(repo: string): string {
+  return parseRepo(repo).href;
 }
 
 export function mayShowReminder(
@@ -68,12 +73,20 @@ export function mayShowReminder(
 }
 
 export function starReminderView(message: ReminderMessage): PickerView {
-  const href = repoPage(message.repo);
+  const { fullName, href } = parseRepo(message.repo);
+  const label = `Star ${fullName} on GitHub (opens in a new tab)`;
   return {
     title: "Star on GitHub",
     body: [
       el("p", {}, message.text),
-      el("a", { href }, "Star on GitHub"),
+      el(
+        "p",
+        {},
+        "Repository: ",
+        el("code", {}, fullName),
+        ". Opens separately in a new tab.",
+      ),
+      el("a", { href, "aria-label": label }, `Star ${fullName} on GitHub`),
       actionForm(
         "reminder-not-now",
         { message: message.id, answer: "not-now" },
@@ -114,6 +127,20 @@ export function readReminderAnswer(
   }
 
   const answer = submittedAnswer[0];
-  if (answer === "not-now" || answer === "never") return answer;
-  return null;
+  if (answer !== "not-now" && answer !== "never") return null;
+
+  if (Object.hasOwn(values, "action")) {
+    const submittedAction = values.action;
+    const expectedAction =
+      answer === "not-now" ? "reminder-not-now" : "reminder-never";
+    if (
+      !Array.isArray(submittedAction) ||
+      submittedAction.length !== 1 ||
+      submittedAction[0] !== expectedAction
+    ) {
+      return null;
+    }
+  }
+
+  return answer;
 }

@@ -120,6 +120,7 @@ export async function openSessionEvents(o: {
   now: () => Date;
 }): Promise<{
   record(e: NewSessionEvent): Promise<SessionEvent | null>;
+  refresh(): Promise<readonly SessionEvent[]>;
   list(): readonly SessionEvent[];
 }> {
   if (!isAbsolute(o.root))
@@ -129,14 +130,15 @@ export async function openSessionEvents(o: {
     root,
     `${createHash("sha256").update(o.sessionId).digest("hex")}.jsonl`,
   );
-  await o.files.mkdir(root);
+  const { files, now } = o;
+  await files.mkdir(root);
   let events: SessionEvent[] = [];
   let loaded = new Set<string>();
   let used = new Set<string>();
   let round = 1;
 
   async function replay() {
-    let fileText = await o.files.read(path);
+    let fileText = await files.read(path);
     const restored: SessionEvent[] = [];
     if (fileText !== null && fileText.length > 0) {
       const lines = fileText.split("\n");
@@ -185,10 +187,7 @@ export async function openSessionEvents(o: {
 
       if (truncatedPrefix !== null) {
         // Remove only the incomplete final fragment before any later append.
-        await o.files.truncate(
-          path,
-          Buffer.byteLength(truncatedPrefix, "utf8"),
-        );
+        await files.truncate(path, Buffer.byteLength(truncatedPrefix, "utf8"));
         fileText = truncatedPrefix;
       }
 
@@ -209,7 +208,7 @@ export async function openSessionEvents(o: {
       round: 1,
     };
   }
-  const initial = await o.files.withLock(path, replay);
+  const initial = await files.withLock(path, replay);
   events = initial.events;
   loaded = initial.loaded;
   used = initial.used;
@@ -220,7 +219,7 @@ export async function openSessionEvents(o: {
     async record(input) {
       const event = copyNewEvent(input);
       const pending = queue.then(() =>
-        o.files.withLock(path, async () => {
+        files.withLock(path, async () => {
           const state = await replay();
           const fileText = state.fileText;
           let nextLoaded = state.loaded;
@@ -237,7 +236,7 @@ export async function openSessionEvents(o: {
               return null;
             }
           }
-          const date = o.now();
+          const date = now();
           if (!(date instanceof Date) || !Number.isFinite(date.getTime()))
             invalid();
           const timestamp = date.toISOString();
@@ -265,7 +264,7 @@ export async function openSessionEvents(o: {
             !fileText.endsWith("\n");
           Object.freeze(stored);
           const serialized = `${needsSeparator ? "\n" : ""}${JSON.stringify(stored)}\n`;
-          await o.files.append(path, serialized);
+          await files.append(path, serialized);
           nextLoaded = new Set(state.loaded);
           nextUsed = new Set(state.used);
           if (event.type === "load") nextLoaded.add(key);
@@ -276,6 +275,23 @@ export async function openSessionEvents(o: {
           used = nextUsed;
           round = state.round + (event.type === "round-end" ? 1 : 0);
           return stored;
+        }),
+      );
+      queue = pending.then(
+        () => undefined,
+        () => undefined,
+      );
+      return pending;
+    },
+    async refresh() {
+      const pending = queue.then(() =>
+        o.files.withLock(path, async () => {
+          const state = await replay();
+          events = state.events;
+          loaded = state.loaded;
+          used = state.used;
+          round = state.round;
+          return Object.freeze([...events]);
         }),
       );
       queue = pending.then(
@@ -312,9 +328,11 @@ export function nodeEventFiles(
   const linkFile = (from: string, to: string) => retry(() => publish(from, to));
   const unlinkFile = (path: string) => retry(() => remove(path));
   // Publish the owner atomically. Windows symlinks can require elevated
-  // privileges, so link a fully written file on the same volume there.
+  // privileges, and macOS may expose a raced lock as a non-symlink to readlink,
+  // so use a fully written file on the same volume on both platforms.
   async function createLock(owner: string, path: string) {
-    if (platform !== "win32") return symlink(owner, path);
+    if (platform !== "win32" && platform !== "darwin")
+      return symlink(owner, path);
     const pending = join(dirname(path), `${randomUUID()}.tmp`);
     const handle = await openFile(pending, "wx", 0o600);
     try {
@@ -336,8 +354,16 @@ export function nodeEventFiles(
       throw error;
     }
   }
-  const readOwner = (path: string) =>
-    platform === "win32" ? readLockFile(path, "utf8") : readlink(path);
+  // macOS may have legacy symlink locks, so inspect the lock before reading it.
+  const readOwner = async (path: string) => {
+    if (platform === "darwin") {
+      const info = await lstat(path);
+      return info.isSymbolicLink()
+        ? readlink(path)
+        : readLockFile(path, "utf8");
+    }
+    return platform === "win32" ? readLockFile(path, "utf8") : readlink(path);
+  };
 
   async function currentOwner(path: string) {
     try {

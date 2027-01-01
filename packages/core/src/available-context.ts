@@ -1,4 +1,8 @@
-import type { LoadScoreInput } from "./load-score.ts";
+import {
+  addDecimalNumbers,
+  calculateResidentTokenTotal,
+  type LoadScoreInput,
+} from "./load-score.ts";
 
 export type ContextReport = {
   totalWindow: number | null;
@@ -60,6 +64,20 @@ function isResident(item: ContextItem): boolean {
   return item.kind !== "tool" || item.definitionInContext !== false;
 }
 
+function validateItemTokens(tokens: number): void {
+  if (!Number.isFinite(tokens) || tokens < 0)
+    throw new RangeError("item tokens must be a finite non-negative number");
+}
+
+function validateSnapshot(items: readonly ContextItem[]): void {
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (ids.has(item.id)) throw new Error("duplicate ids in resident snapshot");
+    ids.add(item.id);
+    validateItemTokens(item.tokens);
+  }
+}
+
 function availableFor(
   phase: Measured["phase"],
   report: ContextReport,
@@ -74,11 +92,16 @@ function availableFor(
     };
   }
   if (phase === "mid-session" && report.freeSpace !== null) {
-    const residentTokens = existingItems.reduce(
-      (sum, item) => sum + (isResident(item) ? item.tokens : 0),
-      0,
-    );
-    const tokens = report.freeSpace + residentTokens;
+    const residentTokens = calculateResidentTokenTotal({
+      items: existingItems.filter(isResident).map(({ kind, tokens }) => ({
+        kind,
+        tokens,
+        loaded: false,
+        resident: true,
+      })),
+    });
+    validNumber("resident context", residentTokens);
+    const tokens = addDecimalNumbers(report.freeSpace, residentTokens);
     validNumber("available context", tokens);
     return { tokens, basis: "free-space", estimate: false };
   }
@@ -110,55 +133,61 @@ export function changeContext(
   residentSnapshot?: readonly ContextItem[],
 ): ContextState {
   validateMeasurement(m);
+  if (residentSnapshot !== undefined) {
+    validateSnapshot(residentSnapshot);
+  }
   const ids = c.type === "unload" ? c.ids : c.items.map((item) => item.id);
-  if (new Set(ids).size !== ids.length) {
+  const changedIds = new Set(ids);
+  if (changedIds.size !== ids.length) {
     throw new Error("duplicate ids in context change");
+  }
+  if (c.type !== "unload") {
+    for (const item of c.items) validateItemTokens(item.tokens);
+  }
+
+  // Each ID changes at most once, so appended items never need indexing.
+  const priorIndex = new Map<string, number>();
+  if (changedIds.size > 0) {
+    s.items.forEach(({ id }, index) => {
+      if (!priorIndex.has(id)) priorIndex.set(id, index);
+    });
   }
 
   let items: ContextItem[];
   if (c.type === "unload") {
-    for (const id of c.ids) {
-      if (!s.items.some((item) => item.id === id))
-        throw new Error(`unknown item id: ${id}`);
+    for (const id of changedIds) {
+      if (!priorIndex.has(id)) throw new Error(`unknown item id: ${id}`);
     }
     const removed = new Set(c.removedIds ?? []);
     if (removed.size !== (c.removedIds?.length ?? 0))
       throw new Error("duplicate removed ids in context change");
     for (const id of removed) {
-      if (!c.ids.includes(id))
+      if (!changedIds.has(id))
         throw new Error(`removed id not unloaded: ${id}`);
     }
     items = s.items
       .filter((item) => !removed.has(item.id))
       .map((item) => ({ ...item }));
   } else {
-    for (const item of c.items) {
-      if (!Number.isFinite(item.tokens) || item.tokens < 0)
-        throw new RangeError(
-          "item tokens must be a finite non-negative number",
-        );
-    }
     items = s.items.map((item) => ({ ...item }));
     for (const incoming of c.items) {
-      const index = items.findIndex((item) => item.id === incoming.id);
-      if (index < 0) {
+      const index = priorIndex.get(incoming.id);
+      if (index === undefined) {
         if (c.type === "expand")
           throw new Error(`unknown item id: ${incoming.id}`);
         items.push({ ...incoming });
       } else {
         const previous = items[index];
+        if (isResident(previous) && !isResident(incoming)) {
+          continue;
+        }
         if (
           incoming.tokens > previous.tokens ||
           (!isResident(previous) && isResident(incoming))
         ) {
           items[index] = {
             ...incoming,
-            tokens: isResident(previous)
-              ? Math.max(previous.tokens, incoming.tokens)
-              : incoming.tokens,
-            ...(isResident(previous) && !isResident(incoming)
-              ? { definitionInContext: true }
-              : {}),
+            tokens: incoming.tokens,
           };
         }
       }

@@ -2,7 +2,11 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { checkIndexEntry, type IndexEntry } from "./index-entry.ts";
-import { openLockFile } from "./lock-file.ts";
+import {
+  openLockFile,
+  retryWindowsFileOperation,
+  type LockFileOptions,
+} from "./lock-file.ts";
 
 export type IndexFile = {
   read(): Promise<string | undefined>;
@@ -30,12 +34,32 @@ export interface LocalIndex {
   shareable(): IndexEntry[];
 }
 
+const SUPPORTED_FORMAT_VERSION = 1;
+
 type ScopedEntry = { scope: string; entry: IndexEntry };
 type StoredFile = { version: 1; records: ScopedEntry[] };
 
-function readScopes(
-  text: string | undefined,
-): Map<string, Map<string, IndexEntry>> {
+type ReadResult =
+  | {
+      status: "supported";
+      scopes: Map<string, Map<string, IndexEntry>>;
+    }
+  | {
+      status: "unsupported";
+      version: unknown;
+      scopes: Map<string, Map<string, IndexEntry>>;
+    };
+
+function formatVersion(version: unknown): string {
+  if (version === undefined) return "undefined";
+  try {
+    return JSON.stringify(version) ?? String(version);
+  } catch {
+    return String(version);
+  }
+}
+
+function readScopes(text: string | undefined): ReadResult {
   const scopes = new Map<string, Map<string, IndexEntry>>();
   try {
     if (text !== undefined) {
@@ -45,7 +69,18 @@ function readScopes(
         typeof parsed === "object" &&
         !Array.isArray(parsed)
       ) {
-        const records = (parsed as { records?: unknown }).records;
+        const envelope = parsed as { version?: unknown; records?: unknown };
+        if (
+          Object.hasOwn(envelope, "version") &&
+          envelope.version !== SUPPORTED_FORMAT_VERSION
+        ) {
+          return {
+            status: "unsupported",
+            version: envelope.version,
+            scopes,
+          };
+        }
+        const records = envelope.records;
         if (Array.isArray(records)) {
           for (const record of records) {
             try {
@@ -76,7 +111,7 @@ function readScopes(
   } catch {
     // A missing or damaged index is rebuilt from the next successful source refresh.
   }
-  return scopes;
+  return { status: "supported", scopes };
 }
 
 function cloneScopes(
@@ -148,7 +183,9 @@ function mergeEntries(entries: readonly IndexEntry[]): IndexEntry {
 }
 
 export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
-  const scopes = readScopes(await file.read());
+  const initial = readScopes(await file.read());
+  const scopes = initial.scopes;
+  let openedSupported = initial.status === "supported";
 
   let tail: Promise<void> = Promise.resolve();
   const snapshot = (): ScopedEntry[] =>
@@ -210,12 +247,38 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
     const operation = tail.then(async () => {
       const transaction = async () => {
         const latest = readScopes(await file.read());
-        const base = reconcileMemory(latest, scopes);
+        if (latest.status === "unsupported" && openedSupported) {
+          throw new Error(
+            `Incompatible local index format version ${formatVersion(latest.version)}; expected ${SUPPORTED_FORMAT_VERSION}. Existing index file was left intact.`,
+          );
+        }
+        const base = reconcileMemory(latest.scopes, scopes);
         const next = cloneScopes(base);
+        const membersById = new Map<string, Set<Map<string, IndexEntry>>>();
+        const addMember = (
+          id: string,
+          values: Map<string, IndexEntry>,
+        ): void => {
+          let members = membersById.get(id);
+          if (!members) membersById.set(id, (members = new Set()));
+          members.add(values);
+        };
+        const removeMember = (
+          id: string,
+          values: Map<string, IndexEntry>,
+        ): void => {
+          const members = membersById.get(id);
+          if (!members) return;
+          members.delete(values);
+          if (members.size === 0) membersById.delete(id);
+        };
         for (const { scope } of prepared) {
           const current = next.get(scope) ?? new Map<string, IndexEntry>();
           if (replace) current.clear();
           next.set(scope, current);
+        }
+        for (const values of next.values()) {
+          for (const id of values.keys()) addMember(id, values);
         }
         for (const { scope, checked } of prepared) {
           const previous = base.get(scope);
@@ -238,24 +301,32 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
               nextEntry = mergeEntries([existing, entry]);
             }
 
-            const protectSaved =
-              !entry.mayBeSaved &&
-              (prior?.mayBeSaved ||
-                [...next.values()].some(
-                  (values) => values.get(entry.id)?.mayBeSaved,
-                ));
+            const members = membersById.get(entry.id);
+            let protectSaved = !entry.mayBeSaved && prior?.mayBeSaved === true;
+            if (!entry.mayBeSaved && !protectSaved && members) {
+              for (const values of members) {
+                if (values.get(entry.id)?.mayBeSaved) {
+                  protectSaved = true;
+                  break;
+                }
+              }
+            }
             let isPrivate = entry.private || prior?.private === true;
-            for (const values of next.values()) {
-              const other = values.get(entry.id);
-              if (!other) continue;
-              isPrivate ||= other.private;
-              if (!protectSaved && other.version !== entry.version) {
-                values.delete(entry.id);
-              } else if (entry.private && !other.private) {
-                values.set(entry.id, { ...other, private: true });
+            if (members) {
+              for (const values of members) {
+                const other = values.get(entry.id);
+                if (!other) continue;
+                isPrivate ||= other.private;
+                if (!protectSaved && other.version !== entry.version) {
+                  values.delete(entry.id);
+                  removeMember(entry.id, values);
+                } else if (entry.private && !other.private) {
+                  values.set(entry.id, { ...other, private: true });
+                }
               }
             }
             current.set(entry.id, { ...nextEntry, private: isPrivate });
+            addMember(entry.id, current);
           }
         }
         for (const { scope } of prepared) {
@@ -268,8 +339,12 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
               .map((entry) => ({ scope: name, entry })),
         );
         await file.replace(
-          JSON.stringify({ version: 1, records } satisfies StoredFile),
+          JSON.stringify({
+            version: SUPPORTED_FORMAT_VERSION,
+            records,
+          } satisfies StoredFile),
         );
+        openedSupported = true;
         scopes.clear();
         for (const [name, values] of next) scopes.set(name, values);
       };
@@ -326,7 +401,16 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
   };
 }
 
-export function nodeIndexFile(filename: string): IndexFile {
+export function nodeIndexFile(
+  filename: string,
+  lockOptions?: Pick<
+    LockFileOptions,
+    "platform" | "delay" | "delayMs" | "maxTransientAttempts"
+  > & { remove?: typeof rm },
+): IndexFile {
+  const removeFile = lockOptions?.remove ?? rm;
+  const retry = <T>(operation: () => Promise<T>) =>
+    retryWindowsFileOperation(operation, lockOptions);
   return {
     async withLock(operation) {
       const folder = path.dirname(filename);
@@ -337,7 +421,7 @@ export function nodeIndexFile(filename: string): IndexFile {
         await handle.close();
         return await operation();
       } finally {
-        await rm(lock, { force: true });
+        await retry(() => removeFile(lock, { force: true }));
       }
     },
     async read() {

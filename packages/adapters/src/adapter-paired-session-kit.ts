@@ -29,7 +29,12 @@ function sameContext(actual: unknown, expected: ContextReport): boolean {
 }
 
 function supported<T>(value: Support<T>): value is { supported: true; use: T } {
-  return value.supported;
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { supported?: unknown }).supported === true &&
+    typeof (value as { use?: unknown }).use === "function"
+  );
 }
 
 function reason(value: unknown): string | null {
@@ -68,11 +73,14 @@ export async function checkPairedAdapterSessions(
       problems.push(`${fixture.label}: rounds missing or malformed`);
   }
 
-  if (roundFixtures.length === 2) {
-    const counts = new Map(fixtures.map(({ label }) => [label, 0]));
-    const unsubscribes: Array<() => void> = [];
+  if (roundFixtures.length > 0) {
+    const counts = new Map(roundFixtures.map(({ label }) => [label, 0]));
+    const unsubscribes: Array<{
+      fixture: PairedSessionFixture;
+      unsubscribe: () => void;
+    }> = [];
     try {
-      for (const fixture of fixtures) {
+      for (const fixture of roundFixtures) {
         const rounds = fixture.adapter.rounds as Extract<
           typeof fixture.adapter.rounds,
           { supported: true }
@@ -92,35 +100,57 @@ export async function checkPairedAdapterSessions(
           problems.push(
             `${fixture.label}: rounds did not return an unsubscribe function`,
           );
-        } else unsubscribes.push(unsubscribe);
+        } else unsubscribes.push({ fixture, unsubscribe });
       }
-      await left.deliverRound({ sessionId: left.label });
-      await right.deliverRound({ sessionId: right.label });
-      for (const fixture of fixtures) {
+      for (const fixture of roundFixtures)
+        await fixture.deliverRound({ sessionId: fixture.label });
+      for (const fixture of roundFixtures) {
         if (counts.get(fixture.label) !== 1) {
           problems.push(
             `${fixture.label}: rounds did not receive exactly its own session`,
           );
         }
       }
-      const firstUnsubscribe = unsubscribes.shift();
-      firstUnsubscribe?.();
-      await left.deliverRound({ sessionId: left.label });
-      await right.deliverRound({ sessionId: right.label });
-      if ((counts.get(left.label) ?? 0) !== 1)
-        problems.push(`${left.label}: rounds fired after unsubscribing`);
-      if ((counts.get(right.label) ?? 0) !== 2)
-        problems.push(
-          `${right.label}: rounds stopped after the other instance unsubscribed`,
-        );
+      const first = unsubscribes.shift();
+      if (first) {
+        const beforeUnsubscribe = new Map(counts);
+        try {
+          first.unsubscribe();
+        } catch {
+          problems.push(
+            `${first.fixture.label}: round unsubscribe threw an error`,
+          );
+        }
+        for (const fixture of roundFixtures)
+          await fixture.deliverRound({ sessionId: fixture.label });
+        if (
+          (counts.get(first.fixture.label) ?? 0) !==
+          (beforeUnsubscribe.get(first.fixture.label) ?? 0)
+        )
+          problems.push(
+            `${first.fixture.label}: rounds fired after unsubscribing`,
+          );
+        for (const fixture of roundFixtures) {
+          if (fixture === first.fixture) continue;
+          if (
+            (counts.get(fixture.label) ?? 0) !==
+            (beforeUnsubscribe.get(fixture.label) ?? 0) + 1
+          )
+            problems.push(
+              `${fixture.label}: rounds stopped after the other instance unsubscribed`,
+            );
+        }
+      }
     } catch {
       problems.push("round isolation check threw an error");
     } finally {
-      for (const unsubscribe of unsubscribes.reverse()) {
+      for (const entry of unsubscribes.reverse()) {
         try {
-          unsubscribe();
+          entry.unsubscribe();
         } catch {
-          problems.push("round unsubscribe threw an error");
+          problems.push(
+            `${entry.fixture.label}: round unsubscribe threw an error`,
+          );
         }
       }
     }
@@ -139,7 +169,7 @@ export async function checkPairedAdapterSessions(
     else if (!supported(capability))
       problems.push(`${fixture.label}: contextSize missing or malformed`);
   }
-  if (contextFixtures.length === 2) {
+  if (contextFixtures.length > 0) {
     const initial = new Map([
       [left.label, { totalWindow: 101, freeSpace: 71 }],
       [right.label, { totalWindow: 202, freeSpace: 142 }],
@@ -149,9 +179,9 @@ export async function checkPairedAdapterSessions(
       [right.label, { totalWindow: 206, freeSpace: 138 }],
     ]);
     try {
-      for (const fixture of fixtures)
+      for (const fixture of contextFixtures)
         await fixture.observeContext(initial.get(fixture.label)!);
-      for (const fixture of fixtures) {
+      for (const fixture of contextFixtures) {
         const contextSize = fixture.adapter.contextSize as Extract<
           typeof fixture.adapter.contextSize,
           { supported: true }
@@ -162,33 +192,47 @@ export async function checkPairedAdapterSessions(
             `${fixture.label}: contextSize did not return its own initial observation`,
           );
       }
-      await left.observeContext(updated.get(left.label)!);
-      for (const fixture of fixtures) {
-        const expected =
-          fixture === left
-            ? updated.get(left.label)!
-            : initial.get(right.label)!;
-        const contextSize = fixture.adapter.contextSize as Extract<
-          typeof fixture.adapter.contextSize,
-          { supported: true }
-        >;
-        if (!sameContext(await contextSize.use(), expected)) {
-          problems.push(
-            `${fixture.label}: contextSize changed after the other instance's interleaved update`,
-          );
+      if (contextFixtures.length === 2) {
+        await left.observeContext(updated.get(left.label)!);
+        for (const fixture of contextFixtures) {
+          const expected =
+            fixture === left
+              ? updated.get(left.label)!
+              : initial.get(right.label)!;
+          const contextSize = fixture.adapter.contextSize as Extract<
+            typeof fixture.adapter.contextSize,
+            { supported: true }
+          >;
+          if (!sameContext(await contextSize.use(), expected)) {
+            problems.push(
+              `${fixture.label}: contextSize changed after the other instance's interleaved update`,
+            );
+          }
         }
-      }
-      await right.observeContext(updated.get(right.label)!);
-      for (const fixture of fixtures) {
-        const contextSize = fixture.adapter.contextSize as Extract<
-          typeof fixture.adapter.contextSize,
+        await right.observeContext(updated.get(right.label)!);
+        for (const fixture of contextFixtures) {
+          const contextSize = fixture.adapter.contextSize as Extract<
+            typeof fixture.adapter.contextSize,
+            { supported: true }
+          >;
+          if (
+            !sameContext(await contextSize.use(), updated.get(fixture.label)!)
+          ) {
+            problems.push(
+              `${fixture.label}: contextSize lost its observation after interleaved updates`,
+            );
+          }
+        }
+      } else {
+        const only = contextFixtures[0];
+        await only.observeContext(updated.get(only.label)!);
+        const contextSize = only.adapter.contextSize as Extract<
+          typeof only.adapter.contextSize,
           { supported: true }
         >;
-        if (
-          !sameContext(await contextSize.use(), updated.get(fixture.label)!)
-        ) {
+        if (!sameContext(await contextSize.use(), updated.get(only.label)!)) {
           problems.push(
-            `${fixture.label}: contextSize lost its observation after interleaved updates`,
+            `${only.label}: contextSize did not return its updated observation`,
           );
         }
       }

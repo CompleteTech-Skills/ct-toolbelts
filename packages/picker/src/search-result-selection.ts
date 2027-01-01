@@ -187,6 +187,11 @@ function beltRowFromMatch(
     sources: [...new Set(entry.sources.value)],
     trust: callerTrustLabel(entry.id, trustLabels),
     scores: [],
+    beltMatch: {
+      covers: match.covers,
+      matched: [...match.matched],
+      missing: [...match.missing],
+    },
   };
 }
 
@@ -212,6 +217,50 @@ function cloneBeltItem(item: BeltViewItem): BeltViewItem {
     ...(item.unavailable === undefined
       ? {}
       : { unavailable: item.unavailable }),
+  };
+}
+
+function cloneRow(row: ResultRow): ResultRow {
+  return {
+    id: row.id,
+    kind: row.kind,
+    name: row.name,
+    ...(row.description === undefined ? {} : { description: row.description }),
+    provider: row.provider,
+    sources: [...row.sources],
+    trust: row.trust,
+    scores: row.scores.map((score) => ({
+      source: score.source,
+      label: score.label,
+      value: score.value,
+      ...(score.max === undefined ? {} : { max: score.max }),
+    })),
+    ...(row.beltMatch === undefined
+      ? {}
+      : {
+          beltMatch: {
+            covers: row.beltMatch.covers,
+            matched: [...row.beltMatch.matched],
+            missing: [...row.beltMatch.missing],
+          },
+        }),
+  };
+}
+
+function cloneTarget(target: SelectionItemTarget): SelectionItemTarget {
+  if (target.kind === "belt") {
+    return {
+      kind: "belt",
+      id: target.id,
+      row: cloneRow(target.row),
+      match: structuredClone(target.match),
+    };
+  }
+  return {
+    kind: "items",
+    ids: [...target.ids],
+    rows: target.rows.map(cloneRow),
+    listings: target.listings.map((listing) => structuredClone(listing)),
   };
 }
 
@@ -265,11 +314,20 @@ export function buildSearchSelection(
     }
   }
 
+  let beltNotice: string | undefined;
+  if (input.belts?.next === "single-items") {
+    beltNotice = "No match found among the belts we could check.";
+    if (input.belts.publicUnavailable) {
+      beltNotice += " Public belts could not be searched.";
+    }
+  }
+
   const state = searchStateFrom(
     input.text,
     rows,
     skipped,
     input.respondingSources,
+    beltNotice,
   );
   const view = searchView(state);
 
@@ -292,7 +350,8 @@ export function buildSearchSelection(
 export async function selectSearchResult(
   options: SelectSearchResultOptions,
 ): Promise<SelectSearchResultOutcome> {
-  if (options.requestId.trim() === "") {
+  const requestId = options.requestId;
+  if (requestId.trim() === "") {
     return { ok: false, message: "Missing request id." };
   }
 
@@ -302,8 +361,13 @@ export async function selectSearchResult(
   }
 
   const rowsById = new Map<string, ResultRow>();
+  const ambiguousIds = new Set<string>();
   for (const row of options.snapshot.rows) {
-    rowsById.set(row.id, row);
+    if (rowsById.has(row.id)) {
+      ambiguousIds.add(row.id);
+    } else {
+      rowsById.set(row.id, row);
+    }
   }
 
   let target: SelectionItemTarget;
@@ -311,6 +375,12 @@ export async function selectSearchResult(
     const beltId = singleValue(options.values, "belt");
     if (beltId === undefined) {
       return { ok: false, message: "Select a single belt." };
+    }
+    if (ambiguousIds.has(beltId)) {
+      return {
+        ok: false,
+        message: `Selected result is ambiguous: ${beltId}. Search again.`,
+      };
     }
     const row = rowsById.get(beltId);
     const match = options.snapshot.beltsById.get(beltId);
@@ -320,8 +390,26 @@ export async function selectSearchResult(
         message: "Selected belt is no longer available. Search again.",
       };
     }
-    target = { kind: "belt", id: beltId, row, match };
+    target = {
+      kind: "belt",
+      id: beltId,
+      row: cloneRow(row),
+      match: structuredClone(match),
+    };
   } else {
+    const requestedItems = Object.hasOwn(options.values, "item")
+      ? options.values.item
+      : undefined;
+    if (Array.isArray(requestedItems)) {
+      for (const id of requestedItems) {
+        if (typeof id === "string" && ambiguousIds.has(id)) {
+          return {
+            ok: false,
+            message: `Selected result is ambiguous: ${id}. Search again.`,
+          };
+        }
+      }
+    }
     const picks = readPicks(options.values, options.snapshot.rows);
     if (!picks.ok) {
       return picks;
@@ -343,14 +431,14 @@ export async function selectSearchResult(
     target = {
       kind: "items",
       ids: [...picks.ids],
-      rows: selectedRows,
-      listings: selectedListings,
+      rows: selectedRows.map(cloneRow),
+      listings: selectedListings.map((listing) => structuredClone(listing)),
     };
   }
 
   let resolved: ResolveSelectionResult;
   try {
-    resolved = await options.resolveItems(target);
+    resolved = await options.resolveItems(cloneTarget(target));
   } catch {
     return { ok: false, message: "Could not resolve selected item details." };
   }
@@ -362,6 +450,13 @@ export async function selectSearchResult(
   if (resolved.value.items.length === 0) {
     return { ok: false, message: "No items were resolved for this selection." };
   }
+
+  const resolvedName = resolved.value.name;
+  const resolvedDescription =
+    resolved.value.description === undefined ||
+    resolved.value.description === ""
+      ? undefined
+      : resolved.value.description;
 
   const itemIds = new Set<string>();
   const resolvedItems: BeltViewItem[] = [];
@@ -376,8 +471,8 @@ export async function selectSearchResult(
   let preview: ScorePreviewResult;
   try {
     preview = await options.previewScore({
-      requestId: options.requestId,
-      target,
+      requestId,
+      target: cloneTarget(target),
       items: resolvedItems
         .filter(
           (item) => item.unavailable === undefined || item.unavailable === "",
@@ -388,7 +483,7 @@ export async function selectSearchResult(
     return { ok: false, message: "Could not calculate load score preview." };
   }
 
-  const warning = describeScore(preview.score, {
+  const warning = describeScore(structuredClone(preview.score), {
     estimate: preview.estimate,
     personPresent: preview.personPresent,
     ...(preview.usageBasis === undefined
@@ -406,19 +501,18 @@ export async function selectSearchResult(
   });
 
   const beltInput: BeltViewInput = {
-    requestId: options.requestId,
-    name: resolved.value.name,
-    ...(resolved.value.description === undefined ||
-    resolved.value.description === ""
+    requestId,
+    name: resolvedName,
+    ...(resolvedDescription === undefined
       ? {}
-      : { description: resolved.value.description }),
-    items: resolvedItems,
+      : { description: resolvedDescription }),
+    items: resolvedItems.map(cloneBeltItem),
     warning,
   };
 
   return {
     ok: true,
-    requestId: options.requestId,
+    requestId,
     target,
     beltInput,
     view: beltView(beltInput),

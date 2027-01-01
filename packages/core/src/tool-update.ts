@@ -165,7 +165,6 @@ export async function reviewTools(o: {
       scopeId: o.scopeId,
       setting: o.setting,
       evidence: expected.evidence,
-      tableRowDisclosed: true,
     });
     const exactUpdateApproval =
       expected.evidence?.itemId === `${o.server}/${expected.name}` &&

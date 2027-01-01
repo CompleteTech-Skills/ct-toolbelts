@@ -38,6 +38,8 @@ export type IdleReminderPickerReturn =
       underlyingView(): PickerView;
       isReminderVisible(): boolean;
       updateView(view: PickerView): void;
+      /** Call whenever presence or the opt-out preference changes. */
+      invalidateEligibility(): void;
       markWorkStarted(): void;
       handleAnswer(values: ActionValues): Promise<IdleReminderDismissal | null>;
       dispose(): Promise<void>;
@@ -49,6 +51,8 @@ export type IdleReminderPickerReturn =
       underlyingView(): PickerView;
       isReminderVisible(): boolean;
       updateView(view: PickerView): void;
+      /** Call whenever presence or the opt-out preference changes. */
+      invalidateEligibility(): void;
       markWorkStarted(): void;
       handleAnswer(values: ActionValues): Promise<IdleReminderDismissal | null>;
       dispose(): Promise<void>;
@@ -225,6 +229,13 @@ export function startIdleReminderPickerReturn(
   };
 
   const markWorkStarted = (): void => {
+    const reminder = activeReminder;
+    if (reminder) {
+      activeReminder = null;
+      if (!disposed) {
+        void notifyViewChange(latestView, "reminder-dismissed", false);
+      }
+    }
     delivery.markWorkStarted();
   };
 
@@ -262,6 +273,7 @@ export function startIdleReminderPickerReturn(
       underlyingView,
       isReminderVisible,
       updateView,
+      invalidateEligibility: delivery.invalidateEligibility,
       markWorkStarted,
       handleAnswer,
       dispose,
@@ -274,6 +286,7 @@ export function startIdleReminderPickerReturn(
     underlyingView,
     isReminderVisible,
     updateView,
+    invalidateEligibility: delivery.invalidateEligibility,
     markWorkStarted,
     handleAnswer,
     dispose,
