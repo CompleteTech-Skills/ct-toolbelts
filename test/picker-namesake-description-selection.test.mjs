@@ -83,7 +83,7 @@ function assertRowMetadata(html, row, index, selected) {
   assert.ok(comparisonRows, "same-name comparison entries are present");
   const entry = comparisonRows.match(
     new RegExp(
-      `<li>([\\s\\S]*?Original result row ${index + 1}, result-${index}[\\s\\S]*?)</li>`,
+      `<li>((?:(?!<li>)[\\s\\S])*?Original result row ${index + 1}, result-${index}(?:(?!<li>)[\\s\\S])*?)</li>`,
     ),
   )?.[1];
   assert.ok(entry, `comparison entry belongs to result row ${index}`);

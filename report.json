@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The comparison assertion could read metadata from earlier list entries.",
+      "done": "Bounded the comparison-entry match so it cannot cross another <li>; the targeted picker selection test checks each row's provider, sources, score, and selection within that entry."
+    }
+  ],
+  "tests": "In repo/, `node --experimental-strip-types --test --test-concurrency=1 test/picker-namesake-description-selection.test.mjs` passed (1 test), and `npm run typecheck` passed. Installed @types/node 22.19.0 and ajv 8.20.0 differ from package.json pins 22.20.8 and 8.21.0. Prettier 3.10.3, TypeScript 5.9.3, and ajv-formats 3.0.1 match their pins. No build or full suite was run.",
+  "left": []
+}
