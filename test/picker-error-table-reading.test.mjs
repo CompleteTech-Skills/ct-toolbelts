@@ -6,18 +6,28 @@ import { checkKeyboardReadingOrder } from "../packages/picker/src/picker-keyboar
 import { el } from "../packages/picker/src/picker-view.ts";
 
 const records = {
-  cedar: { name: "Cedar", minimum: "4" },
-  maple: { name: "Maple", minimum: "7" },
+  cedar: { name: "Cedar", minimum: "4", initialMinimum: "0" },
+  maple: { name: "Maple", minimum: "7", initialMinimum: "11" },
 };
 
 function pickerView(
   order,
-  { missingHeader = false, misplacedError = false } = {},
+  {
+    values = Object.fromEntries(
+      Object.entries(records).map(([key, record]) => [
+        key,
+        record.initialMinimum,
+      ]),
+    ),
+    missingHeader = false,
+    misplacedError = false,
+  } = {},
 ) {
   const bodyRows = order.map((key) => {
     const record = records[key];
     const fieldId = `${key}-minimum`;
     const errorId = `${key}-minimum-error`;
+    const isInvalid = Number(values[key]) < 1 || Number(values[key]) > 10;
     const associatedError =
       misplacedError && key === "cedar" ? "maple-minimum-error" : errorId;
     return el(
@@ -40,14 +50,19 @@ function pickerView(
             id: fieldId,
             name: `${key}-minimum`,
             type: "number",
-            "aria-invalid": "true",
-            "aria-describedby": associatedError,
+            value: values[key],
+            ...(isInvalid ? { "aria-invalid": "true" } : {}),
+            ...(isInvalid ? { "aria-describedby": associatedError } : {}),
           }),
-          el(
-            "p",
-            { id: errorId, class: "error", role: "alert" },
-            `${record.name} minimum score must be a whole number from 1 to 10.`,
-          ),
+          ...(isInvalid
+            ? [
+                el(
+                  "p",
+                  { id: errorId, class: "error", role: "alert" },
+                  `${record.name} minimum score must be a whole number from 1 to 10.`,
+                ),
+              ]
+            : []),
           el(
             "button",
             { type: "submit", id: `${key}-save` },
@@ -90,15 +105,20 @@ const controlIds = (view) =>
 
 test("keyboard users can follow invalid fields and their errors after table rows reorder", () => {
   const beforeCorrection = pickerView(["cedar", "maple"]);
-  const afterCorrection = pickerView(["maple", "cedar"]);
+  const afterCorrection = pickerView(["maple", "cedar"], {
+    values: {
+      cedar: records.cedar.minimum,
+      maple: records.maple.initialMinimum,
+    },
+  });
 
-  for (const [step, view, order] of [
-    ["initial submission", beforeCorrection, ["cedar", "maple"]],
-    ["correction with reordered rows", afterCorrection, ["maple", "cedar"]],
+  for (const [step, view, order, expectedInvalidFields] of [
+    ["initial submission", beforeCorrection, ["cedar", "maple"], 2],
+    ["correction with reordered rows", afterCorrection, ["maple", "cedar"], 1],
   ]) {
     assert.deepEqual(pickerTableHeaderProblems(view.body), [], step);
     const errors = auditPickerFormErrors(view);
-    assert.equal(errors.invalidFieldsInspected, 2, step);
+    assert.equal(errors.invalidFieldsInspected, expectedInvalidFields, step);
     assert.deepEqual(errors.problems, [], step);
 
     const keyboard = checkKeyboardReadingOrder(view);
@@ -112,23 +132,35 @@ test("keyboard users can follow invalid fields and their errors after table rows
       step,
     );
     for (const key of order) {
-      const input = view.body[0].children[1].children
-        .find((row) => row.attrs.id === `${key}-row`)
-        .children[1].children[0].children.find((node) => node.tag === "input");
+      const row = view.body[0].children[1].children.find(
+        (candidate) => candidate.attrs.id === `${key}-row`,
+      );
+      const formChildren = row.children[1].children[0].children;
+      const input = formChildren.find((node) => node.tag === "input");
+      const expectedValue =
+        step === "initial submission"
+          ? records[key].initialMinimum
+          : key === "cedar"
+            ? records.cedar.minimum
+            : records[key].initialMinimum;
+      const shouldBeInvalid = key !== "cedar" || step === "initial submission";
+      assert.equal(input.attrs.value, expectedValue, step);
+      assert.equal(
+        input.attrs["aria-invalid"],
+        shouldBeInvalid ? "true" : undefined,
+        step,
+      );
       assert.equal(
         input.attrs["aria-describedby"],
-        `${key}-minimum-error`,
+        shouldBeInvalid ? `${key}-minimum-error` : undefined,
         step,
       );
-      assert.match(
-        view.body[0].children[1].children
-          .find((row) => row.attrs.id === `${key}-row`)
-          .children[1].children[0].children.find(
-            (node) => node.attrs.id === `${key}-minimum-error`,
-          ).children[0],
-        new RegExp(records[key].name),
-        step,
+      const error = formChildren.find(
+        (node) => node.attrs.id === `${key}-minimum-error`,
       );
+      assert.equal(Boolean(error), shouldBeInvalid, step);
+      if (error)
+        assert.match(error.children[0], new RegExp(records[key].name), step);
     }
   }
 
