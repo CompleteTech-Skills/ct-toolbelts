@@ -166,17 +166,28 @@ function labelForProject(
 export async function reviewPinScopeNamesakeRemoval(
   input: PinScopeNamesakeReviewInput,
 ): Promise<PinScopeNamesakeReview> {
+  const agent = input.agent;
+  const project = input.project;
+  const removing: SavedPin = {
+    belt: input.removing.belt,
+    agent: input.removing.agent,
+    project: input.removing.project,
+  };
+  const pins: SavedPin[] = input.pins.map((pin) => ({
+    belt: pin.belt,
+    agent: pin.agent,
+    project: pin.project,
+  }));
+
   const preview = await previewPinEffectiveScope({
-    pins: input.pins,
-    agent: input.agent,
-    project: input.project,
-    removing: input.removing,
+    pins,
+    agent,
+    project,
+    removing,
   });
 
-  const beforeLabels = presentPinProjectLabels(input.pins);
-  const remainingPins = input.pins.filter(
-    (pin) => !samePin(pin, input.removing),
-  );
+  const beforeLabels = presentPinProjectLabels(pins);
+  const remainingPins = pins.filter((pin) => !samePin(pin, removing));
   const afterLabels = presentPinProjectLabels(remainingPins);
 
   const beforeProjectLabels = projectLabelMap(beforeLabels);
@@ -189,11 +200,11 @@ export async function reviewPinScopeNamesakeRemoval(
   }
 
   const normalizedRemoving: SavedPin = {
-    belt: input.removing.belt,
-    agent: input.removing.agent,
-    project: normalizeProject(input.removing.project),
+    belt: removing.belt,
+    agent: removing.agent,
+    project: normalizeProject(removing.project),
   };
-  const presentInSuppliedPins = input.pins.some((pin) =>
+  const presentInSuppliedPins = pins.some((pin) =>
     samePin(pin, normalizedRemoving),
   );
   const target: PinScopeNamesakeTarget = {
@@ -212,10 +223,10 @@ export async function reviewPinScopeNamesakeRemoval(
     presentInSuppliedPins,
   };
 
-  const sessionProject = normalizeProject(input.project);
+  const sessionProject = normalizeProject(project);
   const session: PinScopeNamesakeSession = {
-    identity: buildIdentity(input.agent, sessionProject),
-    agent: input.agent,
+    identity: buildIdentity(agent, sessionProject),
+    agent,
     project: sessionProject,
     scopeKind: sessionProject === null ? "every-session" : "project",
     scopeLabel: labelForProject(sessionProject, beforeProjectLabels),
@@ -240,8 +251,8 @@ export async function reviewPinScopeNamesakeRemoval(
           const resolved = resolve(scope.project);
           return {
             kind: "project",
-            identity: buildIdentity(input.agent, resolved),
-            agent: input.agent,
+            identity: buildIdentity(agent, resolved),
+            agent,
             project: resolved,
             fullProjectPath: resolved,
             scopeLabel: labelForProject(resolved, beforeProjectLabels),
