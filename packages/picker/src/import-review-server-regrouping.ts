@@ -112,6 +112,12 @@ function fullSignature(row: ServerRegroupingToolRow): string {
   ]);
 }
 
+function rowIdentity(row: ImportRow): string {
+  return row.kind === "tool"
+    ? JSON.stringify(["tool", row.server, row.tool])
+    : JSON.stringify(["skill", row.repo, row.path]);
+}
+
 function hasAddressChanged(
   previous: ServerRegroupingToolRow,
   current: ServerRegroupingToolRow,
@@ -269,18 +275,25 @@ export function compareImportReviewServerRegrouping(
       break;
     }
   }
-  if (!reordered && exactPairs.length > 0) {
-    // Also detect reordering relative to non-tool rows (e.g. skills moving around tools).
-    const allPrevToolIndices = previous.result.rows
-      .map((row, index) => (row.kind === "tool" ? index : -1))
-      .filter((index) => index >= 0);
-    const allCurrToolIndices = current.result.rows
-      .map((row, index) => (row.kind === "tool" ? index : -1))
-      .filter((index) => index >= 0);
-    for (const entry of sortedByPrev) {
+  if (!reordered) {
+    // Compare only rows with surviving identities so additions and removals do
+    // not look like reordering. Skills participate because they share row order.
+    const currentByIdentity = new Map<string, number[]>();
+    current.result.rows.forEach((row, index) => {
+      const identity = rowIdentity(row);
+      const indices = currentByIdentity.get(identity) ?? [];
+      indices.push(index);
+      currentByIdentity.set(identity, indices);
+    });
+    const survivingCurrentIndices: number[] = [];
+    previous.result.rows.forEach((row) => {
+      const indices = currentByIdentity.get(rowIdentity(row));
+      const index = indices?.shift();
+      if (index !== undefined) survivingCurrentIndices.push(index);
+    });
+    for (let index = 1; index < survivingCurrentIndices.length; index += 1) {
       if (
-        allPrevToolIndices[entry.previousIndex] !==
-        allCurrToolIndices[entry.currentIndex]
+        survivingCurrentIndices[index]! < survivingCurrentIndices[index - 1]!
       ) {
         reordered = true;
         break;
@@ -389,6 +402,21 @@ export function formatImportReviewServerRegroupingText(
   }
 
   lines.push("");
+  const changedExactMatches = comparison.exactMatches.filter(
+    (match) => match.addressChanged || match.fingerprintChanged,
+  );
+  if (changedExactMatches.length > 0) {
+    lines.push("Changed exact server and tool matches:");
+    for (const match of changedExactMatches) {
+      const flags: string[] = [];
+      if (match.fingerprintChanged) flags.push("fingerprint changed");
+      if (match.addressChanged) flags.push("address changed");
+      lines.push(`  Tool: ${cleanText(match.tool)} [${flags.join(", ")}]`);
+      lines.push(`    Old: ${formatRowDetails(match.previous)}`);
+      lines.push(`    New: ${formatRowDetails(match.current)}`);
+    }
+    lines.push("");
+  }
   if (
     comparison.uniqueMoves.length === 0 &&
     comparison.ambiguousMoves.length === 0

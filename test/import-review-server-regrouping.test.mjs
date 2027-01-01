@@ -332,6 +332,79 @@ test("pure row reordering produces exact matches only and no false moves", async
   assert.match(text, /No possible moves/i);
 });
 
+test("added or removed rows before surviving rows do not count as reordering", async () => {
+  const unchanged = [
+    skill("kept-skill"),
+    tool("srv-1", { kind: "package", value: "npm:s1@1.0.0" }, [
+      { name: "one", fingerprint: FP_A },
+    ]),
+  ];
+  const previous = await preview(belt("before", unchanged));
+  const withAddedRows = await preview(
+    belt("after", [
+      skill("new-skill"),
+      tool("srv-0", { kind: "package", value: "npm:s0@1.0.0" }, [
+        { name: "new-tool", fingerprint: FP_B },
+      ]),
+      ...unchanged,
+    ]),
+  );
+  const withRemovedRows = await preview(
+    belt("after", [
+      skill("removed-skill"),
+      skill("kept-skill"),
+      tool("srv-1", { kind: "package", value: "npm:s1@1.0.0" }, [
+        { name: "one", fingerprint: FP_A },
+      ]),
+    ]),
+  );
+
+  for (const current of [withAddedRows, withRemovedRows]) {
+    const comparison = compareImportReviewServerRegrouping(
+      { label: "before", result: previous },
+      { label: "after", result: current },
+    );
+    assert.equal(comparison.reordered, false);
+    assert.doesNotMatch(
+      formatImportReviewServerRegroupingText(comparison),
+      /rows were reordered/i,
+    );
+  }
+});
+
+test("changed exact matches show old and new addresses and fingerprints", async () => {
+  const previous = await preview(
+    belt("before", [
+      tool("srv", { kind: "url", value: "https://old.example/mcp" }, [
+        { name: "run", fingerprint: FP_A },
+      ]),
+    ]),
+  );
+  const current = await preview(
+    belt("after", [
+      tool("srv", { kind: "url", value: "https://new.example/mcp" }, [
+        { name: "run", fingerprint: FP_B },
+      ]),
+    ]),
+  );
+
+  const comparison = compareImportReviewServerRegrouping(
+    { label: "before", result: previous },
+    { label: "after", result: current },
+  );
+  const text = formatImportReviewServerRegroupingText(comparison);
+
+  assert.equal(comparison.exactMatches.length, 1);
+  assert.equal(comparison.exactMatches[0].addressChanged, true);
+  assert.equal(comparison.exactMatches[0].fingerprintChanged, true);
+  assert.match(text, /Changed exact server and tool matches/);
+  assert.match(text, /fingerprint changed, address changed/);
+  assert.match(text, /https:\/\/old\.example\/mcp/);
+  assert.match(text, /https:\/\/new\.example\/mcp/);
+  assert.match(text, new RegExp(FP_A));
+  assert.match(text, new RegExp(FP_B));
+});
+
 test("renders plain text alongside current review and keeps continue/cancel bound to current preview", async () => {
   const previous = await preview(
     belt("old-belt", [
