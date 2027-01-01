@@ -153,14 +153,22 @@ function assertSnapshot(label, expectedQuestions, expectedAlpha, expectedBeta) {
   const facts = [...factsById.values()];
   const request = beltReviewRequest(belt, `req-${label}`, facts);
   const expected = [...expectedQuestions].map(id).sort();
+  const expectedCovered = [...expectedRows.keys()]
+    .filter((itemId) => !expected.includes(itemId))
+    .sort();
   const fullReview = beltApprovalView(request, []);
+  const sorted = sortForApproval(request.items);
   assert.deepEqual(
-    sortForApproval(request.items)
-      .ask.map((item) => item.id)
-      .sort(),
+    sorted.ask.map((item) => item.id).sort(),
     expected,
     `${label}: full review question identities`,
   );
+  assert.deepEqual(
+    sorted.covered.map((item) => item.id).sort(),
+    expectedCovered,
+    `${label}: covered identities`,
+  );
+  assert.deepEqual(sorted.blocked, [], `${label}: no blocked items`);
   assert.equal(
     renderNodes(fullReview.body).match(/name="item"/g)?.length ?? 0,
     expected.length,
@@ -192,14 +200,21 @@ function assertSnapshot(label, expectedQuestions, expectedAlpha, expectedBeta) {
     expected.length,
     `${label}: progress question count`,
   );
+  assert.equal(
+    progress.covered,
+    expectedCovered.length,
+    `${label}: covered count`,
+  );
+  assert.equal(progress.blocked, 0, `${label}: blocked count`);
   assert.deepEqual(
-    progress.providers.map(({ provider, needsDecision }) => [
+    progress.providers.map(({ provider, needsDecision, covered }) => [
       provider,
       needsDecision,
+      covered,
     ]),
     [
-      ["Alpha", expectedAlpha],
-      ["Beta", expectedBeta],
+      ["Alpha", expectedAlpha, 2 - expectedAlpha],
+      ["Beta", expectedBeta, 2 - expectedBeta],
     ],
     `${label}: provider progress counts`,
   );
