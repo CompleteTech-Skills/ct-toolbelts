@@ -645,6 +645,16 @@ export function buildApprovalQuestionReturnHistory(
     const diff = diffs[stepIndex]!;
     const rowMap = new Map<string, ApprovalRevisionQuestionRowDiff>();
     const ambiguousKeys = new Set<string>();
+    const unresolvedAmbiguousKeys = new Set<string>();
+    const rowCountsByKey = new Map<
+      string,
+      {
+        count: number;
+        itemId: string;
+        beforeCount: number;
+        afterCount: number;
+      }
+    >();
 
     for (const row of diff.rows) {
       if (row === null || typeof row !== "object") {
@@ -653,7 +663,6 @@ export function buildApprovalQuestionReturnHistory(
       if (!exactNonblank(row.rowKey)) {
         continue;
       }
-      rowMap.set(row.rowKey, row);
       if (!metadataByKey.has(row.rowKey)) {
         metadataByKey.set(row.rowKey, {
           kind: row.kind,
@@ -664,6 +673,22 @@ export function buildApprovalQuestionReturnHistory(
           path: row.path,
           server: row.server,
         });
+      }
+      const counts = rowCountsByKey.get(row.rowKey);
+      if (counts === undefined) {
+        rowCountsByKey.set(row.rowKey, {
+          count: 1,
+          itemId: row.itemId,
+          beforeCount: row.beforeVersion !== null ? 1 : 0,
+          afterCount: row.afterVersion !== null ? 1 : 0,
+        });
+        rowMap.set(row.rowKey, row);
+      } else {
+        counts.count += 1;
+        if (row.beforeVersion !== null) counts.beforeCount += 1;
+        if (row.afterVersion !== null) counts.afterCount += 1;
+        rowMap.delete(row.rowKey);
+        ambiguousKeys.add(row.rowKey);
       }
     }
 
@@ -687,6 +712,8 @@ export function buildApprovalQuestionReturnHistory(
         exactNonblank(entry.rowKey)
       ) {
         ambiguousKeys.add(entry.rowKey);
+        unresolvedAmbiguousKeys.add(entry.rowKey);
+        rowMap.delete(entry.rowKey);
         if (!metadataByKey.has(entry.rowKey)) {
           metadataByKey.set(entry.rowKey, {
             kind: entry.kind === "tool" ? "tool" : "skill",
@@ -699,6 +726,25 @@ export function buildApprovalQuestionReturnHistory(
           });
         }
       }
+    }
+
+    const repeatedKeys = Array.from(rowCountsByKey.entries())
+      .filter(
+        ([rowKey, counts]) =>
+          counts.count > 1 && !unresolvedAmbiguousKeys.has(rowKey),
+      )
+      .sort(([left], [right]) => compareText(left, right));
+    for (const [rowKey, counts] of repeatedKeys) {
+      unresolvedSteps.push(
+        Object.freeze({
+          stepIndex,
+          reason: "ambiguous-identity",
+          rowKey,
+          itemId: counts.itemId,
+          beforeCount: counts.beforeCount,
+          afterCount: counts.afterCount,
+        }),
+      );
     }
 
     rowsByStep.push(rowMap);
