@@ -178,7 +178,7 @@ export function createSkillsmpConnector(options: {
       const total =
         pagination !== undefined &&
         typeof pagination.total === "number" &&
-        Number.isInteger(pagination.total) &&
+        Number.isSafeInteger(pagination.total) &&
         pagination.total >= 0
           ? { count: pagination.total, exact: pagination.totalIsExact === true }
           : undefined;
