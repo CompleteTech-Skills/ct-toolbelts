@@ -109,28 +109,30 @@ function expectedPositions(pattern, records) {
     const matched = requested.filter(
       ([operation, outcome]) => evaluated[operation] === outcome,
     );
-    for (const [operation] of matched)
-      partialByOperation[operation].push(position);
     if (matched.length === requested.length) full.push(position);
-    else if (matched.length > 0) partial.push(position);
+    else if (matched.length > 0) {
+      partial.push(position);
+      for (const [operation] of matched)
+        partialByOperation[operation].push(position);
+    }
   }
   return { full, partial, partialByOperation };
 }
 
-function assertMatchesOracle(records) {
+function assertMatchesOracle(records, checkedPatterns = patterns) {
   const report = reviewApprovalOperationRecordCoverage({
     itemId: ITEM,
     steps,
     records,
-    patterns,
+    patterns: checkedPatterns,
   });
   assert.equal(report.informationalOnly, true);
   assert.equal(report.grantsPermission, false);
   assert.equal(report.selectsWinningSetting, false);
   assert.equal(report.combinesRecords, false);
 
-  for (let index = 0; index < patterns.length; index += 1) {
-    const expected = expectedPositions(patterns[index], records);
+  for (let index = 0; index < checkedPatterns.length; index += 1) {
+    const expected = expectedPositions(checkedPatterns[index], records);
     const actual = report.patterns[index];
     assert.deepEqual(actual.matchingRecordPositions, expected.full);
     assert.deepEqual(actual.partialMatchPositions, expected.partial);
@@ -199,6 +201,23 @@ test("joint pattern matches remain tied to one original record through pool part
   }
   assert.ok(baseline.patterns[0].partialMatchPositions.includes(0));
   assert.ok(baseline.patterns[0].partialMatchPositions.includes(1));
+
+  // Full matches are omitted from each operation's partial-only positions,
+  // including when duplicate records both match every requested outcome.
+  const duplicateFullMatches = assertMatchesOracle(
+    [record(OPERATIONS), record(OPERATIONS)],
+    [patterns[0]],
+  );
+  assert.deepEqual(
+    duplicateFullMatches.patterns[0].matchingRecordPositions,
+    [0, 1],
+  );
+  assert.deepEqual(duplicateFullMatches.patterns[0].partialMatchesByOperation, {
+    search: [],
+    download: [],
+    load: [],
+    unload: [],
+  });
 
   // A sparse hole and an explicit undefined remain separate original positions.
   const sparse = [pool[0], , pool[1], ...pool.slice(2)];
