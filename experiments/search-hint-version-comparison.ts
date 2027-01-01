@@ -176,28 +176,32 @@ export function compareSearchHintVersions(
   const unmatched: UnmatchedVersionRecord[] =
     report.unmatchedTrials.map(fromUnmatched);
   for (const trial of olderTrials) {
-    if (!newerByKey.has(key(trial)))
-      unmatched.push({
-        agent: trial.agent,
-        agentVersion: trial.agentVersion,
-        sampleId: trial.sampleId,
-        trial: trial.trial,
-        condition: "without-hint",
-        reason: "missing-version",
-        detail: `no fully matched counterpart in ${newerVersion}`,
-      });
+    if (!newerByKey.has(key(trial))) {
+      for (const observation of [trial.withoutHint, trial.withHint])
+        unmatched.push({
+          agent: trial.agent,
+          agentVersion: trial.agentVersion,
+          sampleId: trial.sampleId,
+          trial: trial.trial,
+          condition: observation.condition,
+          reason: "missing-version",
+          detail: `no fully matched counterpart in ${newerVersion}`,
+        });
+    }
   }
   for (const trial of newerTrials) {
-    if (!olderByKey.has(key(trial)))
-      unmatched.push({
-        agent: trial.agent,
-        agentVersion: trial.agentVersion,
-        sampleId: trial.sampleId,
-        trial: trial.trial,
-        condition: "without-hint",
-        reason: "missing-version",
-        detail: `no fully matched counterpart in ${olderVersion}`,
-      });
+    if (!olderByKey.has(key(trial))) {
+      for (const observation of [trial.withoutHint, trial.withHint])
+        unmatched.push({
+          agent: trial.agent,
+          agentVersion: trial.agentVersion,
+          sampleId: trial.sampleId,
+          trial: trial.trial,
+          condition: observation.condition,
+          reason: "missing-version",
+          detail: `no fully matched counterpart in ${olderVersion}`,
+        });
+    }
   }
   unmatched.sort(
     (a, b) =>

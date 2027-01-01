@@ -129,7 +129,18 @@ test("empty overlap has zero comparison totals and lists both version records", 
   assert.equal(
     report.unmatched.filter((entry) => entry.reason === "missing-version")
       .length,
-    2,
+    4,
+  );
+  assert.deepEqual(
+    report.unmatched
+      .filter((entry) => entry.reason === "missing-version")
+      .map(({ agentVersion, condition }) => [agentVersion, condition]),
+    [
+      ["1.0", "with-hint"],
+      ["1.0", "without-hint"],
+      ["2.0", "with-hint"],
+      ["2.0", "without-hint"],
+    ],
   );
 });
 
