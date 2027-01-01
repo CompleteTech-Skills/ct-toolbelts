@@ -4,9 +4,10 @@ import type {
   LoadScoreInput,
   LoadScoreLevel,
 } from "../../core/src/load-score.ts";
+import { calculateLoadScoreSequence } from "../../core/src/score-load-sequence.ts";
 import {
   checkScoreSettings,
-  scoreWithSettings,
+  scoreLevelForDisplayedScore,
   type ScoreSettings,
   type SettingsCheck,
 } from "../../core/src/score-settings.ts";
@@ -128,15 +129,24 @@ function checkLabeled(value: unknown, label: string): SettingsCheck {
       };
 }
 
-/**
- * Scores ordered additions against one fixed context measurement using
- * scoreWithSettings. Added groups never become measured residents.
- */
+/** Scores a fixed-measurement sequence and applies validated custom levels. */
 function scoreSequenceWithSettings(
   sequence: LoadScoreSequencePreviewInput,
   settings: ScoreSettings,
 ): SequenceSettingsResult {
-  const initial = scoreWithSettings(sequence.initial, settings);
+  const calculated = calculateLoadScoreSequence({
+    ...sequence,
+    initial: { ...sequence.initial, multiplier: settings.multiplier },
+  });
+  const applySettings = (score: LoadScore): LoadScore =>
+    score.level === null
+      ? score
+      : {
+          ...score,
+          level: scoreLevelForDisplayedScore(score.display, settings),
+        };
+
+  const initial = applySettings(calculated.initial);
   const firstReached: Record<WarningLevelKey, number | null> = {
     warning: null,
     slowDown: null,
@@ -154,14 +164,10 @@ function scoreSequenceWithSettings(
   };
 
   recordReached(initial.level, 0);
-  const items: LoadItem[] = sequence.initial.items.map((item) => ({ ...item }));
-  const steps = sequence.groups.map((group, index) => {
-    // Additions occur after the context measurement, so they cannot increase
-    // the measured resident portion of freeContext.
-    items.push(...group.map((item) => ({ ...item, resident: false })));
-    const score = scoreWithSettings({ ...sequence.initial, items }, settings);
-    recordReached(score.level, index + 1);
-    return { step: index + 1, score };
+  const steps = calculated.steps.map(({ step, score: rawScore }) => {
+    const score = applySettings(rawScore);
+    recordReached(score.level, step);
+    return { step, score };
   });
 
   return {
