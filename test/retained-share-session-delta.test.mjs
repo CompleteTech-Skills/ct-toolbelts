@@ -76,16 +76,18 @@ test("retained share and session delta follow identity through equal-size turnov
   assert.match(announcement, /Reloaded: skill Shared/);
   assert.match(announcement, /2 items still in the conversation/);
 
+  const loaded = currentSnapshot.filter(({ loaded }) => loaded).map(retained);
+
   const view = buildRetainedItemSizeShareView({
     items: currentSnapshot,
-    loaded: [retained(currentSnapshot[3])],
+    loaded,
     staying: after,
     newSession,
   });
-  assert.equal(view.summary.loadedTokens, 360);
+  assert.equal(view.summary.loadedTokens, 600);
   assert.equal(view.summary.retainedTokens, 240);
-  assert.equal(view.summary.totalTokens, 600);
-  assert.equal(view.summary.retainedSharePercent, 40);
+  assert.equal(view.summary.totalTokens, 840);
+  assert.equal(view.summary.retainedSharePercent, 28.6);
   assert.deepEqual(
     view.summary.retained.map(({ id, tokens }) => [id, tokens]),
     [
@@ -98,11 +100,12 @@ test("retained share and session delta follow identity through equal-size turnov
   assert.match(supportedHtml, /skill: Zero/);
   assert.match(supportedHtml, /Start a new session/);
   assert.match(supportedHtml, /name="action" value="new-session"/);
+  assert.match(supportedHtml, /28\.6%/);
   assert.doesNotMatch(supportedHtml, /Unload /);
 
   const unsupported = buildRetainedItemSizeShareView({
     items: currentSnapshot,
-    loaded: [retained(currentSnapshot[3])],
+    loaded,
     staying: after,
     newSession: {
       supported: false,
@@ -110,6 +113,10 @@ test("retained share and session delta follow identity through equal-size turnov
     },
   });
   const unsupportedHtml = renderNodes(unsupported.body);
+  assert.equal(unsupported.summary.loadedTokens, 600);
+  assert.equal(unsupported.summary.totalTokens, 840);
+  assert.equal(unsupported.summary.retainedSharePercent, 28.6);
+  assert.match(unsupportedHtml, /28\.6%/);
   assert.match(unsupportedHtml, /This agent cannot start a new session/);
   assert.match(unsupportedHtml, /Start a new session in your agent/);
   assert.doesNotMatch(unsupportedHtml, /<button\b|<form\b|name="action"/);
