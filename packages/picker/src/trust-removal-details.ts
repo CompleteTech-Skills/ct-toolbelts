@@ -30,12 +30,23 @@ export function trustRemovalDetailsView(
   const body: ViewNode[] = [el("h2", {}, "Observed version impact")];
   if (preview.status !== "ready") {
     body.push(el("p", {}, "This entry is no longer available to inspect."));
+  } else if (
+    preview.selectedRow.membership === null &&
+    (JSON.parse(preview.selectedRow.key) as unknown[])[4] === false
+  ) {
+    body.push(
+      el(
+        "p",
+        {},
+        "This entry is invalid and gives no valid coverage. Removing it will delete its listed observed version records.",
+      ),
+    );
   } else if (preview.removed.length === 0) {
     body.push(
       el(
         "p",
         {},
-        "Removing this entry would not remove any observed versions.",
+        "No observed versions on this entry contribute valid coverage.",
       ),
     );
   } else {
@@ -49,15 +60,15 @@ export function trustRemovalDetailsView(
         ...preview.removed.map((entry) => {
           const retention =
             entry.retainedElsewhere.length === 0
-              ? el(
-                  "p",
-                  {},
-                  "This version would no longer be recorded elsewhere.",
-                )
+              ? el("p", {}, "No other valid entry records this version.")
               : el(
                   "div",
                   {},
-                  el("p", {}, "This version is still recorded elsewhere:"),
+                  el(
+                    "p",
+                    {},
+                    "This version is still recorded by valid entries elsewhere:",
+                  ),
                   el(
                     "ul",
                     {},

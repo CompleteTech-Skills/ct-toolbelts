@@ -99,15 +99,58 @@ test("inspection shows removed versions, duplicate observations, retention locat
   assert.match(details.main, /Observed version impact/);
   assert.match(details.main, /skill:alpha.*v1/);
   assert.match(details.main, /2 observations/);
-  assert.match(details.main, /still recorded elsewhere/);
+  assert.match(details.main, /still recorded by valid entries elsewhere/);
   assert.match(details.main, /provider:overlap.*load/);
   assert.match(details.main, /source:elsewhere.*download, load/);
   assert.match(details.main, /v2/);
-  assert.match(details.main, /would no longer be recorded/);
+  assert.match(details.main, /No other valid entry records this version/);
   assert.equal(memory.updates, 0);
 
   await screen.actions[TRUST_INSPECT_CANCEL_ACTION]({ key: [selected.key] });
   assert.equal(memory.updates, 0);
+});
+
+test("invalid entries give no coverage but their version records will be deleted", async () => {
+  const initial = {
+    grants: [saved(grant({ valid: false }))],
+    organizations: [],
+  };
+  const memory = memoryStore(initial);
+  const screen = createTrustRemovalScreen(memory.store);
+  const selected = listTrust(initial)[0];
+  const list = await screen.page();
+  assert.match(list, /invalid/);
+  assert.match(list, /skill:alpha.*v1/);
+  const details = await inspect(screen, selected.key);
+  assert.match(details.main, /invalid and gives no valid coverage/);
+  assert.match(details.main, /delete its listed observed version records/);
+  assert.equal(memory.updates, 0);
+  await screen.actions[TRUST_REMOVE_ACTION]({ key: [selected.key] });
+  assert.equal((await memory.store.read()).grants.length, 0);
+});
+
+test("invalid observations elsewhere are not described as valid coverage", async () => {
+  const initial = {
+    grants: [
+      saved(grant()),
+      saved(grant({ valid: false, scopeId: "provider:two" })),
+    ],
+    organizations: [],
+  };
+  const memory = memoryStore(initial);
+  const screen = createTrustRemovalScreen(memory.store);
+  const selected = listTrust(initial).find(
+    (row) => row.scopeId === "provider:one",
+  );
+  const details = await inspect(screen, selected.key);
+  assert.match(details.main, /No other valid entry records this version/);
+  assert.doesNotMatch(details.main, /no longer be recorded elsewhere/);
+  assert.equal(memory.updates, 0);
+  await screen.actions[TRUST_REMOVE_ACTION]({ key: [selected.key] });
+  const remaining = await memory.store.read();
+  assert.deepEqual(remaining.grants[0].grant.observedVersions, [
+    { itemId: "skill:alpha", version: "v1" },
+  ]);
 });
 
 test("stale exact row returns to current list instead of previewing a namesake", async () => {
