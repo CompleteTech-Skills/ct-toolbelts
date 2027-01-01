@@ -39,6 +39,7 @@ export type WaitingReasonContinuity = {
   readonly groups: readonly WaitingReasonContinuityGroup[];
   readonly totalWaiting: number;
   readonly totalEarlier: number;
+  readonly comparedWithPrevious: boolean;
   readonly noLongerWaiting: readonly WaitingQuestionChange[];
   readonly disappearedAfterReopen: readonly WaitingQuestionChange[];
 };
@@ -199,6 +200,8 @@ function questionKey(request: WaitingRequest): string {
     request.version,
     request.operation,
     request.askedAt,
+    // A score question's reason is the only saved record of the proposed load.
+    request.kind === "score" ? request.reason : null,
   ]);
 }
 
@@ -225,7 +228,11 @@ function changeMessage(
   const askedAt = cleanText(request.askedAt);
   const question = `${kind} for ${op} of ${itemId} version ${version} (request ${id}, asked at ${askedAt})`;
   if (outcome === "disappeared") {
-    return `${question} is no longer present after reopen; outcome unknown (not treated as approved or dismissed).`;
+    const details =
+      request.kind === "score"
+        ? ` The earlier question said “${cleanText(request.reason)}”`
+        : "";
+    return `${question} is no longer present after reopen; outcome unknown (not treated as approved or dismissed).${details}`;
   }
   return `${question} is now marked ${outcome}.`;
 }
@@ -378,6 +385,7 @@ export function buildWaitingReasonContinuity(
     groups: Object.freeze(groups),
     totalWaiting,
     totalEarlier,
+    comparedWithPrevious: previousEntries !== undefined,
     noLongerWaiting: Object.freeze(noLongerWaiting),
     disappearedAfterReopen: Object.freeze(disappearedAfterReopen),
   });
@@ -480,7 +488,10 @@ export function waitingReasonContinuityView(
     );
   }
 
-  const announcement = `Waiting question continuity: ${continuity.totalWaiting} unanswered across ${continuity.groups.length} item and operation groups, ${continuity.totalEarlier} earlier, ${continuity.disappearedAfterReopen.length} disappeared after reopen.`;
+  const comparison = continuity.comparedWithPrevious
+    ? `, ${continuity.disappearedAfterReopen.length} disappeared after reopen`
+    : "";
+  const announcement = `Waiting question continuity: ${continuity.totalWaiting} unanswered across ${continuity.groups.length} item and operation groups, ${continuity.totalEarlier} earlier${comparison}.`;
   return {
     title: "Waiting question continuity",
     body,

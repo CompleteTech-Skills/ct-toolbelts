@@ -641,6 +641,93 @@ test("recognizes approval of the same question when only its display text change
   );
 });
 
+function requestLoadScore(waitingRequests, name, tokens) {
+  return planWaitingLoadRetry({
+    waitingRequests,
+    belt: { id: "daily", name: "Daily Belt", version: "1.0.0" },
+    context: { totalContext: 100_000, alreadyLoaded: [] },
+    requested: [{ id: name, name, kind: "tool", tokens }],
+  }).waitingRequest;
+}
+
+for (const [status, name, tokens] of [
+  ["approved", "Beta", 40_000],
+  ["waiting", "Beta", 30_000],
+  ["refused", "Alpha", 40_000],
+]) {
+  test(`a different ${status} load with the same ID and time leaves the earlier score outcome unknown`, () => {
+    const queue = makeQueue();
+    const original = requestLoadScore(queue, "Alpha", 30_000);
+    const previous = queue.list();
+    assert.equal(queue.answer(original.id, "no", "person").status, "answered");
+    const answered = buildWaitingReasonContinuity(queue.list(), { previous });
+    assert.equal(answered.noLongerWaiting[0].outcome, "refused");
+
+    const reopened = reopenQueue(queue);
+    const replacement = requestLoadScore(reopened, name, tokens);
+    assert.notEqual(replacement.reason, original.reason);
+    assert.deepEqual({ ...replacement, reason: original.reason }, original);
+    if (status !== "waiting") {
+      reopened.answer(
+        replacement.id,
+        status === "approved" ? "yes" : "no",
+        "person",
+      );
+    }
+    const current = reopened.list();
+    assert.equal(current[0].status, status);
+    const continuity = buildWaitingReasonContinuity(current, { previous });
+    assert.equal(continuity.disappearedAfterReopen.length, 1);
+    assert.deepEqual(
+      continuity.noLongerWaiting,
+      continuity.disappearedAfterReopen,
+    );
+    const [change] = continuity.disappearedAfterReopen;
+    assert.equal(change.outcome, "disappeared");
+    assert.deepEqual(change.request, original);
+    if (status === "waiting") {
+      assert.deepEqual(continuity.groups[0].entries[0].request, replacement);
+    }
+    const html = renderPage(waitingReasonContinuityView(continuity));
+    assert.match(html, /Score question for load of daily[^<]*outcome unknown/);
+    assert.match(html, /Load score is 75\.5.*Alpha \(30000 tokens\)/);
+    assert.doesNotMatch(html, /now marked (approved|refused)/);
+  });
+}
+
+test("announces disappearances only when a previous snapshot was compared", () => {
+  const queue = makeQueue();
+  const input = {
+    kind: "approval",
+    operation: "load",
+    itemId: "writer",
+    itemName: "Writer",
+    version: "1.0.0",
+    reason: "Review the load",
+  };
+  queue.add(input);
+  const second = queue.add({ ...input, version: "2.0.0" });
+  const previous = queue.list();
+  queue.answer(second.id, "no", "person");
+  const current = reopenQueue(queue).list();
+
+  for (const [options, expected] of [
+    [undefined, "0 earlier."],
+    [{ previous: [] }, "0 earlier, 0 disappeared after reopen."],
+    [{ previous }, "0 earlier, 1 disappeared after reopen."],
+  ]) {
+    const continuity = buildWaitingReasonContinuity(current, options);
+    const html = renderPage(waitingReasonContinuityView(continuity));
+    const announcement = html.match(
+      /<div id="announcement"[^>]*>([^<]*)<\/div>/,
+    )[1];
+    assert.equal(
+      announcement,
+      `Waiting question continuity: 1 unanswered across 1 item and operation groups, ${expected}`,
+    );
+  }
+});
+
 test("reports an earlier question disappearing after reopen without treating it as approved or dismissed", () => {
   const previous = [
     makeRequest({
