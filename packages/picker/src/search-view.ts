@@ -175,12 +175,21 @@ function renderRow(
   }
 
   if (row.kind === "belt") {
-    if (row.beltMatch !== undefined && !row.beltMatch.covers) {
-      const id = `result-missing-needs-${index}`;
-      children.push(
-        el("p", { id }, "Does not cover: ", row.beltMatch.missing.join(", ")),
-      );
-      descriptionIds.push(id);
+    if (row.beltMatch !== undefined) {
+      if (row.beltMatch.matched.length > 0) {
+        const id = `result-matched-needs-${index}`;
+        children.push(
+          el("p", { id }, "Covers: ", row.beltMatch.matched.join(", ")),
+        );
+        descriptionIds.push(id);
+      }
+      if (!row.beltMatch.covers && row.beltMatch.missing.length > 0) {
+        const id = `result-missing-needs-${index}`;
+        children.push(
+          el("p", { id }, "Does not cover: ", row.beltMatch.missing.join(", ")),
+        );
+        descriptionIds.push(id);
+      }
     }
     children.push(
       actionForm(
