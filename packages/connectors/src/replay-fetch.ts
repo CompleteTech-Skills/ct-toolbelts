@@ -205,6 +205,8 @@ export function createReplayFetch(
         "Saved exchange has an invalid response text representation.",
       );
     }
+    const { signal } = init;
+    signal?.throwIfAborted();
     if (sequential) {
       consumed.add(matchIndex);
       remaining -= 1;
@@ -234,12 +236,14 @@ export function createReplayFetch(
           return match && typeof match[1] === "string" ? match[1] : null;
         },
       },
-      text: async () =>
-        hasRawText
+      text: async () => {
+        signal?.throwIfAborted();
+        return hasRawText
           ? (responseRecord.rawText as string)
           : hasBody
             ? JSON.stringify(responseRecord.body)
-            : "",
+            : "";
+      },
     };
   };
   if (sequential && options?.trackCompletion === true) {
