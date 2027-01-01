@@ -72,6 +72,8 @@ const { parentPort, workerData } = require("node:worker_threads");
     parentPort.postMessage({ type: "partial" });
     await new Promise((resolve) => parentPort.once("message", resolve));
     await index.replaceScope(workerData.replacements[1].scope, workerData.replacements[1].entries);
+  } else if (workerData.operation === "exit") {
+    process.exit(17);
   } else {
     await index.add(workerData.scope, workerData.entries);
   }
@@ -97,6 +99,14 @@ function startWorker(data) {
   worker.on("error", (error) =>
     messages.push({ type: "error", message: error.message }),
   );
+  worker.on("exit", (code) => {
+    if (!completed) {
+      messages.push({
+        type: "error",
+        message: `worker exited with code ${code} before completing`,
+      });
+    }
+  });
   return {
     worker,
     get completed() {
@@ -124,6 +134,22 @@ function searchOrder(entries) {
     limit: 10,
   }).hits.map(({ id }) => id);
 }
+
+test("worker exit rejects a pending message wait", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "index-worker-exit-"));
+  const worker = startWorker({
+    filename: path.join(directory, "index.json"),
+    operation: "exit",
+  });
+  t.after(async () => {
+    await worker.worker.terminate();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  await worker.waitFor("ready");
+  worker.worker.postMessage("go");
+  await assert.rejects(worker.waitFor("done"), /exited with code 17/);
+});
 
 test("independent workers publish complete scope replacements and retain a disjoint add", async (t) => {
   const directory = await realpath(
