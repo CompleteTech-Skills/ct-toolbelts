@@ -25,11 +25,66 @@ export type MarginalItemScoreBreakdown = {
   rows: MarginalItemScoreRow[];
 };
 
+type Fraction = { num: bigint; den: bigint };
+
+// Interpret each finite input using its decimal representation, including exponents.
+function decimalFraction(value: number): Fraction {
+  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
+  const [whole, decimal = ""] = mantissa.split(".");
+  const exponent = Number(exponentText ?? 0) - decimal.length;
+  const digits = BigInt(whole + decimal);
+  return exponent >= 0
+    ? { num: digits * 10n ** BigInt(exponent), den: 1n }
+    : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function fractionToNumber(fraction: Fraction): number {
+  if (fraction.num === 0n) return 0;
+
+  let exp = fraction.num.toString(2).length - fraction.den.toString(2).length;
+  const scaledLess =
+    exp >= 0
+      ? fraction.num < fraction.den << BigInt(exp)
+      : fraction.num << BigInt(-exp) < fraction.den;
+  if (scaledLess) exp -= 1;
+
+  if (exp > 1023) return Infinity;
+  if (exp < -1075) return 0;
+
+  const shift = exp >= -1022 ? exp - 52 : -1074;
+  const dividend = shift >= 0 ? fraction.num : fraction.num << BigInt(-shift);
+  const divisor = shift >= 0 ? fraction.den << BigInt(shift) : fraction.den;
+
+  let mantissa = dividend / divisor;
+  const twiceRemainder = (dividend % divisor) << 1n;
+  if (
+    twiceRemainder > divisor ||
+    (twiceRemainder === divisor && (mantissa & 1n) === 1n)
+  ) {
+    mantissa += 1n;
+  }
+
+  if (exp >= -1022 && mantissa === 1n << 53n) {
+    mantissa >>= 1n;
+    exp += 1;
+    if (exp > 1023) return Infinity;
+    return Number(mantissa) * 2 ** (exp - 52);
+  }
+
+  if (mantissa === 0n) return 0;
+  return Number(mantissa) * 2 ** shift;
+}
+
 function contextShare(tokens: number, capacity: number, multiplier: number) {
-  const scaledTokens = multiplier * 50 * tokens;
-  return Number.isFinite(scaledTokens)
-    ? scaledTokens / capacity
-    : (tokens / capacity) * multiplier * 50;
+  if (tokens === 0 || multiplier === 0) return 0;
+  const tokensFraction = decimalFraction(tokens);
+  const capacityFraction = decimalFraction(capacity);
+  const multiplierFraction = decimalFraction(multiplier);
+  return fractionToNumber({
+    num:
+      50n * multiplierFraction.num * tokensFraction.num * capacityFraction.den,
+    den: multiplierFraction.den * tokensFraction.den * capacityFraction.num,
+  });
 }
 
 /** Explain the measured score as per-item contributions without simulating loads. */
