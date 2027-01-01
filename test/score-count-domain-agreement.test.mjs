@@ -198,6 +198,20 @@ test("display adjustment is applied before the shared safe-count check", () => {
   );
 });
 
+test("resident-token validation counts present nonresident items", () => {
+  const nonresident = { kind: "skill", tokens: 0, loaded: true };
+  const overflow = input(MAX, [nonresident], { totalContext: 1000 });
+  assert.throws(() => calculateLoadScore(overflow), RangeError);
+  assert.throws(() => exactLoadScoreRaw(overflow), RangeError);
+  assert.throws(() => calculateResidentTokenTotal(overflow), RangeError);
+
+  const adjusted = input(0, [nonresident], { totalContext: 1000 });
+  const score = calculateLoadScore(adjusted, -1);
+  assert.equal(score.itemCount, 0);
+  assert.equal(calculateResidentTokenTotal(adjusted, -1), 0);
+  assert.ok(exactLoadScoreRaw(adjusted, -1));
+});
+
 test("keeps exact example fractions and half-up display levels", () => {
   const tools = (count, tokens) =>
     Array.from({ length: count }, () => ({

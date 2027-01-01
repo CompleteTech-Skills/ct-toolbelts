@@ -146,6 +146,33 @@ test("uses only resident tokens included in score capacity", () => {
   }
 });
 
+test("applies the score count adjustment to resident capacity validation", () => {
+  const input = {
+    items: [{ kind: "skill", tokens: 7, loaded: true, resident: true }],
+    residentTokens: 0,
+    residentCount: Number.MAX_SAFE_INTEGER,
+    freeContext: 1000,
+  };
+  const score = calculateLoadScore(input, -1);
+  const warning = describeScore(score, {
+    estimate: false,
+    personPresent: true,
+  });
+  const explanation = createWarningCapacityExplanation({
+    warning,
+    score,
+    input,
+    itemCountAdjustment: -1,
+    expanded: true,
+  });
+
+  assert.equal(score.itemCount, Number.MAX_SAFE_INTEGER);
+  assert.match(
+    explanation.explanation,
+    /1,000 free tokens \+ 7 measured resident tokens = 1,007 tokens/,
+  );
+});
+
 test("keeps explanation text after unload and replaces it when measurements change", () => {
   const beforeUnload = makeExample(examples[4], true);
   const returned = toggleWarningCapacityExplanation(beforeUnload, "return");

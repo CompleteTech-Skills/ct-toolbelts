@@ -151,15 +151,11 @@ export function calculateResidentTokenTotal(
   itemCountAdjustment: -1 | 0 = 0,
 ): number {
   const unlistedCount = safeResidentCount(input.residentCount ?? 0);
-  const listedResidentCount = input.items.reduce(
-    (count, item) => count + (item.resident && itemIsPresent(item) ? 1n : 0n),
+  const listedCount = input.items.reduce(
+    (count, item) => count + (itemIsPresent(item) ? 1n : 0n),
     0n,
   );
-  validateCombinedCount(
-    unlistedCount,
-    listedResidentCount,
-    itemCountAdjustment,
-  );
+  validateCombinedCount(unlistedCount, listedCount, itemCountAdjustment);
   return finiteFractionToNumber(
     "residentTokens",
     measuredResidentTokens(input),
