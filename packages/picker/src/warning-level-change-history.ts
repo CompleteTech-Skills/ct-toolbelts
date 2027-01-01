@@ -1,5 +1,9 @@
 import type { LoadScore, LoadScoreLevel } from "../../core/src/load-score.ts";
-import type { ScoreSettings } from "../../core/src/score-settings.ts";
+import {
+  checkScoreSettings,
+  scoreLevelForDisplayedScore,
+  type ScoreSettings,
+} from "../../core/src/score-settings.ts";
 import {
   describeScore,
   scoreWarningText,
@@ -138,11 +142,33 @@ export function explainWarningLevelChange(
   currentPreview: WarningLevelChangePreview,
   options: WarningLevelChangeOptions = {},
 ): WarningLevelChangeSummary {
+  const previousSettings = checkScoreSettings(previousPreview.settings);
+  const currentSettings = checkScoreSettings(currentPreview.settings);
+  const previousLevel =
+    previousSettings.ok && previousPreview.score.level !== null
+      ? scoreLevelForDisplayedScore(
+          previousPreview.score.display,
+          previousSettings.settings,
+        )
+      : previousPreview.score.level;
+  const currentLevel =
+    currentSettings.ok && currentPreview.score.level !== null
+      ? scoreLevelForDisplayedScore(
+          currentPreview.score.display,
+          currentSettings.settings,
+        )
+      : currentPreview.score.level;
   const previous = Object.freeze({
-    ...describeScore(previousPreview.score, previousPreview.options),
+    ...describeScore(
+      { ...previousPreview.score, level: previousLevel },
+      previousPreview.options,
+    ),
   });
   const current = Object.freeze({
-    ...describeScore(currentPreview.score, currentPreview.options),
+    ...describeScore(
+      { ...currentPreview.score, level: currentLevel },
+      currentPreview.options,
+    ),
   });
 
   const previousText = scoreWarningText(previous);
@@ -162,7 +188,10 @@ export function explainWarningLevelChange(
     limitsChanged,
     skippedLevels,
     confirmationText,
-    thresholdNote(current.level, currentPreview.settings),
+    thresholdNote(
+      current.level,
+      currentSettings.ok ? currentSettings.settings : undefined,
+    ),
   );
 
   return Object.freeze({
