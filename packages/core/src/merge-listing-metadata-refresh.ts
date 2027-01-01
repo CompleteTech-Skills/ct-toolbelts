@@ -5,6 +5,7 @@ export type ListingMetadata = {
   description?: string;
   provider?: string;
   tags?: readonly string[];
+  categories?: readonly string[];
   scores?: readonly { label: string; value: number | string; max?: number }[];
 };
 
@@ -14,7 +15,9 @@ export type MetadataRefresh<L extends MetadataListing> = {
   id: string;
   before: MergedListing<L>;
   after: MergedListing<L>;
-  changedFields: ("description" | "provider" | "tags" | "scores")[];
+  changedFields: (
+    "description" | "provider" | "tags" | "scores" | "categories"
+  )[];
 };
 
 function compare(left: string, right: string): number {
@@ -55,7 +58,7 @@ function contributions<L extends MetadataListing>(
 
 function metadata<L extends MetadataListing>(
   merged: MergedListing<L>,
-  field: "description" | "provider" | "tags" | "scores",
+  field: "description" | "provider" | "tags" | "scores" | "categories",
 ): string[] {
   return merged.listings
     .map(
@@ -76,7 +79,13 @@ export function compareMergedListingMetadata<L extends MetadataListing>(
   current: readonly MergedListing<L>[],
 ): MetadataRefresh<L>[] {
   const oldById = new Map(previous.map((item) => [item.id, item]));
-  const fields = ["description", "provider", "tags", "scores"] as const;
+  const fields = [
+    "description",
+    "provider",
+    "tags",
+    "scores",
+    "categories",
+  ] as const;
   const refreshes: MetadataRefresh<L>[] = [];
   for (const after of current) {
     const before = oldById.get(after.id);
