@@ -209,17 +209,20 @@ test("revisiting an earlier cached pin keeps file selections tied to that commit
     ),
   );
   for (const result of copied.results) {
-    assert.equal(
-      result.path,
-      selections[result.requestIndex].files[result.fileIndex],
-    );
+    const request = selections[result.requestIndex];
+    assert.deepEqual(result.identity, {
+      repository: request.repository,
+      folder: request.folder,
+      commit: request.commit,
+    });
+    assert.equal(result.path, request.files[result.fileIndex]);
     if (result.status !== "read") continue;
     const expectedFiles = fixtureBytes.get(
-      result.identity.commit === firstCommit ? "first" : "second",
+      request.commit === firstCommit ? "first" : "second",
     );
     assert.ok(expectedFiles.has(result.path));
     const expected = snapshots
-      .get(result.identity.commit)
+      .get(request.commit)
       .entries.find((entry) => entry.path === result.path);
     assert.ok(
       expected,
@@ -264,6 +267,10 @@ test("revisiting an earlier cached pin keeps file selections tied to that commit
   assert.deepEqual(
     missingCases.results.map(({ status }) => status),
     ["missing-file", "read", "missing-pin"],
+  );
+  assert.deepEqual(
+    missingCases.results.map(({ identity }) => identity),
+    [firstPin, firstPin, uncachedPin],
   );
   assert.equal(callbacks.length, callsBeforeReplay + 1);
   assert.deepEqual(callbacks.at(-1), uncachedPin);
