@@ -392,6 +392,104 @@ test("referenced content uses named descendants instead of their displayed words
   );
 });
 
+test("a labelled section supplies the same heading directly and inside a referenced wrapper", () => {
+  const section = el(
+    "section",
+    { id: "section", "aria-labelledby": "verb" },
+    el("h2", { id: "verb" }, "Delete"),
+  );
+  for (const target of [section, el("div", { id: "box" }, section)]) {
+    const audit = pickerLabelInNameAudit([
+      target,
+      el("button", { "aria-labelledby": target.attrs.id }, "Save"),
+    ]);
+    assert.equal(audit.controls.length, 1);
+    assert.deepEqual(
+      audit.problems.map(({ visibleText, accessibleName, source }) => [
+        visibleText,
+        accessibleName,
+        source,
+      ]),
+      [["Save", "Delete", "aria-labelledby"]],
+    );
+  }
+});
+
+test("labelled descendants of a reference use their own label or content without chaining IDs", () => {
+  const audit = pickerLabelInNameAudit([
+    el("span", { id: "other" }, "Save"),
+    el(
+      "div",
+      { id: "box" },
+      el(
+        "h2",
+        { "aria-labelledby": "other", "aria-label": "  Delete " },
+        "Save",
+      ),
+      el("section", { "aria-labelledby": "other" }, el("strong", {}, "draft")),
+    ),
+    el("button", { "aria-labelledby": "box" }, "Delete draft"),
+    el(
+      "a",
+      { href: "https://example.com" },
+      el("h2", { "aria-labelledby": "box" }, "Save"),
+    ),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ accessibleName }) => accessibleName),
+    ["Delete draft", "Delete draft"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText, source }) => [visibleText, source]),
+    [["Save", "text"]],
+  );
+});
+
+test("invalid or cyclic descendant references still prevent a partial name", () => {
+  for (const ids of [
+    "",
+    "missing",
+    "dup",
+    "verb verb",
+    "verb hidden",
+    "empty",
+    "main",
+    "box",
+    "action",
+  ]) {
+    const audit = pickerLabelInNameAudit([
+      el("span", { id: "verb" }, "Move"),
+      el("span", { id: "dup" }, "Move"),
+      el("span", { id: "dup" }, "Copy"),
+      el("span", { id: "hidden", hidden: true }, "Copy"),
+      el("span", { id: "empty" }, " "),
+      el("span", { id: "main" }, "Edit"),
+      el(
+        "div",
+        { id: "box" },
+        "File",
+        el("h2", { "aria-labelledby": ids }, "Delete"),
+      ),
+      el("button", { id: "action", "aria-labelledby": "box" }, "Save"),
+    ]);
+    assert.deepEqual(audit, { controls: [], problems: [] }, ids);
+  }
+
+  const cycle = pickerLabelInNameAudit([
+    el(
+      "a",
+      { id: "link", href: "https://example.com" },
+      el("h2", { "aria-labelledby": "box" }, "Save"),
+    ),
+    el(
+      "div",
+      { id: "box" },
+      el("section", { "aria-labelledby": "link" }, "Delete"),
+    ),
+  ]);
+  assert.deepEqual(cycle, { controls: [], problems: [] });
+});
+
 test("names from control content also distinguish displayed and spoken text", () => {
   const audit = pickerLabelInNameAudit([
     el(
@@ -1413,8 +1511,16 @@ test("numeric operators, comparisons, units and currency survive aria-hidden bou
     ["Size 2", "×", "\u00a04", "Size 2× 4", "Size 2 4"],
     ["Size 2 ", "×", "4", "Size 2 ×4", "Size 2 4"],
     ["Size 2", "×", "4", "Size 2×4", "Size 24"],
+    ["Size 2", "×", "½", "Size 2×½", "Size 2½"],
+    ["Size ½", "×", "2", "Size ½×2", "Size ½2"],
+    ["Size ⅔ ", "÷", " ¼", "Size ⅔ ÷ ¼", "Size ⅔ ¼"],
     ["Sum ٢\u00a0", "+", " ٤", "Sum ٢ + ٤", "Sum ٢ ٤"],
     ["Change ", "−", " 2", "Change − 2", "Change 2"],
+    ["Change ", "−", " .5", "Change − .5", "Change .5"],
+    ["Change ", "±", " ,25", "Change ± ,25", "Change ,25"],
+    ["Score ", "≥", " ٫٥", "Score ≥ ٫٥", "Score ٫٥"],
+    ["Price ", "≤ − $", " .5", "Price ≤ − $ .5", "Price $ .5"],
+    ["Weight ¾", "㎏", "", "Weight ¾㎏", "Weight ¾"],
     ["Change ", "−", " $5", "Change − $5", "Change $5"],
     ["Change ", "+", "\u00a0€\u00a0٥", "Change + € ٥", "Change € ٥"],
     ["Change ", "±£", " 5", "Change ±£ 5", "Change £ 5"],
@@ -1457,6 +1563,32 @@ test("numeric operators, comparisons, units and currency survive aria-hidden bou
       [missing],
     );
   }
+});
+
+test("a leading decimal separator needs a digit for the preceding sign to count", () => {
+  const link = (suffix, name) =>
+    el(
+      "a",
+      { href: "https://example.com", "aria-label": name },
+      "Change ",
+      el("span", { "aria-hidden": "true" }, "−"),
+      " ",
+      suffix,
+    );
+  const audit = pickerLabelInNameAudit([
+    link("．５", "Change − ．５"),
+    link("．５", "Change ．５"),
+    link(".txt", "Change .txt"),
+    link(", 5", "Change , 5"),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["Change − ．５", "Change − ．５", "Change .txt", "Change , 5"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ accessibleName }) => accessibleName),
+    ["Change ．５"],
+  );
 });
 
 test("menu icons and navigation chevrons alone do not supply visible labels", () => {

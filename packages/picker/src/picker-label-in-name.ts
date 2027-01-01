@@ -43,8 +43,14 @@ type LocatedElement = {
 };
 
 type LabelIndex = ReadonlyMap<string, readonly LocatedElement[]>;
-// A name from content may use local IDs until it enters a referenced subtree.
-type NameContext = LabelIndex | "reference";
+// A reference can use its own subtree but cannot follow another ID for text.
+// Keep the path from the original control so a descendant cannot refer back.
+type NameTraversal = {
+  byId: LabelIndex;
+  path: Set<LocatedElement>;
+  inReference: boolean;
+};
+type NameContext = NameTraversal | "ignore-ids";
 
 function attribute(node: ViewElement, name: string): string | undefined {
   const entry = Object.entries(node.attrs).find(
@@ -191,10 +197,12 @@ const signPrefix = /^[+−±∓﹢＋﹣－-]\s*/u;
 // A sign may precede or follow a currency symbol. Consume at most one of each.
 function startsWithAmount(text: string): boolean {
   const amount = text.trimStart();
-  const digits = currencyPrefix.test(amount)
+  const number = currencyPrefix.test(amount)
     ? amount.replace(currencyPrefix, "").replace(signPrefix, "")
     : amount.replace(signPrefix, "").replace(currencyPrefix, "");
-  return /^\p{Nd}/u.test(digits);
+  // Unicode numbers include fractions such as ½. A leading decimal
+  // separator only starts an amount when a digit immediately follows it.
+  return /^(?:\p{N}|[.,٫．，]\p{Nd})/u.test(number);
 }
 
 function isNumericSymbol(
@@ -209,7 +217,7 @@ function isNumericSymbol(
     return false;
 
   // Check the full label since spaces can separate a sign from its operands.
-  const left = /\p{Nd}$/u.test(text.slice(0, position).trimEnd());
+  const left = /\p{N}$/u.test(text.slice(0, position).trimEnd());
   if (unit) return left;
   if (currency && left) return true;
   if (currency || signPrefix.test(symbol))
@@ -314,7 +322,10 @@ function textAlternative(
   if (label !== "") return label;
   // Image descendants are presentational, so their glyphs cannot name it.
   if (role === "image") return null;
+  const path = context === "ignore-ids" ? undefined : context.path;
+  path?.add(element);
   const content = nameFromContent(element, context);
+  path?.delete(element);
   // A title can supply otherwise empty content, so omitting it could leave
   // the parent with only part of its name. Title names are outside the audit.
   if (content === null || !isBlank(content)) return content;
@@ -353,9 +364,10 @@ function contentText(
       } else {
         // An owned child may belong to a different accessible parent.
         if (child.isOwned) return false;
-        const part = hasAttribute(node, "aria-labelledby")
-          ? nameFromReferences(node, context)
-          : textAlternative(child, context);
+        const part =
+          context !== "ignore-ids" && hasAttribute(node, "aria-labelledby")
+            ? nameFromReferences(child, context)
+            : textAlternative(child, context);
         if (part === null) return false;
         text += part;
       }
@@ -433,28 +445,39 @@ function normalizedAriaLabel(node: ViewElement): string {
 }
 
 function nameFromReferences(
-  node: ViewElement,
-  context: NameContext,
+  element: LocatedElement,
+  context: NameTraversal,
 ): string | null {
-  // A second reference inside a target could form a cycle. Never chain IDs.
-  if (context === "reference") return null;
-  const ids = idReferences(node, "aria-labelledby");
+  const { byId, path, inReference } = context;
+  const ids = idReferences(element.node, "aria-labelledby");
   if (ids.length === 0 || new Set(ids).size !== ids.length) return null;
 
   const parts: string[] = [];
   for (const id of ids) {
     // renderPage already supplies both IDs outside the view body.
     if (id === PICKER_MAIN_ID || id === PICKER_ANNOUNCEMENT_ID) return null;
-    const matches = context.get(id);
+    const matches = byId.get(id);
     if (matches?.length !== 1) return null;
     const target = matches[0]!;
     if (target.hiddenByAncestor || isHidden(target.node)) return null;
+    if (target !== element && path.has(target)) return null;
+    if (inReference) {
+      // Nested IDs must still be valid and nonempty. Check the target without
+      // resolving further IDs, then use the descendant's own text alternative.
+      if (isBlank(textAlternative(target, "ignore-ids") ?? "")) return null;
+      continue;
+    }
     // Even a self-reference can contribute its own aria-label or content.
-    const part = normalizeText(textAlternative(target, "reference") ?? "");
+    const reference = {
+      byId,
+      path: new Set(path).add(element),
+      inReference: true,
+    };
+    const part = normalizeText(textAlternative(target, reference) ?? "");
     if (part === "") return null;
     parts.push(part);
   }
-  return parts.join(" ");
+  return inReference ? textAlternative(element, context) : parts.join(" ");
 }
 
 function resolveAccessibleName(
@@ -462,8 +485,9 @@ function resolveAccessibleName(
   byId: LabelIndex,
 ): { name: string; source: PickerLabelInNameSource } | null {
   const { node } = element;
+  const context = { byId, path: new Set([element]), inReference: false };
   if (hasAttribute(node, "aria-labelledby")) {
-    const name = nameFromReferences(node, byId);
+    const name = nameFromReferences(element, context);
     return name === null ? null : { name, source: "aria-labelledby" };
   }
 
@@ -472,7 +496,7 @@ function resolveAccessibleName(
     return { name: ariaLabel, source: "aria-label" };
   }
 
-  const name = normalizeText(nameFromContent(element, byId) ?? "");
+  const name = normalizeText(nameFromContent(element, context) ?? "");
   return name === "" ? null : { name, source: "text" };
 }
 
