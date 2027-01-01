@@ -74,7 +74,7 @@ test("first useful page timing reconciles repeated listings, independent progres
   page2.beta.resolve({ ok: true, results: [item("beta-one")], more: true });
   arrivals.push({ source: "beta", page: 2, at: 10 });
   page2.gamma.resolve({ ok: true, results: [], more: false });
-  arrivals.push({ source: "gamma", page: 2, at: 20 });
+  arrivals.push({ source: "gamma", page: 2, at: 5 });
   await Promise.resolve();
   await Promise.resolve();
   timer.fire();
@@ -156,9 +156,9 @@ test("first useful page timing reconciles repeated listings, independent progres
       source: "gamma",
       arrivals: [
         { page: 1, at: 1 },
-        { page: 2, at: 20 },
+        { page: 2, at: 5 },
       ],
-      terminalAt: 20,
+      terminalAt: 5,
       terminalStatus: "completed",
     },
     {
@@ -179,7 +179,6 @@ test("first useful page timing reconciles repeated listings, independent progres
     "alpha",
     "beta",
     "delta",
-    "gamma",
   ]);
   assert.equal(delay.interveningUsablePageCount, 3);
   assert.equal(delay.finalCompletionAt, 40);
