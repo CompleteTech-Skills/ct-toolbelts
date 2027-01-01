@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { toolFingerprint } from "../packages/core/src/tool-fingerprint.ts";
+import { createToolCodeApi } from "../packages/server/src/tool-code-api.ts";
+
+function revision(description, property, valueType = "string") {
+  return {
+    name: "same-tool",
+    description,
+    inputSchema: {
+      type: "object",
+      properties: { [property]: { type: valueType } },
+      required: [property],
+      additionalProperties: false,
+    },
+    outputSchema: { type: "string" },
+  };
+}
+
+test("queued updates use detached tool snapshots through failure, collisions, and removal", async () => {
+  const api = createToolCodeApi();
+  const mutable = revision("first revision", "firstField");
+  const firstBatch = [{ server: "first-server", tool: mutable }];
+  const first = api.update(firstBatch);
+
+  mutable.description = "second revision";
+  mutable.inputSchema = revision(
+    "second revision",
+    "secondField",
+    "number",
+  ).inputSchema;
+  firstBatch.push({
+    server: "late-server",
+    tool: revision("late", "lateField"),
+  });
+  const second = api.update([{ server: "first-server", tool: mutable }]);
+
+  mutable.description = "third revision";
+  mutable.inputSchema.properties = { thirdField: { type: "boolean" } };
+  const cyclic = revision("bad revision", "badField");
+  cyclic.inputSchema.properties.badField.self = cyclic.inputSchema;
+  const colliding = [
+    { server: "a-b", tool: revision("collision one", "one") },
+    { server: "a b", tool: revision("collision two", "two") },
+  ];
+
+  assert.deepEqual(await first, {
+    created: ["first-server/same-tool"],
+    removed: [],
+  });
+  assert.equal(api.list().length, 1);
+  const firstExpected = await toolFingerprint(
+    revision("first revision", "firstField"),
+  );
+  assert.equal(api.lookUp("first-server/same-tool").fingerprint, firstExpected);
+  assert.match(
+    api.lookUp("first-server/same-tool").declaration,
+    /firstField: string/,
+  );
+  assert.doesNotMatch(
+    api.lookUp("first-server/same-tool").declaration,
+    /secondField|thirdField/,
+  );
+
+  assert.deepEqual(await second, {
+    created: ["first-server/same-tool"],
+    removed: [],
+  });
+  const secondExpected = await toolFingerprint(
+    revision("second revision", "secondField", "number"),
+  );
+  const secondLookup = api.lookUp("first-server/same-tool");
+  assert.equal(secondLookup.fingerprint, secondExpected);
+  assert.equal(api.list()[0].summary, "second revision");
+  assert.match(secondLookup.declaration, /second revision/);
+  assert.match(secondLookup.declaration, /secondField: number/);
+  assert.doesNotMatch(secondLookup.declaration, /thirdField/);
+
+  const failed = api.update([{ server: "first-server", tool: cyclic }]);
+  await assert.rejects(failed, /JSON data must not contain cycles/);
+  assert.equal(
+    api.lookUp("first-server/same-tool").fingerprint,
+    secondExpected,
+  );
+  const collisionUpdate = api.update(colliding);
+  assert.deepEqual(await collisionUpdate, {
+    created: ["a b/same-tool", "a-b/same-tool"],
+    removed: ["first-server/same-tool"],
+  });
+  const collisionEntries = api.list();
+  assert.equal(collisionEntries.length, 2);
+  assert.notEqual(collisionEntries[0].call, collisionEntries[1].call);
+  for (const item of collisionEntries) {
+    const lookup = api.lookUp(item.key);
+    const source = colliding.find(
+      (candidate) => `${candidate.server}/${candidate.tool.name}` === item.key,
+    );
+    assert.equal(lookup.fingerprint, await toolFingerprint(source.tool));
+    assert.match(lookup.declaration, new RegExp(source.tool.description));
+    assert.match(
+      lookup.declaration,
+      new RegExp(`${source.tool.inputSchema.required[0]}: string`),
+    );
+    assert.equal(item.call, lookup.call);
+  }
+  const removal = api.update([]);
+  assert.deepEqual(await removal, {
+    created: [],
+    removed: ["a b/same-tool", "a-b/same-tool"],
+  });
+  assert.deepEqual(api.list(), []);
+  assert.throws(() => api.lookUp("a-b/same-tool"), /is not loaded/);
+});

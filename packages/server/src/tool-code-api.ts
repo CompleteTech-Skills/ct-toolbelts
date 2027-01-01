@@ -877,6 +877,35 @@ type Entry = {
   summary: string;
 };
 
+function detachedSnapshot(
+  value: unknown,
+  copies = new Map<object, unknown>(),
+): unknown {
+  if (value === null || typeof value !== "object") return value;
+  const existing = copies.get(value);
+  if (existing !== undefined) return existing;
+  const copy: object = Array.isArray(value)
+    ? []
+    : Object.create(Object.getPrototypeOf(value));
+  copies.set(value, copy);
+  for (const key of Reflect.ownKeys(value)) {
+    if (Array.isArray(value) && key === "length") continue;
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor) continue;
+    if ("value" in descriptor)
+      descriptor.value = detachedSnapshot(descriptor.value, copies);
+    Object.defineProperty(copy, key, descriptor);
+  }
+  if (Array.isArray(value))
+    Object.defineProperty(copy, "length", {
+      value: value.length,
+      writable: true,
+      enumerable: false,
+      configurable: false,
+    });
+  return copy;
+}
+
 export function createToolCodeApi(): {
   update(
     tools: readonly ApiTool[],
@@ -901,9 +930,10 @@ export function createToolCodeApi(): {
   };
   return {
     update(tools) {
+      const snapshot = detachedSnapshot(tools) as readonly ApiTool[];
       const operation = updateQueue.then(async () => {
         const keys = new Set<string>();
-        for (const item of tools) {
+        for (const item of snapshot) {
           const name = item.tool.name;
           if (typeof item.server !== "string" || typeof name !== "string")
             throw new TypeError("Tool server and name must be strings");
@@ -911,12 +941,12 @@ export function createToolCodeApi(): {
           if (keys.has(key)) throw new Error(`Duplicate tool key: ${key}`);
           keys.add(key);
         }
-        const servers = assignIdentifiers(tools.map((item) => item.server));
+        const servers = assignIdentifiers(snapshot.map((item) => item.server));
         const toolNames = assignIdentifiers(
-          tools.map((item) => item.tool.name as string),
+          snapshot.map((item) => item.tool.name as string),
         );
         const staged = new Map<string, Entry>();
-        for (const item of tools) {
+        for (const item of snapshot) {
           const name = item.tool.name as string;
           const key = `${item.server}/${name}`;
           const call = `${servers.get(item.server)}.${toolNames.get(name)}`;
