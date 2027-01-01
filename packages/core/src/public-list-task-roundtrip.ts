@@ -1,10 +1,10 @@
 // Diagnoses task fidelity across the generated public list and its search
 // entry conversion. This is offline and does not alter publication or ranking.
 
-import { buildBeltList, type BeltListEntry } from "./belt-list.ts";
-import type { IndexEntry } from "./index-entry.ts";
+import { buildBeltList } from "./belt-list.ts";
+import { taskText, type IndexEntry } from "./index-entry.ts";
 import { checkPublicBelt } from "./public-belt-file.ts";
-import { parsePublicBeltList } from "./public-list-search-entries.ts";
+import { convertPublicBeltWithTaskTrace } from "./public-list-search-entries.ts";
 
 export type PublicListTaskRoundtripDiagnostic =
   | { kind: "file-rejected"; file: string; messages: string[] }
@@ -41,18 +41,6 @@ export type PublicListTaskRoundtripResult = {
 };
 
 type BeltFile = { name: string; text: string };
-
-function convertEntry(entry: BeltListEntry): IndexEntry {
-  const text = JSON.stringify({
-    list_version: 1,
-    belts: [entry],
-  });
-  const converted = parsePublicBeltList(text)[0];
-  if (converted === undefined) {
-    throw new TypeError(`Public belt conversion omitted ${entry.file}`);
-  }
-  return converted;
-}
 
 /**
  * Runs belt files through the real public list builder and search entry
@@ -101,15 +89,9 @@ export function diagnosePublicListTaskRoundtrip(
   const entries: IndexEntry[] = [];
   for (const entry of built.list.belts) {
     const belt = entry.belt;
-    const tasks = belt.tasks ?? [];
-    // Finish all conversions before publishing any part of this file's result.
-    let parsed: IndexEntry;
-    let singleTaskEntries: IndexEntry[];
+    let conversion: ReturnType<typeof convertPublicBeltWithTaskTrace>;
     try {
-      parsed = convertEntry(entry);
-      singleTaskEntries = tasks.map((task) =>
-        convertEntry({ ...entry, belt: { ...belt, tasks: [task] } }),
-      );
+      conversion = convertPublicBeltWithTaskTrace(entry);
     } catch (error) {
       diagnostics.push({
         kind: "file-rejected",
@@ -119,34 +101,31 @@ export function diagnosePublicListTaskRoundtrip(
       continue;
     }
 
+    const { entry: parsed, trace } = conversion;
     entries.push(parsed);
     const expectedByConverted = new Map<string, number[]>();
-    const parsedTasks = parsed.tasks?.value ?? [];
     const remainingParsed = new Map<string, number>();
-    for (const task of parsedTasks) {
-      const converted = `${task.verb} ${task.object}`;
+    for (const task of parsed.tasks?.value ?? []) {
+      const converted = taskText(task);
       remainingParsed.set(converted, (remainingParsed.get(converted) ?? 0) + 1);
     }
 
-    for (let index = 0; index < tasks.length; index++) {
-      const task = tasks[index]!;
-      const convertedEntry = singleTaskEntries[index]!;
-      const convertedTask = convertedEntry.tasks?.value[0];
-      if (convertedTask === undefined) {
-        if (convertedEntry.sourceTags?.includes(task)) {
-          diagnostics.push({
-            kind: "task-not-converted",
-            file: entry.file,
-            belt: belt.name,
-            taskIndex: index + 1,
-            task,
-            retainedAs: "source-tag",
-          });
-        }
+    for (const [index, decision] of trace.entries()) {
+      if (decision.kind === "blank") continue;
+      const task = decision.raw;
+      if (decision.kind === "source-tag") {
+        diagnostics.push({
+          kind: "task-not-converted",
+          file: entry.file,
+          belt: belt.name,
+          taskIndex: index + 1,
+          task,
+          retainedAs: "source-tag",
+        });
         continue;
       }
 
-      const converted = `${convertedTask.verb} ${convertedTask.object}`;
+      const converted = taskText(decision.task);
       const positions = expectedByConverted.get(converted) ?? [];
       positions.push(index + 1);
       expectedByConverted.set(converted, positions);
