@@ -1,0 +1,131 @@
+[
+  {
+    "name": "search",
+    "description": "Search when a tool is missing, and before writing something the user or team may have their own way of doing, such as a house style or release notes. Do not search for everyday requests that need nothing. Results show a fitting belt first with single items beside it. A filter can hide a match, so leave it out when unsure.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Search terms"
+        },
+        "category": {
+          "type": "string",
+          "description": "Optional category"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "skill",
+            "tool",
+            "belt"
+          ]
+        },
+        "task": {
+          "type": "string",
+          "description": "Optional task"
+        },
+        "use_case": {
+          "type": "string",
+          "description": "Optional use case"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "load",
+    "description": "Load an item by a name returned by search. A load may wait for the user.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Name from search"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "unload",
+    "description": "Unload a named load, or everything when name is omitted.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional loaded name"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "run_tool",
+    "description": "Run a loaded tool. Use server/name to distinguish tools with the same name.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Loaded tool name"
+        },
+        "arguments": {
+          "type": "object",
+          "description": "Tool inputs",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "name",
+        "arguments"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "read_skill",
+    "description": "Read a loaded skill's instructions.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Loaded skill name"
+        },
+        "file": {
+          "type": "string",
+          "description": "Optional file within the skill"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "status",
+    "description": "Show loaded items and context use.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  }
+]

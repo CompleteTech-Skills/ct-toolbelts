@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { serversFromConfig } from "../../packages/server/src/pass-through.ts";
 import {
   checkPluginNames,
   pluginFiles,
@@ -133,4 +134,34 @@ test("invalid JSON is reported", () => {
   assert.deepEqual(checkPluginNames([{ path: "broken.json", text: "{" }]), [
     "broken.json: invalid JSON",
   ]);
+});
+
+test("OpenClaw shows the six tools directly, and Hermes gets a plugin", () => {
+  const openclaw = byPath(pluginFiles("openclaw", { version: "1.2.3" }));
+  const manifest = openclaw["openclaw.plugin.json"];
+  assert.equal(manifest.id, "ct-toolbelts");
+  assert.deepEqual(manifest.mcpServers["ct-toolbelts"].args.slice(-2), [
+    "--agent",
+    "openclaw",
+  ]);
+  assert.deepEqual(manifest.toolMetadata.read_skill, { loading: "always" });
+  assert.equal(Object.keys(manifest.toolMetadata).length, 6);
+  const hermes = byPath(pluginFiles("hermes", { version: "1.2.3" }));
+  assert.equal(hermes["plugin.yaml"].provides_tools[0], "toolbelts_search");
+  for (const agent of ["openclaw", "hermes"])
+    assert.deepEqual(
+      checkPluginNames(pluginFiles(agent, { version: "1.2.3" })),
+      [],
+    );
+});
+
+test("servers are read from where OpenClaw and Hermes keep them", () => {
+  const found = [{ name: "docs", origin: "agent" }];
+  const servers = { docs: { command: "x" } };
+  assert.deepEqual(serversFromConfig("openclaw", { mcp: { servers } }), found);
+  assert.deepEqual(serversFromConfig("openclaw", { mcpServers: servers }), []);
+  assert.deepEqual(
+    serversFromConfig("hermes", { mcp_servers: servers }),
+    found,
+  );
 });

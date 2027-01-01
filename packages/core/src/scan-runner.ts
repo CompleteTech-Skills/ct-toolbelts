@@ -85,6 +85,15 @@ function validOutput(result: ProgramResult): boolean {
   return !result.stdout.includes("\ufffd") && !result.stderr.includes("\ufffd");
 }
 
+/** Whether a version check says that the scanner itself was not found. */
+export function isMissingProgram(result: ProgramResult): boolean {
+  return (
+    // A program that starts others, such as unshare, reports 127.
+    (result.exitCode === null || result.exitCode === 127) &&
+    /ENOENT|not found|no such file/i.test(result.stderr)
+  );
+}
+
 export async function runScanners(
   folder: CachedSkillFolder,
   scanners: readonly SkillScanner[],
@@ -155,12 +164,11 @@ export async function runScanners(
         !scanner.okExitCodes.includes(version.exitCode) ||
         `${version.stdout}${version.stderr}`.trim() !== scanner.version
       ) {
-        const missing =
-          version.exitCode === null && /ENOENT|not found/i.test(version.stderr);
+        const missing = isMissingProgram(version);
         failures.push({
           scanner: scanner.id,
           reason: missing
-            ? "Scanner program is missing."
+            ? "Scanner program is missing. Install it, or add its folder to the PATH that the agent uses"
             : version.exitCode === null
               ? "Scanner version check crashed."
               : "Scanner version did not match the pinned exact version.",

@@ -1,4 +1,8 @@
-import type { RunProgram, SkillScanner } from "./scan-runner.ts";
+import {
+  isMissingProgram,
+  type RunProgram,
+  type SkillScanner,
+} from "./scan-runner.ts";
 
 export type ScannerInfo = {
   id: string;
@@ -97,12 +101,10 @@ export async function checkScanner(
     if (!validOutput(version.stdout, version.stderr)) {
       return { status: "failed", message: "Version output is unreadable." };
     }
-    if (version.exitCode === null) {
-      const missing = /ENOENT|not found/i.test(version.stderr);
-      return missing
-        ? { status: "missing", message: "Scanner program is missing." }
-        : { status: "failed", message: "Scanner version check crashed." };
-    }
+    if (isMissingProgram(version))
+      return { status: "missing", message: "Scanner program is missing." };
+    if (version.exitCode === null)
+      return { status: "failed", message: "Scanner version check crashed." };
     if (!scanner.okExitCodes.includes(version.exitCode)) {
       return {
         status: "failed",

@@ -12,6 +12,9 @@ search to status.
 Questions go to the person through the agent's own MCP question form. When an
 agent has no such form, nothing is searched or loaded.
 
+Pi and Hermes need a small extension or plugin for that. The [agent guide](../../docs/agents.md)
+has the steps for each agent and what was tested.
+
 # Belts
 
 `src/belt-backend.ts` finds and loads whole belts. A belt gets into the library

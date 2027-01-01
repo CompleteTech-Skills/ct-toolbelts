@@ -57,7 +57,16 @@ export async function checkAdapter(
 ): Promise<string[]> {
   const problems: string[] = [];
   if (!adapter || typeof adapter !== "object") return ["adapter is missing"];
-  if (!["claude-code", "codex", "antigravity", "pi"].includes(adapter.agent)) {
+  if (
+    ![
+      "claude-code",
+      "codex",
+      "antigravity",
+      "pi",
+      "openclaw",
+      "hermes",
+    ].includes(adapter.agent)
+  ) {
     problems.push("agent is missing or invalid");
   }
 

@@ -21,6 +21,8 @@ import {
   runProgramCommand,
 } from "../packages/adapters/src/program.ts";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
+import { parseCommand } from "../packages/adapters/src/command.ts";
+import { createPersonQuestions } from "../packages/adapters/src/person-questions.ts";
 import { packet } from "../packages/connectors/src/git-protocol.ts";
 import { libraryRoot } from "../packages/core/src/belt-library.ts";
 
@@ -209,8 +211,9 @@ function start(t, o) {
     });
     return { text: result.content[0].text, failed: result.isError === true };
   };
-  const hello = (elicitation = {}) =>
+  const hello = (elicitation = {}, clientInfo = {}) =>
     request("initialize", {
+      clientInfo,
       protocolVersion: "2025-11-25",
       capabilities: elicitation === null ? {} : { elicitation },
     });
@@ -1407,7 +1410,7 @@ test("a belt can't pass off a commit from a fork, or one that nobody could check
     const both = (await p.call("load", { name: "both" })).text;
     assert.match(both, /Loaded 1 item of the belt both/);
     assert.match(both, expected);
-    assert.match(p.asked[0], /Left out:\n- skill .*example-skill-2/);
+    assert.match(p.asked[0], /Left out:\n\(1\) skill .*example-skill-2/);
     assert.equal(p.asked.length, 1); // it was named before the yes
     assert.equal(w.downloads, 1);
   }
@@ -1679,7 +1682,7 @@ test("updates and new items follow the answer for the belt", async (t) => {
     if (asksForNew) {
       assert.match(
         p.asked[1],
-        /download from GitHub.*\n- skill .*example-skill-2/,
+        /download from GitHub.*\n\(1\) skill .*example-skill-2/,
       );
       assert.match(p.asked[1], new RegExp(`Already allowed: ${beltSkill}`));
     }
@@ -1786,4 +1789,114 @@ test("import refuses what is not a belt, and never replaces one unasked", async 
   });
   assert.equal(claimed.code, 2);
   assert.match(claimed.out, /--mine is for a file/);
+});
+
+test("OpenClaw gets a session of its own, and Hermes has to name one", () => {
+  const serve = (...args) => parseCommand(["serve", "--agent", ...args]);
+  assert.deepEqual(serve("openclaw", "--context-window", "128000"), {
+    command: "serve",
+    agent: "openclaw",
+    session: null,
+    contextWindow: 128000,
+  });
+  assert.match(serve("hermes").message, /Use the Tool Belts plugin/);
+  assert.equal(serve("hermes", "--session", "one").session, "one");
+  for (const size of ["0", "-5", "many", "1e5"])
+    assert.equal(
+      serve("pi", "--session", "a", "--context-window", size).command,
+      "error",
+    );
+});
+
+test("the load score of a belt shows once the context size is known", async (t) => {
+  const { home } = await withServer(t);
+  await importBelt(home, beltText("sums", [toolItem("sums", ["add_numbers"])]));
+  const load = async (window, answer) => {
+    const p = start(t, {
+      world: beltWorld(),
+      home,
+      args: ["--context-window", window],
+      answer: ({ params }) =>
+        /load score would be/.test(params.message) ? answer : theseVersions,
+    });
+    await p.hello();
+    return { p, text: (await p.call("load", { name: "sums" })).text };
+  };
+  assert.match((await load("200000")).text, /Load score: [\d.]+ \(Good\)/);
+  const tight = await load("60", "No");
+  assert.match(
+    tight.p.asked.at(-1),
+    /The load score would be [\d.]+ with the 1 item/,
+  );
+  assert.match(tight.text, /"refused"/);
+  assert.match((await load("60", "Yes")).text, /Strong warning/);
+});
+
+test("Claude Code gets the details where it does not fold them away", async (t) => {
+  const w = beltWorld();
+  const { home } = await withServer(t);
+  await importBelt(
+    home,
+    beltText("reports", [
+      skillItem(w.current.commit),
+      toolItem("sums", ["add_numbers"]),
+    ]),
+  );
+  const forms = [];
+  const p = start(t, {
+    world: w,
+    home,
+    answer: ({ params }) => void forms.push(params),
+  });
+  await p.hello({}, { name: "claude-code" });
+  await p.call("load", { name: "reports" });
+  await p.call("load", { name: "sums/add_numbers" });
+  await p.call("search", { query: "pdf", type: "skill" });
+  const [belt, tool, search] = forms.map(({ message, requestedSchema }) => ({
+    message,
+    ...requestedSchema.properties.answer,
+  }));
+  assert.equal(belt.message, "Load the belt reports 1.0.0, saved by you?");
+  assert.match(belt.description, /^Skills to download.*sums\/add_numbers/s);
+  assert.equal(
+    tool.message,
+    "Let the agent use the tool add_numbers from your server sums?",
+  );
+  assert.match(
+    tool.description,
+    /^This tool was not scanned.*Tool Belts cannot check\.$/s,
+  );
+  assert.equal(search.description, undefined);
+  assert.match(search.message, /Allow it\?$/);
+});
+
+test("a long question that can't be split goes to Claude Code in full", async () => {
+  const sent = [];
+  const questions = createPersonQuestions({
+    write: (data) => {
+      const message = JSON.parse(data);
+      sent.push(message.params);
+    },
+    timeoutMs: 1,
+  });
+  let finish;
+  const finished = new Promise((resolve) => (finish = resolve));
+  async function* input() {
+    const params = {
+      capabilities: { elicitation: {} },
+      clientInfo: { name: "claude-code" },
+    };
+    yield `${JSON.stringify({ method: "initialize", id: 1, params })}\n`;
+    await finished;
+  }
+  for await (const _ of questions.messages(input())) {
+    for (const long of ["word ".repeat(60), `${"word ".repeat(60)}end? Yes.`]) {
+      await questions.ask({ kind: "go-on", message: long });
+      const { message, requestedSchema } = sent.at(-1);
+      assert.match(message, /Read this first:$/);
+      assert.equal(requestedSchema.properties.answer.description, long);
+    }
+    finish();
+  }
+  assert.equal(sent.length, 2);
 });

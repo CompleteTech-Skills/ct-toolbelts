@@ -134,6 +134,26 @@ test("scanner failures are recorded and remaining scanners still run", async (t)
   assert.equal(calls.includes("remaining"), true);
 });
 
+test("a scanner that is not installed is reported as missing", async (t) => {
+  const folder = await fixture(t);
+  for (const [exitCode, stderr, expected] of [
+    [null, "spawn x ENOENT", /program is missing\. Install it/],
+    [127, "unshare: failed to execute x: No such file", /program is missing/],
+    [127, "sh: x: not found", /program is missing/],
+    [127, "something else", /did not match the pinned/],
+    [1, "module not found", /did not match the pinned/],
+    [null, "killed", /crashed/],
+  ]) {
+    const { evidence, failures } = await runScanners(
+      folder,
+      [scanner()],
+      async () => result({ exitCode, stderr }),
+    );
+    assert.equal(evidence, "failed");
+    assert.match(failures[0].reason, expected);
+  }
+});
+
 test("version mismatch, unreadable output, and unknown severity fail", async (t) => {
   const folder = await fixture(t);
   const mismatch = await runScanners(folder, [scanner()], async ({ args }) =>

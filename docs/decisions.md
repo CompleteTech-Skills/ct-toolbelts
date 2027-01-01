@@ -20,6 +20,7 @@ The product spec left these points open, said two different things, or did not c
 | Code Mode | Off at first, and suggested when it saves enough. | [#179](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/179) |
 | Security Reports | Agents act first, a person decides, and no response time is promised. | [#300](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/300) |
 | Fixed Tools | The same six tools in every agent, and the list never changes. | [#23](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/23) |
+| Which agents the first release supports | Claude Code, Codex, Antigravity, Pi, OpenClaw and Hermes. | [#33](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/33) |
 | Which sites the first release searches | SkillsMP, skills.sh, Skills Directory and agentskill.sh. LobeHub comes later. | [#80](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/80) |
 
 ## Approval Settings
@@ -118,7 +119,7 @@ The product is called "Tool Belts", and one set is a "belt". The package, comman
 
 **Why:** The name matches the README and the repo. The `ct-` prefix keeps it apart from other agent tools called Toolbelt. This was a search for name collisions and not a trademark search, so the name is checked again before the first release.
 
-Work: [Package for the four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/143), [Publish the first release](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/158).
+Work: [Package for the six agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/143), [Publish the first release](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/158).
 
 ## Security Scanners
 
@@ -136,7 +137,7 @@ Work: [Run the user's chosen scanners before install](https://github.com/Complet
 
 ## Repo and Language
 
-The code and the public belts live together in ct-toolbelts. The core, connectors, server, picker and all four adapters are written in TypeScript. The minimum runtime is Node.js 22.19.
+The code and the public belts live together in ct-toolbelts. The core, connectors, server, picker and all six adapters are written in TypeScript, except the Hermes plugin, which has to be Python. The minimum runtime is Node.js 22.19.
 
 Folders: `belts/` for public belts, `packages/core`, `packages/connectors`, `packages/server`, `packages/picker`, `packages/adapters/<agent>`, and `docs/`.
 
@@ -170,9 +171,9 @@ In code mode, the agent looks up the tools it needs and runs one short script th
 
 Scripts have no network, files, environment variables or keys, and can reach only the loaded belt's approved tools. Tool Belts asks the first time a script uses each tool.
 
-**Why:** It keeps unused definitions and results between steps out of context. The agent itself would ask about a single "run a script" tool, and always allowing that would allow every tool behind it, so Tool Belts asks for each one. The saving has not been measured in any of the four agents yet, and code mode is not suggested in an agent where the test shows no gain.
+**Why:** It keeps unused definitions and results between steps out of context. The agent itself would ask about a single "run a script" tool, and always allowing that would allow every tool behind it, so Tool Belts asks for each one. The saving has not been measured in any agent yet, and code mode is not suggested in an agent where the test shows no gain.
 
-Work: [Turn a belt's tools into an API the agent can look up](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/194), [Run scripts in a locked sandbox](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/195), [Keep approvals in force inside a script](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/196), [Suggest code mode when it lowers the load score level](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/197), [Compare code mode with normal tool use in all four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/198).
+Work: [Turn a belt's tools into an API the agent can look up](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/194), [Run scripts in a locked sandbox](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/195), [Keep approvals in force inside a script](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/196), [Suggest code mode when it lowers the load score level](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/197), [Compare code mode with normal tool use in all six agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/198).
 
 ## Security Reports
 
@@ -195,6 +196,14 @@ Belt tools are not also listed under their own names. In tests that brought no g
 **Why:** Codex ignores a changed tool list by default, and the other three agents each handle it differently. One route for all four is simpler to build and test. The agent's own "always allow" would cover every belt tool at once, so Tool Belts approves each belt tool by name. The [test results](research/fixed-tools.md) have the details.
 
 Work: [Build the local MCP server and its small set of tools](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/86), [Deliver skills through the server](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/87), [Pass through tools from other MCP servers](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/88), [Tell the agent when to search for a skill and when for a belt](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/83), [Load a whole belt in one step](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/91), [Unload a belt and name what stays behind](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/92), [Build the approval rules](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103), [Adapt to Claude Code](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/123), [Adapt to Codex](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/124), [Adapt to Antigravity](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/125), [Adapt to Pi](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/126).
+
+## Supported Agents
+
+Decided on December 30, 2026: OpenClaw and Hermes join Claude Code, Codex, Antigravity and Pi in the first release. Where an agent can't show the question of an MCP server, or doesn't keep chats apart, Tool Belts brings a small extension or plugin for that agent. It never treats a missing answer as a yes.
+
+**Why:** All six can run the same local server, so most of the work is shared. [Tool Belts in each agent](agents.md) has the test results.
+
+Work: [Adapt to OpenClaw](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/1099), [Adapt to Hermes](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/1100), [Get an answer from the person in Antigravity](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/1101).
 
 ## Search Sites
 

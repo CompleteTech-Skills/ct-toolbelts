@@ -1,0 +1,11 @@
+name: ct-toolbelts
+version: 0.0.0
+description: "Search, load and share ready-made sets of agent skills and tools."
+author: "CompleteTech"
+provides_tools:
+  - toolbelts_search
+  - toolbelts_load
+  - toolbelts_unload
+  - toolbelts_run_tool
+  - toolbelts_read_skill
+  - toolbelts_status
