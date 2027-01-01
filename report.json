@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Above-limit warning tests still expected the old limit-exceeded sentence and did not account for the displayed score appearing twice.",
+      "done": "Updated the large-score assertions to expect the displayed score and limit in the new sentence and to count both displayed-score occurrences. Updated the parity test to allow the same sentence for above-limit visual and spoken copy. The large-score test passes 11/11 and the parity test passes 7/7."
+    }
+  ],
+  "tests": "Node v24.24.0, Prettier 3.10.3, and TypeScript 5.9.3 are available locally. npm run typecheck passed. node --experimental-strip-types --test test/warning-distance-large-scores.test.mjs passed (11 tests); node --experimental-strip-types --test test/warning-message-reading-parity.test.mjs passed (7 tests); node --experimental-strip-types --test test/warning-level-distance.test.mjs passed (6 tests). An initial targeted-test shell command failed before running tests because node was not on that shell's PATH; rerunning with the prescribed Node path passed. ./check remains to run.",
+  "left": []
+}

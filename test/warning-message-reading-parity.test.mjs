@@ -101,13 +101,14 @@ function assertAllThreeAgree({
   const explanation = [];
   if (expectedDistance !== null) {
     const { threshold, drop, target, lowerLabel } = expectedDistance;
-    // Some versions say "just reached" for the entire level. Only a
-    // displayed score above the limit can say "exceeded", and speech
-    // must use the same sentence as the visual explanation.
+    // Only a displayed score above the limit gets the score and limit in
+    // the level line, and speech must match the visual explanation.
     const limitLine = distanceParagraphs[1 + details.length];
     const allowed = [`${expectedLabel} limit just reached: ${threshold}.`];
     if (Number(expectedDisplay) > Number(threshold)) {
-      allowed.push(`${expectedLabel} limit exceeded: ${threshold}.`);
+      allowed.push(
+        `${expectedLabel} level at ${expectedDisplay}; limit ${threshold}.`,
+      );
     }
     assert.ok(
       allowed.includes(limitLine),
