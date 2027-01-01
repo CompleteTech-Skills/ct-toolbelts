@@ -110,66 +110,79 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function cloneAnswer(answer: SavedAnswer): SavedAnswer {
-  return answer.ok ? structuredClone(answer) : { ...answer };
-}
-
-function validateAnswer(value: unknown, index: number): SavedAnswer {
-  if (value === undefined) return EMPTY_ANSWER;
-  if (!isPlainRecord(value) || typeof value.ok !== "boolean") {
+function snapshotAnswer(
+  value: unknown,
+  index: number,
+): SavedAnswer | undefined {
+  if (value === undefined) return undefined;
+  const answer = isPlainRecord(value) ? value : {};
+  const { ok } = answer;
+  if (typeof ok !== "boolean") {
     throw new RangeError(`Query at index ${index} has an invalid answer.`);
   }
-  if (value.ok) {
-    if (!Array.isArray(value.results)) {
+  if (ok) {
+    const { results } = answer;
+    if (!Array.isArray(results)) {
       throw new RangeError(
         `Query at index ${index} ok answer must contain a results array.`,
       );
     }
-    return value as SavedAnswer;
+    return { ok, results: structuredClone(results) };
   }
-  if (typeof value.kind !== "string" || value.kind.length === 0) {
+  const { kind, message, retryAt } = answer;
+  if (typeof kind !== "string" || kind.length === 0) {
     throw new RangeError(
       `Query at index ${index} failure answer must have a non-empty kind.`,
     );
   }
-  if (typeof value.message !== "string") {
+  if (typeof message !== "string") {
     throw new RangeError(
       `Query at index ${index} failure answer must have a string message.`,
     );
   }
-  if (value.retryAt !== undefined && !Number.isFinite(value.retryAt)) {
+  if (
+    retryAt !== undefined &&
+    (typeof retryAt !== "number" || !Number.isFinite(retryAt))
+  ) {
     throw new RangeError(
       `Query at index ${index} failure answer retryAt must be finite.`,
     );
   }
-  return value as SavedAnswer;
+  return { ok, kind, message, retryAt };
 }
 
-function validateOptions(options: RetentionReplayOptions): void {
+function snapshotOptions(
+  options: RetentionReplayOptions,
+): RetentionReplayOptions {
   if (!isPlainRecord(options)) {
     throw new TypeError("Replay options must be an object.");
   }
-  if (!Array.isArray(options.queries)) {
+  const {
+    queries: suppliedQueries,
+    dailyLimits: suppliedLimits,
+    baselineKeepMs,
+    candidateKeepMs,
+  } = options;
+  if (!Array.isArray(suppliedQueries)) {
     throw new TypeError("Replay queries must be an array.");
   }
-  if (!isPlainRecord(options.dailyLimits)) {
+  if (!isPlainRecord(suppliedLimits)) {
     throw new TypeError("Daily limits must be an object.");
   }
-  if (!Number.isFinite(options.baselineKeepMs) || options.baselineKeepMs < 0) {
+  if (!Number.isFinite(baselineKeepMs) || baselineKeepMs < 0) {
     throw new RangeError(
       "Baseline retention period must be a finite non-negative number.",
     );
   }
-  if (
-    !Number.isFinite(options.candidateKeepMs) ||
-    options.candidateKeepMs < 0
-  ) {
+  if (!Number.isFinite(candidateKeepMs) || candidateKeepMs < 0) {
     throw new RangeError(
       "Candidate retention period must be a finite non-negative number.",
     );
   }
 
-  for (const [source, limit] of Object.entries(options.dailyLimits)) {
+  const dailyLimits: Record<string, number> = Object.create(null);
+  for (const source of Object.getOwnPropertyNames(suppliedLimits)) {
+    const limit = suppliedLimits[source];
     if (source.length === 0) {
       throw new RangeError("Daily limit source name must be non-empty.");
     }
@@ -178,65 +191,75 @@ function validateOptions(options: RetentionReplayOptions): void {
         `Daily limit for ${source} must be a non-negative safe integer.`,
       );
     }
+    dailyLimits[source] = limit;
   }
 
+  const queries: ReplayQuery[] = [];
   let previousAt = -Infinity;
-  for (let index = 0; index < options.queries.length; index++) {
-    const query = options.queries[index];
+  for (let index = 0; index < suppliedQueries.length; index++) {
+    const query = suppliedQueries[index];
     if (!isPlainRecord(query)) {
       throw new RangeError(`Query at index ${index} must be an object.`);
     }
-    if (typeof query.source !== "string" || query.source.length === 0) {
+    const { id, source, text, owner, limit, page, at } = query;
+    if (typeof source !== "string" || source.length === 0) {
       throw new RangeError(
         `Query at index ${index} must have a non-empty source.`,
       );
     }
-    if (typeof query.text !== "string") {
+    if (typeof text !== "string") {
       throw new RangeError(`Query at index ${index} must have string text.`);
     }
-    if (query.id !== undefined && (typeof query.id !== "string" || !query.id)) {
+    if (id !== undefined && (typeof id !== "string" || !id)) {
       throw new RangeError(
         `Query at index ${index} id must be a non-empty string when provided.`,
       );
     }
-    if (query.owner !== undefined && typeof query.owner !== "string") {
+    if (owner !== undefined && typeof owner !== "string") {
       throw new RangeError(
         `Query at index ${index} owner must be a string when provided.`,
       );
     }
     if (
-      query.limit !== undefined &&
-      (typeof query.limit !== "number" ||
-        !Number.isSafeInteger(query.limit) ||
-        query.limit < 1)
+      limit !== undefined &&
+      (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1)
     ) {
       throw new RangeError(
         `Query at index ${index} limit must be a positive safe integer when provided.`,
       );
     }
     if (
-      query.page !== undefined &&
-      (typeof query.page !== "number" ||
-        !Number.isSafeInteger(query.page) ||
-        query.page < 1)
+      page !== undefined &&
+      (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1)
     ) {
       throw new RangeError(
         `Query at index ${index} page must be a positive safe integer when provided.`,
       );
     }
-    if (typeof query.at !== "number" || !Number.isFinite(query.at)) {
+    if (typeof at !== "number" || !Number.isFinite(at)) {
       throw new RangeError(
         `Query at index ${index} timestamp must be a finite number.`,
       );
     }
-    if (query.at < previousAt) {
+    if (at < previousAt) {
       throw new RangeError(
         `Query at index ${index} timestamp must not move backwards.`,
       );
     }
-    previousAt = query.at;
-    validateAnswer(query.answer, index);
+    previousAt = at;
+    queries.push({
+      id,
+      source,
+      text,
+      owner,
+      limit,
+      page,
+      at,
+      answer: snapshotAnswer(query.answer, index),
+    });
   }
+
+  return { queries, dailyLimits, baselineKeepMs, candidateKeepMs };
 }
 
 async function replayWithRetention(
@@ -288,7 +311,6 @@ async function replayWithRetention(
       keepMs,
       ...(hasLimit ? { dailyLimit: dailyLimits[query.source] } : {}),
     };
-    const syntheticAnswer = query.answer ?? EMPTY_ANSWER;
     let called = false;
 
     const answer = await cache.search(
@@ -304,7 +326,7 @@ async function replayWithRetention(
         called = true;
         stats.calls++;
         totalCalls++;
-        return cloneAnswer(syntheticAnswer);
+        return query.answer ?? EMPTY_ANSWER;
       },
     );
 
@@ -362,17 +384,19 @@ async function replayWithRetention(
 export async function compareCacheRetentionBudgetImpact(
   options: RetentionReplayOptions,
 ): Promise<CacheRetentionBudgetImpact> {
-  validateOptions(options);
+  // Capture the validated workload before either cache can yield to the caller.
+  const { queries, dailyLimits, baselineKeepMs, candidateKeepMs } =
+    snapshotOptions(options);
 
   const baseline = await replayWithRetention(
-    options.queries,
-    options.dailyLimits,
-    options.baselineKeepMs,
+    queries,
+    dailyLimits,
+    baselineKeepMs,
   );
   const candidate = await replayWithRetention(
-    options.queries,
-    options.dailyLimits,
-    options.candidateKeepMs,
+    queries,
+    dailyLimits,
+    candidateKeepMs,
   );
 
   return Object.freeze({
