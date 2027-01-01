@@ -24,6 +24,8 @@ type ItemText = {
   represented: Set<string>;
   parts: Map<string, Set<string>>;
   residentCodePoints?: number;
+  currentText?: string;
+  currentOnly: boolean;
 };
 
 function countCodePoints(text: string): number {
@@ -63,30 +65,53 @@ export function accountUsageText(
     ]);
     let item = items.get(key);
     if (item === undefined) {
-      item = { codePoints: 0, represented: new Set(), parts: new Map() };
+      item = {
+        codePoints: 0,
+        represented: new Set(),
+        parts: new Map(),
+        currentOnly: false,
+      };
       items.set(key, item);
     }
 
     if (event.text !== undefined) {
       if (event.textMode === "current") {
-        item.codePoints = countCodePoints(event.text);
-        item.lastCodeUnit =
-          event.text.length === 0
-            ? undefined
-            : event.text.charCodeAt(event.text.length - 1);
-        item.represented = new Set(
-          [...item.represented].filter((fragment) =>
-            event.text!.includes(fragment),
-          ),
-        );
-        for (const [part, fragments] of item.parts) {
-          const retained = new Set(
-            [...fragments].filter((fragment) => event.text!.includes(fragment)),
+        const previous = item.currentText;
+        if (
+          item.currentOnly &&
+          previous !== undefined &&
+          event.text.length >= previous.length &&
+          event.text.startsWith(previous)
+        ) {
+          if (event.text.length > previous.length) {
+            appendText(item, event.text.slice(previous.length));
+            item.represented.add(event.text);
+            item.currentText = event.text;
+          }
+        } else {
+          item.codePoints = countCodePoints(event.text);
+          item.lastCodeUnit =
+            event.text.length === 0
+              ? undefined
+              : event.text.charCodeAt(event.text.length - 1);
+          item.represented = new Set(
+            [...item.represented].filter((fragment) =>
+              event.text!.includes(fragment),
+            ),
           );
-          if (retained.size === 0) item.parts.delete(part);
-          else item.parts.set(part, retained);
+          for (const [part, fragments] of item.parts) {
+            const retained = new Set(
+              [...fragments].filter((fragment) =>
+                event.text!.includes(fragment),
+              ),
+            );
+            if (retained.size === 0) item.parts.delete(part);
+            else item.parts.set(part, retained);
+          }
+          item.represented.add(event.text);
+          item.currentText = event.text;
+          item.currentOnly = true;
         }
-        item.represented.add(event.text);
       } else if (event.part !== undefined) {
         let fragments = item.parts.get(event.part);
         if (fragments === undefined) {
@@ -97,10 +122,12 @@ export function accountUsageText(
           appendText(item, event.text);
           fragments.add(event.text);
           item.represented.add(event.text);
+          item.currentOnly = false;
         }
       } else if (!item.represented.has(event.text)) {
         appendText(item, event.text);
         item.represented.add(event.text);
+        item.currentOnly = false;
       }
     }
 
