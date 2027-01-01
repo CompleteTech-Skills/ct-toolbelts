@@ -50,16 +50,27 @@ function compareFieldArrays(
   return 0;
 }
 
-// Sort preserved data by its contents, rather than property insertion order.
-function dataKey(value: unknown, ancestors = new Set<object>()): string {
-  if (value === null) return "null";
+type DataNode =
+  | []
+  | [string, string]
+  | ["array", DataNode[]]
+  | ["object" | "null-prototype object", [string, DataNode][]];
+
+// Keep children structural so each ancestor doesn't re-escape the whole subtree.
+// The old key quoted nested names and scalar text an extra time. That first
+// escape matters for prefixes ("aA" precedes "a" when the closing quote is
+// escaped). Further escaping preserves order because an odd run of backslashes
+// before a quote can only match the start of a longer run or the same quote.
+function dataNode(value: unknown, ancestors = new Set<object>()): DataNode {
+  // Like the old bare null, [] sorts after every tagged node, even when escaped.
+  if (value === null) return [];
   if (typeof value === "function" || typeof value === "symbol")
     throw new TypeError("Unsupported preserved listing data");
   if (typeof value !== "object")
-    return JSON.stringify([
+    return [
       typeof value,
-      Object.is(value, -0) ? "-0" : String(value),
-    ]);
+      JSON.stringify(Object.is(value, -0) ? "-0" : String(value)),
+    ];
   if (ancestors.has(value)) throw new TypeError("Circular listing data");
   const prototype = Object.getPrototypeOf(value) as unknown;
   const names = Reflect.ownKeys(value);
@@ -67,7 +78,7 @@ function dataKey(value: unknown, ancestors = new Set<object>()): string {
     throw new TypeError("Unsupported preserved listing data");
   if (prototype === Date.prototype) {
     if (names.length !== 0) throw new TypeError("Unsupported Date properties");
-    return JSON.stringify(["date", String(Date.prototype.getTime.call(value))]);
+    return ["date", JSON.stringify(String(Date.prototype.getTime.call(value)))];
   }
   const array = Array.isArray(value);
   if (
@@ -87,20 +98,17 @@ function dataKey(value: unknown, ancestors = new Set<object>()): string {
       throw new TypeError("Unsupported preserved listing property");
   }
   ancestors.add(value);
-  const result = array
-    ? JSON.stringify([
-        "array",
-        value.map((item: unknown) => dataKey(item, ancestors)),
-      ])
-    : JSON.stringify([
+  const result: DataNode = array
+    ? ["array", value.map((item: unknown) => dataNode(item, ancestors))]
+    : [
         prototype === null ? "null-prototype object" : "object",
         properties
           .sort(compare)
-          .map((name) => [
-            name,
-            dataKey((value as Record<string, unknown>)[name], ancestors),
+          .map((name): [string, DataNode] => [
+            ancestors.size === 1 ? name : JSON.stringify(name),
+            dataNode((value as Record<string, unknown>)[name], ancestors),
           ]),
-      ]);
+      ];
   ancestors.delete(value);
   return result;
 }
@@ -131,7 +139,7 @@ export function mergeListings<L extends MergeableListing>(
 ): MergedListing<L>[] {
   // Validate even single listings, which may never reach a sort comparator.
   // Reuse these keys for sorting and group tie-breaking within this call only.
-  const dataKeys = listings.map((listing) => dataKey(listing));
+  const dataKeys = listings.map((listing) => JSON.stringify(dataNode(listing)));
   const fieldsByIndex = listings.map((item) => listingFields(item));
   const parent = listings.map((_, index) => index);
   const find = (index: number): number => {
