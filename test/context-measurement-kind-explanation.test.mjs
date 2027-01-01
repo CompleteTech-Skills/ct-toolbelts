@@ -57,14 +57,14 @@ test("equal net occupancy still labels a skill expansion and tool release separa
     items: [{ id: "skill-a", kind: "skill", tokens: 2000 }],
   };
   const drift = driftFrom(state, 20_000);
-  const explanation = explainContextMeasurementKinds(state, drift);
+  const explanation = explainContextMeasurementKinds(state, drift, null);
 
   assert.equal(explanation.changes.expansions.skill, 1000);
   assert.equal(explanation.changes.released.tool, 1000);
   assert.equal(explanation.netOccupancyChange, 0);
   assert.equal(drift.expectedFreeSpaceChange, 0);
   const html = renderNodes(
-    contextMeasurementKindExplanationView(state, drift).body,
+    contextMeasurementKindExplanationView(state, drift, null).body,
   );
   assert.match(html, /Skill expansions: \+1,000 tokens/);
   assert.match(html, /Tool releases: −1,000 tokens/);
@@ -98,7 +98,7 @@ test("retained unload remains resident and a first definition lookup is a tool a
     ],
   };
   const drift = driftFrom(state, 19_300);
-  const explanation = explainContextMeasurementKinds(state, drift);
+  const explanation = explainContextMeasurementKinds(state, drift, null);
 
   assert.equal(explanation.changes.additions.tool, 700);
   assert.equal(explanation.changes.released.skill, 0);
@@ -125,7 +125,7 @@ test("estimated drift inputs stay labelled when their net change cancels", () =>
     ...before,
     items: [{ id: "estimated-skill", kind: "skill", tokens: 1200 }],
   };
-  const explanation = explainContextMeasurementKinds(state, drift);
+  const explanation = explainContextMeasurementKinds(state, drift, null);
 
   assert.equal(drift.expectedFreeSpaceChange, -200);
   assert.equal(drift.unexplainedFreeSpaceChange, 200);
@@ -153,9 +153,9 @@ test("estimated item changes stay labelled when the next free-space reading is m
       { id: "estimated-skill", tokens: 200, estimated: true },
     ],
   });
-  const explanation = explainContextMeasurementKinds(state, drift);
+  const explanation = explainContextMeasurementKinds(state, drift, null);
   const html = renderNodes(
-    contextMeasurementKindExplanationView(state, drift).body,
+    contextMeasurementKindExplanationView(state, drift, null).body,
   );
 
   assert.equal(drift.status, "missing-next-measurement");
@@ -212,12 +212,13 @@ test("estimated capacity denominator names the estimate and its basis", () => {
   const userExplanation = explainContextMeasurementKinds(
     userSetting,
     noPriorDrift,
+    null,
   );
   const userHtml = renderNodes(
-    contextMeasurementKindExplanationView(userSetting, noPriorDrift).body,
+    contextMeasurementKindExplanationView(userSetting, noPriorDrift, null).body,
   );
   const fallbackHtml = renderNodes(
-    contextMeasurementKindExplanationView(fallback, noPriorDrift).body,
+    contextMeasurementKindExplanationView(fallback, noPriorDrift, null).body,
   );
 
   assert.match(
@@ -232,9 +233,9 @@ test("missing next free-space reading stays unknown and rendering does not resco
   const state = measuredState([{ id: "skill-a", kind: "skill", tokens: 900 }]);
   const drift = driftFrom(state, null);
   const beforeScore = calculateLoadScore(toLoadScoreInput(state));
-  const explanation = explainContextMeasurementKinds(state, drift);
+  const explanation = explainContextMeasurementKinds(state, drift, null);
   const html = renderNodes(
-    contextMeasurementKindExplanationView(state, drift).body,
+    contextMeasurementKindExplanationView(state, drift, null).body,
   );
   const afterScore = calculateLoadScore(toLoadScoreInput(state));
 
@@ -266,9 +267,9 @@ test("missing earlier free-space reading leaves changes unknown instead of showi
     next: { freeSpace: 30_000, totalWindow: null },
     currentVisibleItems: [{ id: "skill-a", tokens: 900 }],
   });
-  const explanation = explainContextMeasurementKinds(state, drift);
+  const explanation = explainContextMeasurementKinds(state, drift, null);
   const html = renderNodes(
-    contextMeasurementKindExplanationView(state, drift).body,
+    contextMeasurementKindExplanationView(state, drift, null).body,
   );
 
   assert.equal(explanation.changes, null);
@@ -285,4 +286,33 @@ test("missing earlier free-space reading leaves changes unknown instead of showi
   );
   assert.doesNotMatch(html, /Next free-space reading unavailable/);
   assert.doesNotMatch(html, /Skill additions \/ expansions \/ releases/);
+});
+
+test("released prior estimates remain labelled without a next reading", () => {
+  const before = measuredState([{ id: "guide", kind: "skill", tokens: 1200 }]);
+  const state = { ...before, items: [] };
+  const previous = {
+    freeSpace: 20_000,
+    totalWindow: null,
+    residentItems: [{ id: "guide", tokens: 1200, estimated: true }],
+  };
+  const drift = explainContextRemeasurementDrift({
+    previous,
+    next: { freeSpace: null, totalWindow: null },
+    currentVisibleItems: [],
+  });
+  const explanation = explainContextMeasurementKinds(state, drift, previous);
+  const html = renderNodes(
+    contextMeasurementKindExplanationView(state, drift, previous).body,
+  );
+  assert.equal(drift.estimated, false);
+  assert.deepEqual(drift.estimatedInputs, []);
+  assert.equal(explanation.changesEstimated, true);
+  assert.match(explanation.text, /Skill releases: −1,200 tokens \(Estimate\)/);
+  assert.match(html, /0 \/ 0 \/ 1,200 tokens \(Estimate inputs\)/);
+  const exact = { ...previous, residentItems: [{ id: "guide", tokens: 1200 }] };
+  assert.equal(
+    explainContextMeasurementKinds(state, drift, exact).changesEstimated,
+    false,
+  );
 });

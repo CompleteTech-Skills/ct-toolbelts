@@ -3,7 +3,10 @@ import {
   breakdownContextCapacity,
   type ContextCapacityKindTotals,
 } from "../../core/src/context-capacity-ledger.ts";
-import type { ContextRemeasurementDrift } from "../../core/src/context-remeasurement-drift.ts";
+import type {
+  ContextRemeasurementDrift,
+  ContextRemeasurementSnapshot,
+} from "../../core/src/context-remeasurement-drift.ts";
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 
 export type ContextMeasurementKindExplanation = {
@@ -21,6 +24,7 @@ export type ContextMeasurementKindExplanation = {
     readonly released: ContextCapacityKindTotals;
   } | null;
   readonly netOccupancyChange: number | null;
+  readonly changesEstimated: boolean;
   readonly drift: ContextRemeasurementDrift;
   readonly text: string;
 };
@@ -44,10 +48,13 @@ function changesText(
   return `${kind === "skill" ? "Skill" : "Tool"} ${label}: ${formatTokens(amount)} tokens${estimate}`;
 }
 
-/** Combine the resident capacity ledger with an already computed remeasurement drift. */
+/** Combine the ledger with drift and the same previous snapshot used to compute it.
+ * Pass null only when no prior snapshot exists.
+ */
 export function explainContextMeasurementKinds(
   state: ContextState,
   drift: ContextRemeasurementDrift,
+  previous: ContextRemeasurementSnapshot | null,
 ): ContextMeasurementKindExplanation {
   const ledger = breakdownContextCapacity(state);
   const since = ledger.sinceMeasurement;
@@ -58,6 +65,9 @@ export function explainContextMeasurementKinds(
         total(since.expansions) -
         total(since.released);
   const estimated = drift.estimated;
+  const changesEstimated =
+    estimated ||
+    (previous?.residentItems.some((item) => item.estimated) ?? false);
   const capacityEstimate = state.available.estimate;
   const capacityBasis = state.available.basis;
   const capacityLabel = capacityEstimate
@@ -71,12 +81,27 @@ export function explainContextMeasurementKinds(
     lines.push("Changes since the last free-space reading are unknown.");
   } else {
     lines.push(
-      changesText("additions", "skill", since.additions.skill, estimated),
-      changesText("additions", "tool", since.additions.tool, estimated),
-      changesText("expansions", "skill", since.expansions.skill, estimated),
-      changesText("expansions", "tool", since.expansions.tool, estimated),
-      changesText("releases", "skill", -since.released.skill, estimated),
-      changesText("releases", "tool", -since.released.tool, estimated),
+      changesText(
+        "additions",
+        "skill",
+        since.additions.skill,
+        changesEstimated,
+      ),
+      changesText("additions", "tool", since.additions.tool, changesEstimated),
+      changesText(
+        "expansions",
+        "skill",
+        since.expansions.skill,
+        changesEstimated,
+      ),
+      changesText(
+        "expansions",
+        "tool",
+        since.expansions.tool,
+        changesEstimated,
+      ),
+      changesText("releases", "skill", -since.released.skill, changesEstimated),
+      changesText("releases", "tool", -since.released.tool, changesEstimated),
     );
   }
 
@@ -117,6 +142,7 @@ export function explainContextMeasurementKinds(
             released: { ...since.released },
           },
     netOccupancyChange,
+    changesEstimated,
     drift,
     text: lines.join(" "),
   };
@@ -126,8 +152,9 @@ export function explainContextMeasurementKinds(
 export function contextMeasurementKindExplanationView(
   state: ContextState,
   drift: ContextRemeasurementDrift,
+  previous: ContextRemeasurementSnapshot | null,
 ): PickerView {
-  const explanation = explainContextMeasurementKinds(state, drift);
+  const explanation = explainContextMeasurementKinds(state, drift, previous);
   const details: ViewNode[] = [
     el("dt", {}, "Capacity denominator"),
     el(
@@ -139,7 +166,7 @@ export function contextMeasurementKindExplanationView(
     ),
   ];
   if (explanation.changes !== null) {
-    const changeEstimate = explanation.drift.estimated
+    const changeEstimate = explanation.changesEstimated
       ? " (Estimate inputs)"
       : "";
     details.push(
