@@ -1,4 +1,8 @@
-import type { Category, IndexEntry } from "../../core/src/index-entry.ts";
+import {
+  taskText,
+  type Category,
+  type IndexEntry,
+} from "../../core/src/index-entry.ts";
 import {
   applyIndexFilters,
   indexFilterView,
@@ -85,56 +89,19 @@ function statusDescription(status: TaskEvidenceStatus): string {
     : "at least one stated task label";
 }
 
-function provenanceForTask(
-  snapshot: readonly IndexEntry[],
-  activeFilters: IndexFilters,
-  value: string,
-): CategoryTaskOptionProvenance {
-  const matches = applyIndexFilters(snapshot, {
-    ...activeFilters,
-    task: value,
-  });
+type MutableOriginCounts = {
+  statedCategoryStatedTask: number;
+  statedCategoryInferredTask: number;
+  inferredCategoryStatedTask: number;
+  inferredCategoryInferredTask: number;
+};
 
-  let statedCategoryStatedTask = 0;
-  let statedCategoryInferredTask = 0;
-  let inferredCategoryStatedTask = 0;
-  let inferredCategoryInferredTask = 0;
-
-  for (const entry of matches) {
-    const categoryOrigin = entry.category?.origin;
-    const taskOrigin = entry.tasks?.origin;
-    if (categoryOrigin === "stated" && taskOrigin === "stated") {
-      statedCategoryStatedTask += 1;
-    } else if (categoryOrigin === "stated" && taskOrigin === "worked-out") {
-      statedCategoryInferredTask += 1;
-    } else if (categoryOrigin === "worked-out" && taskOrigin === "stated") {
-      inferredCategoryStatedTask += 1;
-    } else if (categoryOrigin === "worked-out" && taskOrigin === "worked-out") {
-      inferredCategoryInferredTask += 1;
-    }
-  }
-
-  const statedTaskCount = statedCategoryStatedTask + inferredCategoryStatedTask;
-  const inferredTaskCount =
-    statedCategoryInferredTask + inferredCategoryInferredTask;
-  const total = matches.length;
-  const selected =
-    activeFilters.task !== undefined &&
-    value.toLowerCase() === activeFilters.task.toLowerCase();
-
+function emptyOriginCounts(): MutableOriginCounts {
   return {
-    value,
-    selected,
-    total,
-    statedTaskCount,
-    inferredTaskCount,
-    status: statedTaskCount > 0 ? "stated" : "inferred-only",
-    breakdown: {
-      statedCategoryStatedTask,
-      statedCategoryInferredTask,
-      inferredCategoryStatedTask,
-      inferredCategoryInferredTask,
-    },
+    statedCategoryStatedTask: 0,
+    statedCategoryInferredTask: 0,
+    inferredCategoryStatedTask: 0,
+    inferredCategoryInferredTask: 0,
   };
 }
 
@@ -162,8 +129,72 @@ export function buildCategoryTaskProvenance(
     };
   }
 
-  const options = taskOptions(snapshot)
-    .map((value) => provenanceForTask(snapshot, activeFilters, value))
+  const totals = new Map<string, MutableOriginCounts>();
+  const values = new Map<string, string>();
+  for (const entry of snapshot) {
+    const matchesScope =
+      entry.category?.value === activeFilters.category &&
+      (activeFilters.kind === undefined ||
+        entry.kind.value === activeFilters.kind);
+    const categoryOrigin = entry.category?.origin;
+    const tasks = entry.tasks;
+    const taskOrigin = tasks?.origin;
+    const seenTasks = new Set<string>();
+    for (const task of tasks?.value ?? []) {
+      const value = taskText(task);
+      const key = value.toLowerCase();
+      const previousValue = values.get(key);
+      if (previousValue === undefined || value < previousValue) {
+        values.set(key, value);
+      }
+      if (!matchesScope) continue;
+      if (seenTasks.has(key)) continue;
+      seenTasks.add(key);
+      let counts = totals.get(key);
+      if (counts === undefined) {
+        counts = emptyOriginCounts();
+        totals.set(key, counts);
+      }
+      if (categoryOrigin === "stated" && taskOrigin === "stated") {
+        counts.statedCategoryStatedTask += 1;
+      } else if (categoryOrigin === "stated" && taskOrigin === "worked-out") {
+        counts.statedCategoryInferredTask += 1;
+      } else if (categoryOrigin === "worked-out" && taskOrigin === "stated") {
+        counts.inferredCategoryStatedTask += 1;
+      } else if (
+        categoryOrigin === "worked-out" &&
+        taskOrigin === "worked-out"
+      ) {
+        counts.inferredCategoryInferredTask += 1;
+      }
+    }
+  }
+
+  const options = [...values.entries()]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([key, value]) => {
+      const breakdown = totals.get(key) ?? emptyOriginCounts();
+      const statedTaskCount =
+        breakdown.statedCategoryStatedTask +
+        breakdown.inferredCategoryStatedTask;
+      const inferredTaskCount =
+        breakdown.statedCategoryInferredTask +
+        breakdown.inferredCategoryInferredTask;
+      return {
+        value,
+        selected:
+          activeFilters.task !== undefined &&
+          value.toLowerCase() === activeFilters.task.toLowerCase(),
+        total: statedTaskCount + inferredTaskCount,
+        statedTaskCount,
+        inferredTaskCount,
+        status:
+          statedTaskCount > 0
+            ? ("stated" as const)
+            : ("inferred-only" as const),
+        breakdown,
+      };
+    })
     .filter((option) => option.total > 0);
 
   return {
