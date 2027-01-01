@@ -193,6 +193,54 @@ test("checkpoint rebuild retries only an undisplayed save question with refreshe
   );
 
   await t.test(
+    "a displayed prompt remains claimed after checkpoint rebuild",
+    async (t) => {
+      const fx = await fixture(t, "claimed-project");
+      const sessionId = "claimed";
+      const events = await fx.openEvents(sessionId);
+      const calls = [];
+      const coordinator = fx.makeCoordinator(events, (_question, eligible) => {
+        calls.push(eligible.map(({ id }) => id));
+        return { choice: "not-now" };
+      });
+      await makeHistory(coordinator);
+      assert.deepEqual(calls, [[alpha.id, beta.id]]);
+
+      assert.deepEqual(await coordinator.check(), {
+        status: "skipped",
+        reason: "already-asked",
+      });
+      assert.deepEqual(calls, [[alpha.id, beta.id]]);
+
+      const checkpoint = events.list();
+      const replacement = checkpoint.map((event) =>
+        event.type === "use" ? { ...event, item: beta } : event,
+      );
+      const caughtUp = await replaceUseHistory(
+        fx.root,
+        sessionId,
+        events,
+        checkpoint,
+        replacement,
+      );
+      assert.equal(caughtUp.rebuildRequired, true);
+
+      const rebuiltCoordinator = fx.makeCoordinator(
+        events,
+        (_question, eligible) => {
+          calls.push(eligible.map(({ id }) => id));
+          return { choice: "not-now" };
+        },
+      );
+      assert.deepEqual(await rebuiltCoordinator.check(), {
+        status: "skipped",
+        reason: "already-asked",
+      });
+      assert.deepEqual(calls, [[alpha.id, beta.id]]);
+    },
+  );
+
+  await t.test(
     "a displayed prompt stays claimed and opt-out suppresses a later distinct set",
     async (t) => {
       const fx = await fixture(t, "displayed-project");
