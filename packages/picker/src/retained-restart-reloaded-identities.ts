@@ -30,6 +30,39 @@ export type RetainedRestartReloadedIdentitiesResult = {
   readonly announcement: string | null;
 };
 
+type Decimal = {
+  readonly units: bigint;
+  readonly exponent: number;
+};
+
+// Interpret each finite input using its shortest decimal representation,
+// matching the repository's decimal arithmetic convention.
+function decimal(value: number): Decimal {
+  const [mantissa, exponent = "0"] = value.toString().toLowerCase().split("e");
+  const [whole, fraction = ""] = mantissa.split(".");
+  return {
+    units: BigInt(whole + fraction),
+    exponent: Number(exponent) - fraction.length,
+  };
+}
+
+function addDecimals(a: Decimal, b: Decimal): Decimal {
+  const exponent = Math.min(a.exponent, b.exponent);
+  const units =
+    a.units * 10n ** BigInt(a.exponent - exponent) +
+    b.units * 10n ** BigInt(b.exponent - exponent);
+  return { units, exponent };
+}
+
+function subtractDecimals(a: Decimal, b: Decimal): Decimal {
+  return addDecimals(a, { units: -b.units, exponent: b.exponent });
+}
+
+function decimalToNumber({ units, exponent }: Decimal): number {
+  if (units === 0n) return 0;
+  return Number(`${units}e${exponent}`);
+}
+
 function signed(value: number): string {
   return value > 0 ? `+${value}` : String(value);
 }
@@ -49,9 +82,15 @@ export function composeRetainedRestartReloadedIdentities(
     const observedById = new Map(
       options.observation.items.map((item) => [item.id, item]),
     );
+    let previousTotal = decimal(0);
+    let activeTotal = decimal(0);
     matches = clearance.active.flatMap((previous) => {
       const active = observedById.get(previous.id);
       if (active === undefined || active.kind !== previous.kind) return [];
+      const previousDecimal = decimal(previous.tokens);
+      const activeDecimal = decimal(active.tokens);
+      previousTotal = addDecimals(previousTotal, previousDecimal);
+      activeTotal = addDecimals(activeTotal, activeDecimal);
       return [
         {
           id: previous.id,
@@ -59,22 +98,16 @@ export function composeRetainedRestartReloadedIdentities(
           name: active.name,
           previousTokens: previous.tokens,
           activeTokens: active.tokens,
-          difference: active.tokens - previous.tokens,
+          difference: decimalToNumber(
+            subtractDecimals(activeDecimal, previousDecimal),
+          ),
         },
       ];
     });
-    const previousTokens = matches.reduce(
-      (total, match) => total + match.previousTokens,
-      0,
-    );
-    const activeTokens = matches.reduce(
-      (total, match) => total + match.activeTokens,
-      0,
-    );
     subtotal = {
-      previousTokens,
-      activeTokens,
-      difference: activeTokens - previousTokens,
+      previousTokens: decimalToNumber(previousTotal),
+      activeTokens: decimalToNumber(activeTotal),
+      difference: decimalToNumber(subtractDecimals(activeTotal, previousTotal)),
     };
   }
 
