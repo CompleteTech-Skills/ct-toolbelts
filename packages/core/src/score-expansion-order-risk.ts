@@ -55,27 +55,29 @@ export function calculateScoreExpansionOrderRisk(
       b.additionalTokens - a.additionalTokens || a.itemIndex - b.itemIndex,
   );
 
+  const crossingsByOrder = (order: readonly ScoreJointExpansion[]) =>
+    calculateScoreJointExpansion(input, order).steps;
+  const descendingSteps = crossingsByOrder(descending);
+  const ascendingSteps = crossingsByOrder(ascending);
   const firstCrossing = (
     order: readonly ScoreJointExpansion[],
+    steps: ReturnType<typeof crossingsByOrder>,
     target: HigherLevel,
   ): ScoreExpansionOrderRisk["levels"][number]["earliest"] => {
-    for (let step = 1; step <= order.length; step += 1) {
-      const score = calculateScoreJointExpansion(
-        input,
-        order.slice(0, step),
-      ).finalScore;
-      if (LEVELS.indexOf(score.level ?? "good") >= LEVELS.indexOf(target)) {
-        return { step, order, score };
-      }
-    }
-    return null;
+    const crossing = steps.find(
+      ({ score }) =>
+        LEVELS.indexOf(score.level ?? "good") >= LEVELS.indexOf(target),
+    );
+    return crossing === undefined
+      ? null
+      : { step: crossing.step, order, score: crossing.score };
   };
 
   return {
     baseline,
     levels: targets.map((level) => {
-      const earliest = firstCrossing(descending, level);
-      const latest = firstCrossing(ascending, level);
+      const earliest = firstCrossing(descending, descendingSteps, level);
+      const latest = firstCrossing(ascending, ascendingSteps, level);
       if (earliest === null) {
         return { level, status: "impossible", earliest: null, latest: null };
       }
