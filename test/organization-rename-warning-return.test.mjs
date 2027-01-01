@@ -64,6 +64,19 @@ test("swapped inventory labels do not transfer an unchecked warning between owne
   assert.equal(result.navigation.selectedLogin, "acme");
 });
 
+test("a warning clears when the current snapshot confirms the reviewed login", () => {
+  const result = organizationRenameWarningReturn({
+    previous: snapshot("acme", "unchecked"),
+    current: snapshot("acme", "confirmed"),
+    selectedLogin: "acme",
+  });
+  assert.equal(result.status, "returned-to-organization");
+  assert.equal(result.currentLogin, "acme");
+  assert.equal(result.warning, null);
+  assert.match(result.view.announcement, /0 unchecked organizations/);
+  assert.doesNotMatch(result.view.announcement, /unchecked warning remains/i);
+});
+
 test("an owner rename is shown only when the same repository folder connects both snapshots", () => {
   const result = organizationRenameWarningReturn({
     previous: snapshot("old-org"),
@@ -75,8 +88,28 @@ test("an owner rename is shown only when the same repository folder connects bot
   assert.equal(result.status, "returned-to-organization");
   assert.equal(result.previousLogin, "old-org");
   assert.equal(result.currentLogin, "new-org");
-  assert.match(result.warning, /old-org/);
+  assert.match(result.warning, /new-org/);
   assert.match(result.view.announcement, /old-org.*new-org/);
+});
+
+test("a same-label login follows the connected folder when its owner moved", () => {
+  const result = organizationRenameWarningReturn({
+    previous: snapshot("old-org"),
+    current: {
+      inventory: [{ name: "New label", repository, folder: "skills/one" }],
+      ownerFacts: [{ repository, owner: "new-org" }],
+      organizations: [
+        { login: "old-org", membership: "unchecked" },
+        { login: "new-org", membership: "unchecked" },
+      ],
+    },
+    selectedLogin: "old-org",
+  });
+  assert.equal(result.status, "returned-to-organization");
+  assert.equal(result.previousLogin, "old-org");
+  assert.equal(result.currentLogin, "new-org");
+  assert.equal(result.navigation.selectedLogin, "new-org");
+  assert.match(result.warning, /new-org/);
 });
 
 test("unresolved current ownership after refresh returns to the list without a warning", () => {

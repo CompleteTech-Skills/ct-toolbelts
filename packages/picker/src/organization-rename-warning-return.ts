@@ -108,16 +108,12 @@ export function organizationRenameWarningReturn(input: {
     selected !== null &&
     membershipOf(previousOrganizations, selected) !== null
   ) {
-    if (membershipOf(currentOrganizations, selected) !== null) {
-      currentLogin = selected;
-    } else {
-      const connected = connectedLogin(input.previous, input.current, selected);
-      if (
-        connected !== null &&
-        membershipOf(currentOrganizations, connected) !== null
-      ) {
-        currentLogin = connected;
-      }
+    const connected = connectedLogin(input.previous, input.current, selected);
+    if (
+      connected !== null &&
+      membershipOf(currentOrganizations, connected) !== null
+    ) {
+      currentLogin = connected;
     }
   }
 
@@ -126,12 +122,9 @@ export function organizationRenameWarningReturn(input: {
   });
   const warning =
     currentLogin !== null &&
-    membershipOf(previousOrganizations, selected) === "unchecked"
-      ? `The unchecked warning remains attached to ${selected}, the organization under review.`
-      : currentLogin !== null &&
-          membershipOf(currentOrganizations, currentLogin) === "unchecked"
-        ? `Membership for ${currentLogin} is unchecked in the supplied current snapshot.`
-        : null;
+    membershipOf(currentOrganizations, currentLogin) === "unchecked"
+      ? `Membership for ${currentLogin} is unchecked in the supplied current snapshot.`
+      : null;
   const status =
     currentLogin === null ? "returned-to-list" : "returned-to-organization";
   const notice =
