@@ -44,6 +44,9 @@ export type FormattingOverheadSummary = {
 };
 
 function canonical(value: unknown): string {
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new TypeError("JSON definition contains a non-finite number");
+  }
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (typeof value === "object" && value !== null) {
     const entries = Object.entries(value).sort(([a], [b]) =>

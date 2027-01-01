@@ -69,6 +69,24 @@ test("rejects different parsed definitions", () => {
   );
 });
 
+test("rejects overflowing numbers in either complete observation", () => {
+  for (const [compactJson, indentedJson] of [
+    ['{"max":null}', '{\n "max": 1e400\n}'],
+    ['{"max":-1e400}', '{"max":null}'],
+    ['{"nested":[null]}', '{"nested":[1e400]}'],
+    ["1e400", "1e400"],
+  ]) {
+    assert.throws(
+      () =>
+        estimateFormattingOverhead([
+          { ...compact("s", "i", "v", null, 5), json: compactJson },
+          { ...indented("s", "i", "v", null, 7), json: indentedJson },
+        ]),
+      TypeError,
+    );
+  }
+});
+
 test("keeps unmatched and repeated revisions visible, excluding unmatched totals", () => {
   const definition = { enabled: true };
   const result = estimateFormattingOverhead([
