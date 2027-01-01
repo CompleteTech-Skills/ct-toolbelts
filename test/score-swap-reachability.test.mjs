@@ -173,17 +173,39 @@ test("single substitutions reach every minimum removal plan in small uneven, tie
 });
 
 test("a swap that lands on the displayed half-up boundary is not an edge", () => {
-  const input = { items: tools([9_784, 9_784]), totalContext: 100_000 };
+  const input = { items: tools([9_784, 9_700]), totalContext: 100_000 };
   const eligible = [0, 1];
   const boundary = 25;
   const plans = enumerateMinimumPlans(input, boundary, eligible);
-  assert.deepEqual(plans, { minimumCount: 2, plans: [[0, 1]] });
-  assert.equal(scoreAfterRemoving(input, [0]), "25");
+  assert.deepEqual(plans, { minimumCount: 1, plans: [[0]] });
+  assert.equal(scoreAfterRemoving(input, [1]), "25");
 
-  const result = calculateRemovalSubstitutes(input, boundary, eligible, [0, 1]);
+  const result = calculateRemovalSubstitutes(input, boundary, eligible, [0]);
   assert.equal(result.status, "possible");
   assert.deepEqual(result.substitutes, [
     { removedIndex: 0, replacementIndexes: [] },
-    { removedIndex: 1, replacementIndexes: [] },
   ]);
+});
+
+test("resident and new items each contribute once to removal plans", () => {
+  const input = {
+    items: [
+      { ...tools([10_000])[0], resident: true },
+      ...tools([9_784, 9_700]),
+    ],
+    freeContext: 90_000,
+  };
+  const score = calculateLoadScore(input);
+  assert.equal(score.itemCount, 3);
+  assert.equal(score.tokensUsed, 29_484);
+  assert.equal(score.contextCapacity, 100_000);
+  assert.equal(score.display, "75.2");
+  const eligible = [1, 2];
+  const plans = enumerateMinimumPlans(input, 51, eligible);
+  assert.deepEqual(plans, { minimumCount: 1, plans: [[1], [2]] });
+  assert.equal(scoreAfterRemoving(input, [1]), "50.3");
+  assert.equal(scoreAfterRemoving(input, [2]), "50.5");
+  const graph = edgeGraph(input, 51, eligible, plans.plans);
+  assert.deepEqual([...graph.get("1")], ["2"]);
+  assert.deepEqual([...graph.get("2")], ["1"]);
 });
