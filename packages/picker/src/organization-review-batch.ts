@@ -7,6 +7,10 @@
 import type { OwnOrganization } from "../../core/src/own-organization.ts";
 import { organizationListView } from "./organization-list-view.ts";
 import {
+  organizationReviewEvidenceCoverage,
+  type OrganizationReviewEvidenceCoverage,
+} from "./organization-review-evidence-coverage.ts";
+import {
   refreshOrganizationReview,
   type OrganizationMembershipFact,
   type OrganizationReviewRefreshResult,
@@ -40,11 +44,50 @@ export type OrganizationReviewBatchStep = {
   readonly result: OrganizationReviewRefreshResult | null;
 };
 
+type UnresolvedReason = "not-observed" | "unavailable-only" | "conflicted";
+
+const UNRESOLVED_REASON_TEXT: Readonly<Record<UnresolvedReason, string>> = {
+  "not-observed":
+    "No membership observation was supplied for this organization in this batch.",
+  "unavailable-only":
+    "All supplied observations for this organization are explicitly unavailable.",
+  conflicted:
+    "Supplied observations conflict (member and unavailable), so membership remains unresolved.",
+};
+
 const unavailableOutcome = {
   status: "needs-confirmation" as const,
   warning:
     "GitHub membership could not be checked. Confirm to mark this organization without confirmed membership.",
 };
+
+function normalizedLogin(value: unknown): string | null {
+  if (
+    typeof value !== "string" ||
+    value.length < 1 ||
+    value.length > 39 ||
+    !/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(value)
+  ) {
+    return null;
+  }
+  return value.toLowerCase();
+}
+
+function unresolvedReasonMap(
+  coverage: OrganizationReviewEvidenceCoverage,
+): Map<string, UnresolvedReason> {
+  const reasons = new Map<string, UnresolvedReason>();
+  for (const login of coverage.notObserved) {
+    reasons.set(login.toLowerCase(), "not-observed");
+  }
+  for (const login of coverage.unavailableOnly) {
+    reasons.set(login.toLowerCase(), "unavailable-only");
+  }
+  for (const login of coverage.conflicted) {
+    reasons.set(login.toLowerCase(), "conflicted");
+  }
+  return reasons;
+}
 
 function singleValue(values: ActionValues, key: string): string | null {
   const value = Object.hasOwn(values, key) ? values[key] : undefined;
@@ -72,40 +115,60 @@ export function readOrganizationReviewBatchReturn(
 function refreshedListView(
   organizations: readonly OwnOrganization[],
   facts: readonly OrganizationMembershipFact[],
+  coverage: OrganizationReviewEvidenceCoverage,
+  unresolvedReasons: ReadonlyMap<string, UnresolvedReason>,
+  reachedEnd: boolean,
 ): PickerView {
   if (organizations.length === 0) return organizationListView(organizations);
+  const notMemberLogins = new Set<string>();
+  for (const fact of facts) {
+    if (fact.membership !== "not-member") continue;
+    const login = normalizedLogin(fact.login);
+    if (login !== null) notMemberLogins.add(login);
+  }
+  let confirmedCount = 0;
+  let notMemberCount = 0;
+  let unresolvedCount = 0;
   const rows = organizations.map((organization) => {
     const login = organization.login.toLowerCase();
-    const matching = facts.filter(
-      (fact) =>
-        typeof fact.login === "string" && fact.login.toLowerCase() === login,
-    );
-    const membership = matching.some((fact) => fact.membership === "not-member")
-      ? "not-member"
-      : matching.length > 0 &&
-          matching.every((fact) => fact.membership === "member")
-        ? "member"
-        : "unavailable";
-    const status =
-      membership === "member"
-        ? " — GitHub membership confirmed."
-        : membership === "not-member"
-          ? " — GitHub membership was checked; the user is not a member."
-          : " — GitHub membership could not be checked (unchecked).";
+    const reason = unresolvedReasons.get(login);
+    let status: string;
+    if (reason !== undefined) {
+      unresolvedCount += 1;
+      status = ` — GitHub membership could not be checked (unchecked). ${UNRESOLVED_REASON_TEXT[reason]}`;
+    } else if (notMemberLogins.has(normalizedLogin(organization.login) ?? "")) {
+      notMemberCount += 1;
+      status = " — GitHub membership was checked; the user is not a member.";
+    } else {
+      confirmedCount += 1;
+      status = " — GitHub membership confirmed.";
+    }
     return el("li", {}, el("strong", {}, organization.login), status);
   });
+  const countLabel = `Showing ${organizations.length} marked ${organizations.length === 1 ? "organization" : "organizations"}.`;
+  const passSummary = reachedEnd
+    ? unresolvedCount === 0 && notMemberCount === 0
+      ? "End of review pass: GitHub membership confirmed for every organization."
+      : `End of review pass; not every organization is confirmed (${confirmedCount} confirmed, ${notMemberCount} not a member, ${unresolvedCount} unresolved).`
+    : null;
+  const body = [
+    el("p", {}, "This is the current list of organizations marked as yours."),
+    el(
+      "p",
+      {},
+      "For marked organizations, new downloads and updates can follow your organization approval choice.",
+    ),
+    ...(passSummary === null ? [] : [el("p", {}, passSummary)]),
+    el("ul", {}, ...rows),
+  ];
+  const announcement =
+    passSummary !== null
+      ? `${countLabel} ${passSummary}`
+      : `${countLabel} ${unresolvedCount} unresolved (${coverage.notObserved.length} not observed, ${coverage.unavailableOnly.length} unavailable only, ${coverage.conflicted.length} conflicted).`;
   return {
     title: "Your organizations",
-    body: [
-      el("p", {}, "This is the current list of organizations marked as yours."),
-      el(
-        "p",
-        {},
-        "For marked organizations, new downloads and updates can follow your organization approval choice.",
-      ),
-      el("ul", {}, ...rows),
-    ],
-    announcement: `Showing ${organizations.length} marked ${organizations.length === 1 ? "organization" : "organizations"}.`,
+    body,
+    announcement,
   };
 }
 
@@ -128,7 +191,8 @@ export function organizationReviewBatchStep(
   // If the anchor was removed, restart from the current list so no pending
   // organization is skipped. A previously reviewed entry may be shown again.
   const start = anchorIndex < 0 ? 0 : anchorIndex + 1;
-  const listView = refreshedListView(organizations, facts);
+  const coverage = organizationReviewEvidenceCoverage(organizations, facts);
+  const unresolvedReasons = unresolvedReasonMap(coverage);
 
   for (let index = start; index < organizations.length; index += 1) {
     const organization = organizations[index];
@@ -148,22 +212,38 @@ export function organizationReviewBatchStep(
       { organizations },
     );
     if (result.status === "still-unavailable") {
+      const reason =
+        unresolvedReasons.get(organization.login.toLowerCase()) ??
+        "unavailable-only";
+      const reasonText = UNRESOLVED_REASON_TEXT[reason];
+      const existingAnnouncement = result.review.view.announcement;
       const reviewView: PickerView = {
         ...result.review.view,
         body: [
-          ...result.review.view.body,
+          ...result.review.view.body.slice(0, 1),
+          el("p", {}, reasonText),
+          ...result.review.view.body.slice(1),
           actionForm(
             ORGANIZATION_REVIEW_BATCH_RETURN_ACTION,
             { after: organization.login.toLowerCase() },
             el("button", { type: "submit" }, "Return to organization list"),
           ),
         ],
+        announcement: existingAnnouncement
+          ? `${existingAnnouncement} ${reasonText}`
+          : reasonText,
       };
       return Object.freeze({
         complete: false,
         nextCursor: organization.login.toLowerCase(),
         organization: organization.login,
-        listView,
+        listView: refreshedListView(
+          organizations,
+          facts,
+          coverage,
+          unresolvedReasons,
+          false,
+        ),
         review: { ...result.review, view: reviewView },
         result,
       });
@@ -174,7 +254,13 @@ export function organizationReviewBatchStep(
     complete: true,
     nextCursor: cursor,
     organization: null,
-    listView,
+    listView: refreshedListView(
+      organizations,
+      facts,
+      coverage,
+      unresolvedReasons,
+      true,
+    ),
     review: null,
     result: null,
   });
