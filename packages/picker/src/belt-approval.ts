@@ -42,6 +42,19 @@ function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+function collapseHtmlWhitespace(value: string): string {
+  return value
+    .replace(/^[ \t\n\f\r]+|[ \t\n\f\r]+$/g, "")
+    .replace(/[ \t\n\f\r]+/g, " ");
+}
+
+function compareDisplayProviders(left: string, right: string): number {
+  const leftExact = left === collapseHtmlWhitespace(left);
+  const rightExact = right === collapseHtmlWhitespace(right);
+  if (leftExact !== rightExact) return leftExact ? -1 : 1;
+  return compareCodeUnits(left, right);
+}
+
 export function providerGroupKey(provider: string | null): string {
   return provider === null ? "\0unknown" : `p:${provider}`;
 }
@@ -49,35 +62,72 @@ export function providerGroupKey(provider: string | null): string {
 export function hasFallbackLabelCollision(
   items: readonly Pick<ApprovalItem, "provider">[],
 ): boolean {
-  return items.some((item) => item.provider === FALLBACK_PROVIDER_LABEL);
+  return items.some(
+    (item) =>
+      item.provider !== null &&
+      collapseHtmlWhitespace(item.provider) === FALLBACK_PROVIDER_LABEL,
+  );
 }
 
 export function providerDisplayLabels(
   items: readonly Pick<ApprovalItem, "provider">[],
 ): ReadonlyMap<string, string> {
-  const hasCollision = hasFallbackLabelCollision(items);
-  const supplied = new Set(
-    items.flatMap((item) => (item.provider === null ? [] : [item.provider])),
-  );
+  const byCollapsed = new Map<string, string[]>();
+  const distinctProviders = new Set<string>();
+  for (const item of items) {
+    if (item.provider === null || distinctProviders.has(item.provider)) {
+      continue;
+    }
+    distinctProviders.add(item.provider);
+    const collapsed = collapseHtmlWhitespace(item.provider);
+    const group = byCollapsed.get(collapsed);
+    if (group === undefined) byCollapsed.set(collapsed, [item.provider]);
+    else group.push(item.provider);
+  }
+
+  for (const group of byCollapsed.values()) {
+    group.sort(compareDisplayProviders);
+  }
+
+  const fallbackProviders = byCollapsed.get(FALLBACK_PROVIDER_LABEL) ?? [];
+  const hasCollision = fallbackProviders.length > 0;
+  const reserved = new Set<string>();
   const labels = new Map<string, string>();
 
+  for (const [collapsed, group] of byCollapsed) {
+    if (collapsed !== FALLBACK_PROVIDER_LABEL && group.length === 1) {
+      reserved.add(collapsed);
+      labels.set(providerGroupKey(group[0]!), group[0]!);
+    }
+  }
+
   function uniqueGeneratedLabel(candidate: string): string {
-    if (!supplied.has(candidate)) {
-      supplied.add(candidate);
+    const collapsedCandidate = collapseHtmlWhitespace(candidate);
+    if (!reserved.has(collapsedCandidate)) {
+      reserved.add(collapsedCandidate);
       return candidate;
     }
     let suffix = 2;
-    while (supplied.has(`${candidate} ${suffix}`)) suffix += 1;
-    const label = `${candidate} ${suffix}`;
-    supplied.add(label);
-    return label;
+    while (true) {
+      const next =
+        collapsedCandidate === ""
+          ? `${suffix}`
+          : `${collapsedCandidate} ${suffix}`;
+      if (!reserved.has(next)) {
+        reserved.add(next);
+        return next;
+      }
+      suffix += 1;
+    }
   }
 
   if (hasCollision) {
-    labels.set(
-      providerGroupKey(FALLBACK_PROVIDER_LABEL),
-      uniqueGeneratedLabel(`${FALLBACK_PROVIDER_LABEL} (named provider)`),
-    );
+    for (const provider of fallbackProviders) {
+      labels.set(
+        providerGroupKey(provider),
+        uniqueGeneratedLabel(`${FALLBACK_PROVIDER_LABEL} (named provider)`),
+      );
+    }
     labels.set(
       providerGroupKey(null),
       uniqueGeneratedLabel(`${FALLBACK_PROVIDER_LABEL} (unknown publisher)`),
@@ -86,15 +136,28 @@ export function providerDisplayLabels(
     labels.set(providerGroupKey(null), FALLBACK_PROVIDER_LABEL);
   }
 
-  for (const item of items) {
-    if (!labels.has(providerGroupKey(item.provider))) {
-      labels.set(
-        providerGroupKey(item.provider),
-        item.provider ?? FALLBACK_PROVIDER_LABEL,
-      );
+  const collidingGroups = [...byCollapsed.entries()]
+    .filter(
+      ([collapsed, group]) =>
+        collapsed !== FALLBACK_PROVIDER_LABEL && group.length > 1,
+    )
+    .sort(([left], [right]) => compareCodeUnits(left, right));
+
+  for (const [collapsed, group] of collidingGroups) {
+    reserved.add(collapsed);
+    labels.set(providerGroupKey(group[0]!), collapsed);
+  }
+  for (const [collapsed, group] of collidingGroups) {
+    for (const provider of group.slice(1)) {
+      labels.set(providerGroupKey(provider), uniqueGeneratedLabel(collapsed));
     }
   }
-  return labels;
+
+  return new Map(
+    [...labels.entries()].sort(([left], [right]) =>
+      compareCodeUnits(left, right),
+    ),
+  );
 }
 
 export function sortForApproval(
