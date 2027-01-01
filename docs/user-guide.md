@@ -47,7 +47,7 @@ A failed scan pauses the item under every setting. The agent cannot approve item
 
 ## Trust
 
-You can trust a skill, provider, source, or your own organization to reduce repeat approval prompts. A provider is identified by the GitHub organization that owns the repository, not by a listing's claim. Trust does not clear a failed scan. A permanent override lasts only as widely as the same finding; a changed finding can pause the item again.
+You can trust a skill, provider, source, or your own organization to reduce repeat approval prompts. A provider is identified by the GitHub organization that owns the repository, not by a listing's claim. Trust does not clear a failed scan. A permanent override covers only the findings you were shown, so a changed finding pauses the item again. For prompt injection, it covers every such finding in that skill, in later versions too.
 
 A tool fingerprint identifies a change to its definition: its name, description, input and output schemas, or annotations. It does not tell you whether the server changed the tool's behaviour behind the same definition.
 
