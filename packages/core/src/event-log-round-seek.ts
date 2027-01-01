@@ -1,3 +1,4 @@
+import { copyRoundSeekEvent } from "./round-seek-event-copy.ts";
 import type { SessionEvent } from "./session-events.ts";
 
 export type RoundSeekResult =
@@ -10,14 +11,6 @@ export type EventLogRoundSeek = {
   append(event: SessionEvent): void;
 };
 
-function copyEvent(event: SessionEvent): SessionEvent {
-  if (event.type === "round-end") return Object.freeze({ ...event });
-  return Object.freeze({
-    ...event,
-    item: Object.freeze({ ...event.item }),
-  });
-}
-
 /** Index a validated event history by its recorded round-end boundaries. */
 export function createEventLogRoundSeek(
   history: readonly SessionEvent[],
@@ -27,7 +20,7 @@ export function createEventLogRoundSeek(
   const ends: number[] = [];
 
   function add(event: SessionEvent) {
-    const copy = copyEvent(event);
+    const copy = copyRoundSeekEvent(event);
     events.push(copy);
     if (copy.type === "round-end") {
       ends.push(events.length);
@@ -46,7 +39,7 @@ export function createEventLogRoundSeek(
       const slice =
         (end ?? events.length) < start
           ? []
-          : events.slice(start, end ?? events.length).map(copyEvent);
+          : events.slice(start, end ?? events.length).map(copyRoundSeekEvent);
       return end === undefined
         ? { status: "unfinished", events: Object.freeze(slice) }
         : { status: "completed", events: Object.freeze(slice) };
