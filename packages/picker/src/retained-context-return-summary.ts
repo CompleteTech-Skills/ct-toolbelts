@@ -77,9 +77,15 @@ function displayName(
   return disambiguate.has(item.name) ? `${item.name} (${item.id})` : item.name;
 }
 
+type KindMismatchEntry = {
+  readonly item: RetainedItem;
+  readonly replacement: ItemInSession;
+};
+
 function buildSummaryLines(
   reloaded: readonly ReloadedRetainedItem[],
   leftConversation: readonly LeftRetainedItem[],
+  kindMismatches: readonly KindMismatchEntry[],
   stillRetained: readonly StillRetainedChange[],
   disambiguate: ReadonlySet<string>,
 ): string[] {
@@ -116,7 +122,7 @@ function buildSummaryLines(
   }
 
   const notInSnapshot = leftConversation.filter(
-    (entry) => entry.reason !== "left-context",
+    (entry) => entry.reason === "not-in-snapshot",
   );
   if (notInSnapshot.length > 0) {
     lines.push(
@@ -125,6 +131,19 @@ function buildSummaryLines(
         .join(
           ", ",
         )}. Missing measurements do not confirm that anything was cleared.`,
+    );
+  }
+
+  if (kindMismatches.length > 0) {
+    lines.push(
+      `Same ID now describes another kind: ${kindMismatches
+        .map(
+          ({ item, replacement }) =>
+            `${item.id}: ${item.kind} ${item.name} is now ${replacement.kind} ${replacement.name}`,
+        )
+        .join(
+          "; ",
+        )}. This does not confirm that the earlier item was cleared or that its size changed.`,
     );
   }
 
@@ -160,6 +179,7 @@ export function summarizeRetainedContextReturn(
 
   const reloaded: ReloadedRetainedItem[] = [];
   const leftConversation: LeftRetainedItem[] = [];
+  const kindMismatches: KindMismatchEntry[] = [];
 
   for (const prev of previousRetained) {
     const current = currentSnapshotById.get(prev.id);
@@ -169,6 +189,7 @@ export function summarizeRetainedContextReturn(
     }
     if (current.kind !== prev.kind) {
       leftConversation.push({ item: prev, reason: "kind-mismatch" });
+      kindMismatches.push({ item: prev, replacement: current });
       continue;
     }
     if (current.loaded) {
@@ -206,6 +227,7 @@ export function summarizeRetainedContextReturn(
   const disambiguate = duplicateNames([
     ...reloaded,
     ...leftConversation.map(({ item }) => item),
+    ...kindMismatches.map(({ replacement }) => replacement),
     ...currentRetained,
   ]);
   const summaryLines =
@@ -213,6 +235,7 @@ export function summarizeRetainedContextReturn(
       ? buildSummaryLines(
           reloaded,
           leftConversation,
+          kindMismatches,
           stillRetained,
           disambiguate,
         )
