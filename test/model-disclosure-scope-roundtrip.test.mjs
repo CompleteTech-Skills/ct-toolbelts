@@ -79,7 +79,7 @@ function disclosure({ on = false, allowPrivate = false, candidates } = {}) {
   });
 }
 
-test("decision model disclosure round trip keeps the private scope current and requires a fresh choice", () => {
+test("decision model disclosure keeps example scope current and requires fresh private consent after off", () => {
   const publicDisclosure = disclosure();
   const publicHtml = renderNodes(publicDisclosure.body);
   assert.match(publicHtml, /shared-helper — Public helper description/);
@@ -136,7 +136,17 @@ test("decision model disclosure round trip keeps the private scope current and r
     /private-only-helper — Private only description/,
   );
 
-  const returnedDisclosure = disclosure();
+  // The view layer has no turn-off handler. Model the returned off view with
+  // the old private choice still present and public-only example data; the
+  // private checkbox must still start unchecked.
+  const returnedDisclosure = decisionModelView({
+    receiver,
+    on: false,
+    allowPrivate: true,
+    hosted: true,
+    example: example(false),
+    usage: null,
+  });
   const returnedHtml = renderNodes(returnedDisclosure.body);
   assert.match(returnedHtml, /Also send private skills and belts/);
   assert.match(returnedHtml, /shared-helper — Public helper description/);
