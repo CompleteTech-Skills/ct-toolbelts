@@ -877,6 +877,90 @@ type Entry = {
   summary: string;
 };
 
+function detachedSnapshot(
+  value: unknown,
+  copies = new Map<object, object>(),
+): unknown {
+  if (value === null || typeof value !== "object") return value;
+  const existing = copies.get(value);
+  if (existing !== undefined) return existing;
+  const makeCopy = (source: object): object =>
+    Array.isArray(source) ? [] : Object.create(Object.getPrototypeOf(source));
+  const root = makeCopy(value);
+  copies.set(value, root);
+  const pending: [object, object][] = [[value, root]];
+  while (pending.length > 0) {
+    const [source, target] = pending.pop() as [object, object];
+    for (const key of Reflect.ownKeys(source)) {
+      if (Array.isArray(source) && key === "length") continue;
+      const descriptor = Object.getOwnPropertyDescriptor(source, key);
+      if (!descriptor) continue;
+      const hasValue = "value" in descriptor;
+      const value = hasValue ? descriptor.value : Reflect.get(source, key);
+      let copiedDescriptor = descriptor;
+      if (value !== null && typeof value === "object") {
+        const objectValue = value as object;
+        let child = copies.get(objectValue);
+        if (child === undefined) {
+          child = makeCopy(objectValue);
+          copies.set(objectValue, child);
+          pending.push([objectValue, child]);
+        }
+        if (hasValue) descriptor.value = child;
+        else
+          copiedDescriptor = {
+            value: child,
+            writable: true,
+            enumerable: descriptor.enumerable,
+            configurable: descriptor.configurable,
+          };
+      } else if (!hasValue) {
+        copiedDescriptor = {
+          value,
+          writable: true,
+          enumerable: descriptor.enumerable,
+          configurable: descriptor.configurable,
+        };
+      }
+      Object.defineProperty(target, key, copiedDescriptor);
+    }
+    if (Array.isArray(source))
+      Object.defineProperty(target, "length", {
+        value: source.length,
+        writable: true,
+        enumerable: false,
+        configurable: false,
+      });
+  }
+  return root;
+}
+
+const fingerprintFields = [
+  "name",
+  "description",
+  "inputSchema",
+  "outputSchema",
+  "annotations",
+] as const;
+
+function snapshotTools(tools: readonly ApiTool[]): readonly ApiTool[] {
+  const copies = new Map<object, object>();
+  return tools.map(({ server, tool }) => {
+    const inherited = Object.create(null) as ToolDefinition;
+    const selected = Object.create(inherited) as ToolDefinition;
+    for (const field of fingerprintFields) {
+      const descriptor = Object.getOwnPropertyDescriptor(tool, field);
+      Object.defineProperty(descriptor ? selected : inherited, field, {
+        value: detachedSnapshot(Reflect.get(tool, field), copies),
+        writable: true,
+        enumerable: descriptor?.enumerable ?? false,
+        configurable: true,
+      });
+    }
+    return { server, tool: selected };
+  });
+}
+
 export function createToolCodeApi(): {
   update(
     tools: readonly ApiTool[],
@@ -901,9 +985,15 @@ export function createToolCodeApi(): {
   };
   return {
     update(tools) {
+      let snapshot: readonly ApiTool[];
+      try {
+        snapshot = snapshotTools(tools);
+      } catch (error) {
+        return Promise.reject(error);
+      }
       const operation = updateQueue.then(async () => {
         const keys = new Set<string>();
-        for (const item of tools) {
+        for (const item of snapshot) {
           const name = item.tool.name;
           if (typeof item.server !== "string" || typeof name !== "string")
             throw new TypeError("Tool server and name must be strings");
@@ -911,21 +1001,20 @@ export function createToolCodeApi(): {
           if (keys.has(key)) throw new Error(`Duplicate tool key: ${key}`);
           keys.add(key);
         }
-        const servers = assignIdentifiers(tools.map((item) => item.server));
+        const servers = assignIdentifiers(snapshot.map((item) => item.server));
         const toolNames = assignIdentifiers(
-          tools.map((item) => item.tool.name as string),
+          snapshot.map((item) => item.tool.name as string),
         );
         const staged = new Map<string, Entry>();
-        for (const item of tools) {
+        for (const item of snapshot) {
           const name = item.tool.name as string;
           const key = `${item.server}/${name}`;
           const call = `${servers.get(item.server)}.${toolNames.get(name)}`;
           const fingerprint = await toolFingerprint(item.tool);
-          const old = entries.get(key);
-          const declarationText =
-            old && old.call === call && old.fingerprint === fingerprint
-              ? old.declaration
-              : declaration(toolNames.get(name) as string, item.tool);
+          const declarationText = declaration(
+            toolNames.get(name) as string,
+            item.tool,
+          );
           const summary = cleanOutsideText(item.tool.description).slice(0, 120);
           staged.set(key, {
             server: item.server,
