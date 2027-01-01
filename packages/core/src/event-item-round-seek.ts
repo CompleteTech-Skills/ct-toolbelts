@@ -1,3 +1,4 @@
+import { copyRoundSeekEvent } from "./round-seek-event-copy.ts";
 import type { ItemRef, LoadCause, SessionEvent } from "./session-events.ts";
 
 export type EventItemRoundFilter =
@@ -47,11 +48,6 @@ function itemKey(item: ItemRef): string {
   return `${item.kind}\0${item.id}`;
 }
 
-function copyEvent(event: SessionEvent): SessionEvent {
-  if (event.type === "round-end") return Object.freeze({ ...event });
-  return Object.freeze({ ...event, item: Object.freeze({ ...event.item }) });
-}
-
 function indexFor(item: ItemRounds, event: SessionEvent): IndexedRound[] {
   if (event.type === "load")
     return event.cause === "user" ? item.userLoad : item.automaticLoad;
@@ -92,7 +88,7 @@ export function createEventItemRoundSeek(
   }
 
   function add(input: SessionEvent): void {
-    const event = copyEvent(input);
+    const event = copyRoundSeekEvent(input);
     if (event.type === "round-end") {
       completed.add(event.round);
       return;
@@ -168,7 +164,7 @@ export function createEventItemRoundSeek(
         return {
           status: completed.has(candidate.round) ? "completed" : "unfinished",
           round: candidate.round,
-          events: Object.freeze(events.map(copyEvent)),
+          events: Object.freeze(events.map(copyRoundSeekEvent)),
         };
       position += direction === "previous" ? -1 : 1;
     }
