@@ -386,6 +386,25 @@ function splitTaskSentences(description: string): string[] {
   return sentences;
 }
 
+const leadingUseWhenPattern = /\buse\s+(?:this\s+)?(?:skill\s+)?when\b/iu;
+const leadingNegationPattern =
+  /^\s*(?:avoid|not|never|cannot|can['’]t|shan['’]t|won['’]t|(?:(?:do|does|did|should|must|can|will|may|would|could|shall)\s+not)|(?:(?:do|does|did|should|must|would|could|shall)n['’]t))\b/iu;
+
+function splitSemicolonTasks(candidate: string): string[] {
+  const parts = candidate.split(";");
+  const result: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!.trim();
+    if (!part) continue;
+    if (leadingUseWhenPattern.test(part) || leadingNegationPattern.test(part)) {
+      if (i === 0) return [candidate];
+      break;
+    }
+    result.push(part);
+  }
+  return result;
+}
+
 function inferTasks(description: string | undefined): Task[] | undefined {
   if (!description) return undefined;
   const tasks: Task[] = [];
@@ -451,7 +470,10 @@ function inferTasks(description: string | undefined): Task[] | undefined {
         tasks.push(task);
       return true;
     };
-    for (const candidate of candidates) {
+    const candidateClauses = hasComparisonMarker
+      ? candidates
+      : candidates.flatMap(splitSemicolonTasks);
+    for (const candidate of candidateClauses) {
       const foundTask = addCandidate(candidate);
       if (comparisonCandidates.includes(candidate) && foundTask)
         foundComparisonTask = true;
