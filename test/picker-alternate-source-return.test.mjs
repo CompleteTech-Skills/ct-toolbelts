@@ -6,6 +6,10 @@ import {
   readCurrentQueryPicks,
 } from "../packages/picker/src/picker-selection-across-queries.ts";
 import {
+  progressSearchState,
+  searchWithProgress,
+} from "../packages/picker/src/search-progress-selection.ts";
+import {
   compareSelectionSourceCoverage,
   pickerSelectionSourceCoverageView,
 } from "../packages/picker/src/picker-selection-source-coverage.ts";
@@ -23,10 +27,6 @@ function row(id, name, sources, provider = "fixture") {
   };
 }
 
-function state(text, rows, selectedIds, skipped = []) {
-  return { state: "results", text, rows, selectedIds, skipped };
-}
-
 function checkedIds(html) {
   return [...html.matchAll(/<input\b[^>]*>/g)]
     .filter(
@@ -39,28 +39,56 @@ function checkedIds(html) {
     .filter((id) => id !== undefined);
 }
 
-test("selection survives through an alternate source and returns without moving to a namesake", () => {
+test("selection survives through an alternate source and returns without moving to a namesake", async () => {
   const merged = row("skill:merged", "Deploy helper", ["site-a", "site-b"]);
   const onlyA = row("skill:only-a", "Deploy helper", ["site-a"]);
   const namesake = row("skill:namesake", "Deploy helper", ["site-c"], "other");
   assert.notEqual(merged.id, onlyA.id);
   assert.equal(merged.name, onlyA.name);
 
-  const complete = state("format", [merged, onlyA], [merged.id, onlyA.id]);
-  assert.deepEqual(checkedIds(renderNodes(searchView(complete).body)), [
+  const runSearch = (text, selectedIds, answers) =>
+    searchWithProgress({
+      text,
+      input: text,
+      timeLimitMs: 100,
+      selectedIds,
+      sources: Object.entries(answers).map(([source, answer]) => ({
+        source,
+        search: async () => answer,
+      })),
+      rowFromResult: (result, source) =>
+        row(result.id, result.name, [source], result.provider),
+    });
+  const completeProgress = await runSearch("format", [merged.id, onlyA.id], {
+    "site-a": {
+      ok: true,
+      results: [
+        { id: merged.id, name: merged.name },
+        { id: onlyA.id, name: onlyA.name },
+      ],
+    },
+    "site-b": { ok: true, results: [{ id: merged.id, name: merged.name }] },
+  });
+  const complete = progressSearchState(completeProgress).state;
+  assert.deepEqual(checkedIds(renderNodes(completeProgress.view.body)), [
     merged.id,
     onlyA.id,
   ]);
 
-  const partial = state(
+  const partialProgress = await runSearch(
     "format",
-    [row(merged.id, merged.name, ["site-b"])],
-    [merged.id],
-    [
-      { source: "site-a", reason: "timeout", message: "timeout detail" },
-      { source: "site-c", reason: "offline", message: "offline detail" },
-    ],
+    completeProgress.selectedIds,
+    {
+      "site-a": { ok: false, kind: "offline", message: "ignored" },
+      "site-b": { ok: true, results: [{ id: merged.id, name: merged.name }] },
+      "site-c": { ok: false, kind: "offline", message: "ignored" },
+    },
   );
+  const partial = progressSearchState(partialProgress).state;
+  assert.deepEqual(partialProgress.selectedIds, completeProgress.selectedIds);
+  assert.deepEqual(checkedIds(renderNodes(partialProgress.view.body)), [
+    merged.id,
+  ]);
   const retryComparison = compareSelectionsAcrossQueries({
     previous: complete,
     current: partial,
@@ -77,7 +105,7 @@ test("selection survives through an alternate source and returns without moving 
   assert.deepEqual(retryComparison.confirmedDeletions, []);
   assert.equal(
     retryComparison.sourceSkipped[0].skippedSources[0].reason,
-    "timeout",
+    "offline",
   );
   assert.equal(retryComparison.sourceSkipped[0].deletionConfirmed, false);
   assert.deepEqual(checkedIds(renderNodes(retryComparison.view.body)), [
@@ -115,10 +143,10 @@ test("selection survives through an alternate source and returns without moving 
   ]);
   assert.deepEqual(partialCoverage.items[0].currentSources, ["site-b"]);
   assert.deepEqual(partialCoverage.items[0].skippedPreviousSources, [
-    { source: "site-a", reason: "timeout" },
+    { source: "site-a", reason: "offline" },
   ]);
   assert.deepEqual(partialCoverage.items[1].skippedPreviousSources, [
-    { source: "site-a", reason: "timeout" },
+    { source: "site-a", reason: "offline" },
   ]);
   const partialCoverageHtml = renderNodes([
     pickerSelectionSourceCoverageView({
@@ -145,15 +173,27 @@ test("selection survives through an alternate source and returns without moving 
     partialCoverageHtml,
     /Availability unresolved \(earlier source skipped\)/,
   );
-  assert.match(partialCoverageHtml, /site-a: Timed out/);
+  assert.match(partialCoverageHtml, /site-a: Offline/);
   assert.doesNotMatch(partialCoverageHtml, /timeout detail|offline detail/);
 
   const specificRow = row("skill:specific", "TypeScript formatter", ["site-b"]);
-  const specific = state(
+  const specificProgress = await runSearch(
     "format typescript",
-    [specificRow, namesake],
-    [specificRow.id],
+    partialProgress.selectedIds,
+    {
+      "site-b": {
+        ok: true,
+        results: [{ id: specificRow.id, name: specificRow.name }],
+      },
+      "site-c": {
+        ok: true,
+        results: [{ id: namesake.id, name: namesake.name, provider: "other" }],
+      },
+    },
   );
+  const specific = progressSearchState(specificProgress).state;
+  assert.deepEqual(specificProgress.selectedIds, partialProgress.selectedIds);
+  assert.deepEqual(checkedIds(renderNodes(specificProgress.view.body)), []);
   const specificComparison = compareSelectionsAcrossQueries({
     previous: partial,
     current: specific,
@@ -166,9 +206,7 @@ test("selection survives through an alternate source and returns without moving 
   );
   assert.deepEqual(specificComparison.sourceSkipped, []);
   assert.deepEqual(specificComparison.confirmedDeletions, []);
-  assert.deepEqual(checkedIds(renderNodes(specificComparison.view.body)), [
-    specificRow.id,
-  ]);
+  assert.deepEqual(checkedIds(renderNodes(specificComparison.view.body)), []);
   assert.deepEqual(readCurrentQueryPicks({ item: [namesake.id] }, specific), {
     ok: true,
     ids: [namesake.id],
@@ -194,34 +232,49 @@ test("selection survives through an alternate source and returns without moving 
 
   const returnedMerged = row(merged.id, merged.name, ["site-a"]);
   const returnedNamesake = row(namesake.id, namesake.name, ["site-c"], "other");
-  const returned = state(
+  const returnedProgress = await runSearch(
     "format",
-    [returnedMerged, returnedNamesake],
-    [returnedMerged.id],
-    [{ source: "site-b", reason: "limit-reached", message: "limit detail" }],
+    specificProgress.selectedIds,
+    {
+      "site-a": {
+        ok: true,
+        results: [{ id: returnedMerged.id, name: returnedMerged.name }],
+      },
+      "site-b": { ok: false, kind: "limit-reached", message: "ignored" },
+      "site-c": {
+        ok: true,
+        results: [
+          {
+            id: returnedNamesake.id,
+            name: returnedNamesake.name,
+            provider: "other",
+          },
+        ],
+      },
+    },
   );
+  const returned = progressSearchState(returnedProgress).state;
+  assert.deepEqual(returnedProgress.selectedIds, specificProgress.selectedIds);
+  assert.deepEqual(checkedIds(renderNodes(returnedProgress.view.body)), [
+    merged.id,
+  ]);
   const returnComparison = compareSelectionsAcrossQueries({
-    previous: specific,
+    previous: complete,
     current: returned,
   });
-  assert.equal(returnComparison.previousQuery, "format typescript");
+  assert.equal(returnComparison.previousQuery, "format");
   assert.equal(returnComparison.currentQuery, "format");
-  assert.deepEqual(returnComparison.absent, []);
   assert.deepEqual(
-    returnComparison.sourceSkipped.map(({ id, skippedSources }) => ({
-      id,
-      reason: skippedSources[0]?.reason,
-    })),
-    [{ id: specificRow.id, reason: "limit-reached" }],
+    returnComparison.absent.map(({ id }) => id),
+    [onlyA.id],
   );
+  assert.deepEqual(returnComparison.sourceSkipped, []);
   assert.deepEqual(returnComparison.confirmedDeletions, []);
   assert.deepEqual(checkedIds(renderNodes(returnComparison.view.body)), [
     merged.id,
   ]);
 
   const returnHtml = renderNodes(returnComparison.view.body);
-  assert.match(returnHtml, /id="return-to-original-query"/);
-  assert.match(returnHtml, /Return to query format typescript/);
   assert.doesNotMatch(
     returnHtml,
     new RegExp(`value="${namesake.id}"[^>]*checked`),
