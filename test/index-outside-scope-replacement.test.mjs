@@ -173,7 +173,10 @@ test("ledger tracks durable scope moves with a surviving session copy", async (t
 
   await writer.replaceScope(durableB, []);
   const retired = await openLocalIndex(file);
-  const retiredLedger = await ledgerFor(retired, file, [
+  const survivingSession = writer.get(sharedId);
+  assert.ok(survivingSession, "writer retains the session-only copy");
+  assert.equal(survivingSession.mayBeSaved, false);
+  const retiredLedger = await ledgerFor(writer, file, [
     { scope: durableA, entries: [] },
     { scope: durableB, entries: [] },
     { scope: privateScope, entries: [privateEntry] },
