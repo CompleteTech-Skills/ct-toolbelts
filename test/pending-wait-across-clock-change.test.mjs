@@ -129,3 +129,42 @@ test("same-instant versions stay distinct and clock catch-up updates both views 
     ],
   );
 });
+
+test("zoneless and invalid dates never depend on the local time zone", () => {
+  const originalTz = process.env.TZ;
+  try {
+    for (const zone of ["UTC", "America/New_York", "Europe/Paris"]) {
+      process.env.TZ = zone;
+      const askedAt = "2027-01-01T12:00:00.000Z";
+      const reference = composePendingRequestWaitReview(
+        [request("valid", "1", askedAt)],
+        "2027-01-01T12:05:00",
+        "valid",
+      );
+      assert.equal(reference.detail.waitText, `Requested at ${askedAt}`);
+
+      const review = composePendingRequestWaitReview(
+        [
+          request("a-local", "1", "2027-01-01T11:00:00"),
+          request("b-invalid", "1", "2027-02-29T00:00:00Z"),
+          request("z-valid", "1", askedAt),
+        ],
+        "2027-01-01T12:05:00+00:00",
+        "a-local",
+      );
+      assert.deepEqual(
+        review.queue.map((entry) => entry.request.id),
+        ["z-valid", "a-local", "b-invalid"],
+      );
+      assert.equal(review.queue[0].waitText, "Waiting 5 minutes");
+      assert.equal(review.detail.waitText, "Requested at 2027-01-01T11:00:00");
+      assert.equal(
+        review.queue[2].waitText,
+        "Requested at 2027-02-29T00:00:00Z",
+      );
+    }
+  } finally {
+    if (originalTz === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTz;
+  }
+});
