@@ -263,21 +263,21 @@ function renderRow(row: TrustRow): ViewNode {
         },
         "Remove",
       ),
-      observedVersions === null
-        ? ""
-        : actionForm(
-            TRUST_INSPECT_ACTION,
-            { key: row.key },
-            el(
-              "button",
-              {
-                type: "submit",
-                "aria-label": `Inspect version impact for ${description}`,
-              },
-              "Inspect version impact",
-            ),
-          ),
     ),
+    observedVersions === null
+      ? ""
+      : actionForm(
+          TRUST_INSPECT_ACTION,
+          { key: row.key },
+          el(
+            "button",
+            {
+              type: "submit",
+              "aria-label": `Inspect version impact for ${description}`,
+            },
+            "Inspect version impact",
+          ),
+        ),
   );
 }
 

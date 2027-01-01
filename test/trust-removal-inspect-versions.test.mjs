@@ -6,6 +6,7 @@ import {
   TRUST_INSPECT_ACTION,
   TRUST_INSPECT_CANCEL_ACTION,
 } from "../packages/picker/src/trust-removal-screen.ts";
+import { startPicker } from "../packages/picker/src/picker-server.ts";
 
 const saved = (grant, label = grant.scopeId) => ({
   grant,
@@ -153,4 +154,72 @@ test("temporary read failure returns an error list and a later inspection uses a
   const details = await inspect(screen, key);
   assert.match(details.main, /Observed version impact/);
   assert.equal(updates, 0);
+});
+
+test("rendered inspect and remove forms submit independently through the picker server", async (t) => {
+  const state = { grants: [saved(grant())], organizations: [] };
+  const memory = memoryStore(state);
+  const controller = new AbortController();
+  const picker = await startPicker(createTrustRemovalScreen(memory.store), {
+    sessionEnded: controller.signal,
+  });
+  t.after(async () => {
+    controller.abort();
+    await picker.close();
+  });
+
+  const launch = await fetch(picker.url, { redirect: "manual" });
+  assert.equal(launch.status, 303);
+  const cookie = launch.headers.get("set-cookie").split(";")[0];
+  const origin = new URL(picker.url).origin;
+  const response = await fetch(`${origin}/`, { headers: { Cookie: cookie } });
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  const forms = [
+    ...html.matchAll(
+      /<form method="post" action="\/action">([\s\S]*?)<\/form>/g,
+    ),
+  ];
+  const formFor = (action) => {
+    const found = forms.find(([, body]) =>
+      body.includes(`name="action" value="${action}"`),
+    );
+    assert.ok(found, `rendered ${action} form`);
+    return new URLSearchParams(
+      [
+        ...found[1].matchAll(
+          /<input type="hidden" name="([^"]+)" value="([^"]*)">/g,
+        ),
+      ].map(([, name, value]) => [
+        name,
+        value.replaceAll("&quot;", '"').replaceAll("&amp;", "&"),
+      ]),
+    );
+  };
+  const inspectForm = formFor(TRUST_INSPECT_ACTION);
+  const removeForm = formFor("trust-remove");
+  assert.equal(inspectForm.getAll("action").length, 1);
+  assert.equal(inspectForm.getAll("key").length, 1);
+  assert.equal(removeForm.getAll("action").length, 1);
+  assert.equal(removeForm.getAll("key").length, 1);
+
+  const post = (body) =>
+    fetch(`${origin}/action`, {
+      method: "POST",
+      headers: {
+        Cookie: cookie,
+        Origin: origin,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body,
+    });
+  const inspected = await post(inspectForm);
+  assert.equal(inspected.status, 200);
+  assert.match((await inspected.json()).main, /Observed version impact/);
+  assert.equal(memory.updates, 0);
+
+  const removed = await post(removeForm);
+  assert.equal(removed.status, 200);
+  assert.match((await removed.json()).main, /Removed provider:one/);
+  assert.equal(memory.updates, 1);
 });
