@@ -559,20 +559,36 @@ function inferTasksFromName(
   return [task];
 }
 
-function inferUseCases(description: string | undefined): string[] | undefined {
+/** Maximum UTF-16 code unit length allowed for an index entry useCase label. */
+export const MAX_USE_CASE_LENGTH = 120;
+
+/** Maximum number of worked-out useCase labels emitted per entry. */
+export const MAX_INFERRED_USE_CASES = 5;
+
+const USE_CASE_PATTERN =
+  /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+([^.!?\n]+)/giu;
+const NEGATION_BEFORE_PATTERN =
+  /\b(?:avoid|(?:(?:do|does|did|should|must|can|will|may|would|could|shall)\s+not)|(?:(?:do|does|did|should|must|would|could|shall)n['’]t)|can['’]t|shan['’]t|won['’]t|cannot|never)\s*$/iu;
+
+/**
+ * Infer complete use case phrases from a description without clipping overlong
+ * matches. Any candidate exceeding MAX_USE_CASE_LENGTH UTF-16 code units is
+ * abstained from while later complete candidates continue to be considered.
+ */
+export function inferUseCasesWithoutCutoff(
+  description: string | undefined,
+): string[] | undefined {
   if (!description) return undefined;
   const result: string[] = [];
-  const pattern = /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+([^.!?\n]+)/giu;
-  const useNegationPattern =
-    /\b(?:avoid|(?:(?:do|does|did|should|must|can|will|may|would|could|shall)\s+not)|(?:do|does|did|should|must|will|may|would|could|shall)n['’]t|can['’]t|shan['’]t|won['’]t|cannot|never)\s*$/iu;
-  for (const match of description.matchAll(pattern)) {
+  for (const match of description.matchAll(USE_CASE_PATTERN)) {
     const before = description.slice(0, match.index).trimEnd();
-    if (useNegationPattern.test(before)) continue;
-    const value = (match[1] ?? "").trim().slice(0, 120);
-    if (value && !result.includes(value)) result.push(value);
-    if (result.length === 5) break;
+    if (NEGATION_BEFORE_PATTERN.test(before)) continue;
+    const value = (match[1] ?? "").trim();
+    if (!value || value.length > MAX_USE_CASE_LENGTH) continue;
+    if (!result.includes(value)) result.push(value);
+    if (result.length === MAX_INFERRED_USE_CASES) break;
   }
-  return result.length ? result : undefined;
+  return result.length > 0 ? result : undefined;
 }
 
 export function inferFields(entry: IndexEntry): IndexEntry {
@@ -591,7 +607,7 @@ export function inferFields(entry: IndexEntry): IndexEntry {
     if (value) result.tasks = { value, origin: "worked-out" };
   }
   if (!result.useCases) {
-    const value = inferUseCases(entry.description);
+    const value = inferUseCasesWithoutCutoff(entry.description);
     if (value) result.useCases = { value, origin: "worked-out" };
   }
   return result;

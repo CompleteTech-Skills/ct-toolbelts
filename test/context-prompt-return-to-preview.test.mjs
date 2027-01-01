@@ -97,7 +97,10 @@ test("later edits keep the selected IDs and use the updated answer", async () =>
   assert.equal(edited.shouldPrompt, false);
   const form = await coordinator.edit();
   assert.equal(form.saved.tokens, 64_000);
-  const result = await coordinator.handle(saveValues(80_000));
+  const result = await coordinator.handle({
+    ...saveValues(80_000),
+    editId: [form.view.editId],
+  });
   assert.deepEqual(result.state.saved, { state: "set", tokens: 80_000 });
   assert.deepEqual(resumed.at(-1).selectedItemIds, secondSelection);
   assert.equal(resumed.at(-1).state.estimate, true);
@@ -146,10 +149,13 @@ test("latest report is used while editing; changed model abandons the old previe
   await coordinator.suspend(request(), selectedItemIds, (value) =>
     resumed.push(value),
   );
-  await coordinator.edit(
+  const edit = await coordinator.edit(
     request({ report: { totalWindow: 180_000, freeSpace: 8_000 } }),
   );
-  const result = await coordinator.handle(saveValues(64_000));
+  const result = await coordinator.handle({
+    ...saveValues(64_000),
+    editId: [edit.view.editId],
+  });
   assert.equal(result.state.estimate, false);
   assert.deepEqual(result.state.chosen, { tokens: 180_000, estimate: false });
   assert.deepEqual(resumed[0].selectedItemIds, selectedItemIds);
