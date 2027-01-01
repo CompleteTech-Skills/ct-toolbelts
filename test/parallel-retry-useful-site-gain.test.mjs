@@ -269,3 +269,28 @@ test("a duplicate-only retry is not reported as an empty recovery", () => {
     additionalSites: 0,
   });
 });
+
+test("duplicate-only recovery stays non-empty when an empty retry overlaps", () => {
+  const repeated = {
+    source: "slow",
+    name: "Fresh",
+    listingUrl: "https://slow/fresh",
+    scores: [],
+  };
+  const deadline = snapshot(
+    [found("slow", [repeated])],
+    [{ source: "slow", reason: "timeout", message: "page two timed out" }],
+  );
+  const duplicate = snapshot([found("slow", [{ ...repeated }])]);
+  const empty = snapshot([found("slow", [])]);
+  const forward = explainParallelRetryUsefulSiteGain(deadline, [
+    duplicate,
+    empty,
+  ]);
+  const reverse = explainParallelRetryUsefulSiteGain(deadline, [
+    empty,
+    duplicate,
+  ]);
+  assert.deepEqual(forward, reverse);
+  assert.equal(forward.sources[0].status, "no-additional-skills");
+});
