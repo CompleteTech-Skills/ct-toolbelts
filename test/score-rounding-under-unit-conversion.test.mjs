@@ -112,7 +112,7 @@ test("unit changes preserve exact scores and half-up levels around 25, 50, and 7
         const items = unitTokens.map((tokens, index) => ({
           kind: index === 0 ? "skill" : "tool",
           tokens,
-          loaded: index !== 1,
+          loaded: index !== 0,
           inContext: index === 0 ? true : undefined,
           resident: index === 0 || index === 2,
           residentTokens: index === 0 || index === 2 ? scaled(20) : undefined,
@@ -155,9 +155,7 @@ test("unit changes preserve exact scores and half-up levels around 25, 50, and 7
 
         // Once the hidden definition becomes visible, it is counted at its current expanded size.
         const visibleItems = items.map((item, index) =>
-          index === 1
-            ? { ...item, definitionInContext: true, loaded: true }
-            : item,
+          index === 1 ? { ...item, definitionInContext: true } : item,
         );
         const visibleInput = { ...input, items: visibleItems };
         const visibleExpected = {
