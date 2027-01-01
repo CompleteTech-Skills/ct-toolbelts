@@ -166,6 +166,25 @@ export function createContextPreviewSkipAndEdit(
       if (!current.state) return null;
       if (current.busy) return { state: current.state, resumed: false };
       if (current.callbackPending) {
+        const single = (name: string) =>
+          Object.hasOwn(values, name) &&
+          Array.isArray(values[name]) &&
+          values[name].length === 1
+            ? values[name][0]
+            : undefined;
+        const action = single("action");
+        const problem =
+          action !== "save-context-size" &&
+          action !== "skip-context-size" &&
+          action !== "cancel-context-size"
+            ? "Unknown context size action."
+            : single("agent") !== current.key.agent ||
+                single("model") !== current.key.model
+              ? "The submitted agent and model do not match the context preview."
+              : null;
+        if (problem) {
+          return { state: { ...current.state, problem }, resumed: false };
+        }
         current.editGeneration += 1;
         current.busy = true;
         try {

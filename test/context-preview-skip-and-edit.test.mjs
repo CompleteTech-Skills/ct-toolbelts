@@ -371,6 +371,32 @@ test("failed resume callbacks can be retried without another settings write", as
   assert.equal(file.writes, writes);
 });
 
+test("callback retries reject invalid actions and mismatched keys", async () => {
+  const file = memoryFile();
+  const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
+  let calls = 0;
+  await controller.suspend(request(), ids, () => {
+    if (++calls === 1) throw new Error("synthetic callback failure");
+  });
+  await assert.rejects(controller.handle(skip()), /synthetic callback failure/);
+  for (const form of [
+    { ...skip(), action: ["bogus"] },
+    skip("claude"),
+    { ...skip(), model: ["another-model"] },
+    { ...skip(), action: ["skip-context-size", "skip-context-size"] },
+    { ...skip(), agent: [] },
+  ]) {
+    const result = await controller.handle(form);
+    assert.equal(result.resumed, false);
+    assert.ok(result.state.problem);
+    assert.equal(calls, 1);
+    assert.equal(file.writes, 1);
+  }
+  assert.equal((await controller.handle(skip())).resumed, true);
+  assert.equal(calls, 2);
+  assert.equal(file.writes, 1);
+});
+
 test("retrying a failed callback applies its latest report", async () => {
   const controller = createContextPreviewSkipAndEdit(
     openContextSizes(memoryFile()),
