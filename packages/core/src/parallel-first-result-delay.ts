@@ -31,8 +31,31 @@ export type ParallelFirstResultDelay = {
   readonly noHits: boolean;
 };
 
+type UsableArrival = {
+  readonly source: string;
+  readonly page: number;
+  readonly at: number;
+};
+
 function validTime(value: number): boolean {
   return Number.isFinite(value) && value >= 0;
+}
+
+function compareCodeUnits(left: string, right: string): number {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
+
+function compareUsableArrival(
+  left: UsableArrival,
+  right: UsableArrival,
+): number {
+  return (
+    left.at - right.at ||
+    compareCodeUnits(left.source, right.source) ||
+    left.page - right.page
+  );
 }
 
 /** Analyze simulated, same-clock arrivals paired with existing page receipts. */
@@ -98,7 +121,7 @@ export function summarizeParallelFirstResultDelay<R>(
   }
 
   const missingTimingSources: string[] = [];
-  const usable: { source: string; page: number; at: number }[] = [];
+  const usable: UsableArrival[] = [];
   let hasUntimedHit = false;
   const noHits = !receipts.sources.some((source) =>
     source.steps.some((step) => step.newResultCount > 0),
@@ -141,13 +164,14 @@ export function summarizeParallelFirstResultDelay<R>(
     }
   }
 
-  usable.sort(
-    (left, right) =>
-      left.at - right.at ||
-      left.source.localeCompare(right.source) ||
-      left.page - right.page,
-  );
-  const first = hasUntimedHit ? null : (usable[0] ?? null);
+  let first: UsableArrival | null = null;
+  if (!hasUntimedHit) {
+    for (const entry of usable) {
+      if (first === null || compareUsableArrival(entry, first) < 0) {
+        first = entry;
+      }
+    }
+  }
   const terminalTimes = receipts.sources.map(
     (source) => timingBySource.get(source.source)?.terminalAt,
   );
@@ -165,7 +189,7 @@ export function summarizeParallelFirstResultDelay<R>(
             return terminalAt === undefined || terminalAt > first.at;
           })
           .map(({ source }) => source)
-          .sort();
+          .sort(compareCodeUnits);
   const sourceTerminals = receipts.sources.map((source) => {
     const timing = timingBySource.get(source.source);
     const status = timing?.terminalStatus;
@@ -197,7 +221,7 @@ export function summarizeParallelFirstResultDelay<R>(
     ),
     sourceTerminals: Object.freeze(sourceTerminals),
     missingTimingSources: Object.freeze(
-      [...new Set(missingTimingSources)].sort(),
+      [...new Set(missingTimingSources)].sort(compareCodeUnits),
     ),
     noHits,
   });
