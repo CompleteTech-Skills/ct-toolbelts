@@ -135,3 +135,60 @@ test("refreshes shared union declarations when a definition changes", async () =
     after.replace("function choose", "declare function choose"),
   );
 });
+
+test("falls back to typed branches when shared fields cannot be merged", async () => {
+  const branches = [
+    {
+      type: "object",
+      properties: { kind: { const: "a" }, x: { type: "string" } },
+      required: ["kind", "x"],
+    },
+    {
+      type: "object",
+      properties: { kind: { const: "b" }, y: { type: "number" } },
+      required: ["kind", "y"],
+    },
+  ];
+  const api = createToolCodeApi();
+  for (const unionKey of ["anyOf", "oneOf"]) {
+    for (const extra of [
+      { additionalProperties: false },
+      { discriminator: { propertyName: "kind" } },
+      { minProperties: 2 },
+      { "x-order": ["kind"] },
+    ]) {
+      const schema = {
+        type: "object",
+        properties: { tenant: { type: "string" }, kind: {}, x: {}, y: {} },
+        required: ["tenant"],
+        [unionKey]: branches,
+        ...extra,
+      };
+      const type = schemaToType(schema);
+      assert.notEqual(type, "unknown", `${unionKey}: ${JSON.stringify(extra)}`);
+      checkWithTypeScript(
+        [
+          `type Input = ${type};`,
+          `const a: Input = { kind: "a", x: "ok" };`,
+          `const b: Input = { kind: "b", y: 3 };`,
+          `// @ts-expect-error incompatible branch field`,
+          `const bad: Input = { kind: "a", x: 3 };`,
+          `// @ts-expect-error missing branch field`,
+          `const missing: Input = { kind: "b" };`,
+        ].join("\n"),
+      );
+      await api.update([
+        {
+          server: "srv",
+          tool: { name: "choose", inputSchema: schema, outputSchema: schema },
+        },
+      ]);
+      const declaration = api.lookUp("srv/choose").declaration;
+      assert.match(declaration, /input: \{ kind: "a"/u);
+      assert.match(declaration, /Promise<\{ kind: "a"/u);
+      checkWithTypeScript(
+        declaration.replace("function choose", "declare function choose"),
+      );
+    }
+  }
+});

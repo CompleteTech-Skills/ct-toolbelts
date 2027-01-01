@@ -580,7 +580,7 @@ function objectUnionSchemaType(
   state: SchemaState,
   countNodeBudget: boolean,
   hasNestedResource: boolean,
-): string {
+): string | undefined {
   const options = value[unionKey];
   const properties = value.properties;
   const required = value.required;
@@ -620,7 +620,7 @@ function objectUnionSchemaType(
     options.length === 0 ||
     options.length > maxSchemaNodes
   )
-    return unknown();
+    return undefined;
   const commonSchema = { ...value };
   delete commonSchema.anyOf;
   delete commonSchema.oneOf;
@@ -694,8 +694,8 @@ function schemaType(
           value.type === "object" &&
           (value.properties !== undefined ||
             (Array.isArray(value.required) && value.required.length > 0))
-        )
-          return objectUnionSchemaType(
+        ) {
+          const merged = objectUnionSchemaType(
             value,
             unionKey,
             depth,
@@ -703,6 +703,8 @@ function schemaType(
             countNodeBudget,
             hasNestedResource,
           );
+          if (merged !== undefined) return merged;
+        }
         const options = value[unionKey];
         if (
           !Array.isArray(options) ||
