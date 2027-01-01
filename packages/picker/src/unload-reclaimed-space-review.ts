@@ -48,23 +48,24 @@ function asNumber({ units, exponent }: Decimal): number {
 }
 
 function indexSnapshot(snapshot: ReviewSnapshot) {
-  // A loaded item can have a displayed size and an unload control even when
-  // its text is absent. Only the review rows use the current context counts.
-  const counts = new Map<string, number>();
+  // An unseen definition contributes neither tokens nor an item to the score.
+  // A visible definition can contribute one item even at zero tokens.
+  const contextTokens = new Map<string, number | undefined>();
   for (const item of snapshot.contextItems) {
-    if (counts.has(item.id))
+    if (contextTokens.has(item.id))
       throw new RangeError(`Repeated item id: ${item.id}`);
-    counts.set(
+    contextTokens.set(
       item.id,
       item.kind === "tool" && item.definitionInContext === false
-        ? 0
+        ? undefined
         : item.tokens,
     );
   }
+  const counts = (id: string) => contextTokens.get(id) !== undefined;
   const rows = sortBySize(
     [...snapshot.loaded, ...snapshot.staying].map((row) => ({
       ...row,
-      tokens: counts.get(row.id) ?? 0,
+      tokens: contextTokens.get(row.id) ?? 0,
     })),
   );
   const byId = new Map<string, LoadedRow>();
@@ -74,7 +75,7 @@ function indexSnapshot(snapshot: ReviewSnapshot) {
     byId.set(row.id, row);
     total = add(total, decimal(row.tokens));
   }
-  return { rows, byId, total };
+  return { rows, byId, total, counts };
 }
 
 /**
@@ -108,13 +109,24 @@ export function reviewUnloadReclaimedSpace({
   );
   const netChange = subtract(current.total, previous.total);
 
-  // List arrivals and resizes at their refreshed sizes, even if they cancel out.
+  function countChange(id: string): "started" | "stopped" | null {
+    const counts = current.counts(id);
+    if (counts === previous.counts(id)) return null;
+    return counts ? "started" : "stopped";
+  }
+
+  // Compare existing items individually, even when their changes cancel out.
   const otherSizeChanges = [];
   for (const row of current.rows) {
     if (row.id === requestedId) continue;
     const prior = previous.byId.get(row.id);
-    if (prior?.tokens !== row.tokens) {
-      otherSizeChanges.push({ row, previousTokens: prior?.tokens ?? null });
+    const change = prior ? countChange(row.id) : null;
+    if (prior?.tokens !== row.tokens || change !== null) {
+      otherSizeChanges.push({
+        row,
+        previousTokens: prior?.tokens ?? null,
+        countChange: change,
+      });
     }
   }
 
@@ -132,6 +144,7 @@ export function reviewUnloadReclaimedSpace({
         ? "still in context"
         : "still loaded",
     requestedChange: asNumber(requestedChange),
+    requestedCountChange: remaining ? countChange(requestedId) : null,
     otherChange: asNumber(subtract(netChange, requestedChange)),
     staying: current.rows.filter((row) => stayingIds.has(row.id)),
     disappeared,
@@ -162,6 +175,10 @@ function summarize(review: Review): string {
     summary.push(`${selected} disappeared. It accounted for ${size}.`);
   } else {
     summary.push(`${selected} is ${requestedStatus} and accounts for ${size}.`);
+    if (review.requestedCountChange)
+      summary.push(
+        `It ${review.requestedCountChange} counting toward the score.`,
+      );
     if (requestedChange !== 0)
       summary.push(`It ${changeText(requestedChange)}.`);
   }
@@ -219,21 +236,32 @@ export function withUnloadReclaimedSpaceReview(
       .map((row) => `${label(row)} — ${estimate(row.tokens)}`);
   addList("Still in context", otherRows(review.staying));
   addList("Other items that disappeared", otherRows(review.disappeared));
-  addList(
-    "Other size changes",
-    review.otherSizeChanges.map(({ row, previousTokens }) => {
-      if (previousTokens === null)
-        return `${label(row)} arrived at ${estimate(row.tokens)}.`;
+  const announcement = [view.announcement, text];
+  const otherChanges = [];
+  for (const { row, previousTokens, countChange } of review.otherSizeChanges) {
+    if (previousTokens === null) {
+      otherChanges.push(`${label(row)} arrived at ${estimate(row.tokens)}.`);
+      continue;
+    }
+    const changes = [];
+    if (countChange) changes.push(`${countChange} counting toward the score`);
+    if (row.tokens !== previousTokens) {
       const delta = asNumber(
         subtract(decimal(row.tokens), decimal(previousTokens)),
       );
-      return `${label(row)} changed from about ${previousTokens} to ${estimate(row.tokens)} (${delta > 0 ? "+" : ""}${delta}).`;
-    }),
-  );
+      changes.push(
+        `changed from about ${previousTokens} to ${estimate(row.tokens)} (${delta > 0 ? "+" : ""}${delta})`,
+      );
+    }
+    const line = `${label(row)} ${changes.join(" and ")}.`;
+    otherChanges.push(line);
+    if (countChange) announcement.push(line);
+  }
+  addList("Other changes", otherChanges);
 
   return {
     ...view,
     body: [...view.body, el("section", {}, ...children)],
-    announcement: [view.announcement, text].filter(Boolean).join(" "),
+    announcement: announcement.filter(Boolean).join(" "),
   };
 }

@@ -178,6 +178,96 @@ test("a definition entering context during another unload offsets the released t
   );
 });
 
+test("showing a zero-token definition explains a new warning while the unloaded skill stays in context", async () => {
+  const skill = { kind: "skill", name: "notes" };
+  const lookup = { kind: "tool", serverId: "s", name: "lookup" };
+  const events = [
+    { ...skill, event: "loaded", text: "x".repeat(3832) },
+    { ...lookup, event: "loaded", codeMode: true },
+  ];
+  const loaded = applyUsageContext(session, { events });
+  const refreshed = applyUsageContext(loaded, {
+    events: [
+      ...events,
+      { ...skill, event: "unloaded" },
+      { ...lookup, event: "definition-shown" },
+    ],
+  });
+  const before = usageSnapshot(loaded);
+  const after = usageSnapshot(refreshed);
+  assert.equal(calculateLoadScore(loaded.scoreInput).itemCount, 1);
+  assert.equal(calculateLoadScore(refreshed.scoreInput).itemCount, 2);
+  assert.equal(before.warning.label, "Good");
+  assert.equal(after.warning.label, "Warning");
+
+  const { review, reviewed } = await unload(before, after, usageItemId(skill));
+  assert.equal(review.beforeTokens, 958);
+  assert.equal(review.refreshedTokens, 958);
+  assert.equal(review.netReclaimedTokens, 0);
+  assert.equal(review.otherChange, 0);
+  assert.deepEqual(review.otherSizeChanges, [
+    { row: after.loaded[0], previousTokens: 0, countChange: "started" },
+  ]);
+  assert.match(
+    reviewed.announcement,
+    /No net space reclaimed.*score rose from 24\.5 to 25/,
+  );
+  const section = renderNodes(reviewed.body.slice(-1));
+  assert.match(section, /s\/lookup .*started counting toward the score/);
+  assert.match(
+    reviewed.announcement,
+    /s\/lookup .*started counting toward the score/,
+  );
+  assert.doesNotMatch(section, /arrived|changed from|grew|shrank/);
+});
+
+test("only the zero-token tool that leaves context stops counting", async () => {
+  const zero = { ...tool, tokens: 0 };
+  const other = { ...zero, serverId: "other" };
+  const skill = { kind: "skill", name: "notes", tokens: 5, resident: false };
+  const loaded = applyUsageContext(session, {
+    basis: "reported",
+    items: [{ ...skill, loaded: true }, zero, other],
+  });
+  const refreshed = applyUsageContext(loaded, {
+    basis: "reported",
+    items: [
+      { ...skill, loaded: false, inContext: true },
+      { ...zero, definitionInContext: false },
+    ],
+  });
+  const { review, reviewed } = await unload(
+    usageSnapshot(loaded),
+    usageSnapshot(refreshed),
+    usageItemId(skill),
+  );
+  assert.equal(review.netChange, 0);
+  assert.equal(review.netReclaimedTokens, 0);
+  assert.equal(review.otherSizeChanges.length, 1);
+  const change = review.otherSizeChanges[0];
+  assert.equal(change.row.id, usageItemId(zero));
+  assert.equal(change.countChange, "stopped");
+  const section = renderNodes(reviewed.body.slice(-1));
+  assert.match(section, /s\/lookup .*stopped counting toward the score/);
+  assert.doesNotMatch(section, /other\/lookup|changed from|grew|shrank/);
+});
+
+test("the selected tool can stay loaded and stop counting without freeing tokens", async () => {
+  const { review, reviewed } = await unload(
+    snapshot([{ ...lookup, tokens: 0 }]),
+    snapshot([{ ...lookup, definitionInContext: false }]),
+    lookup.id,
+  );
+  assert.equal(review.requestedStatus, "still loaded");
+  assert.equal(review.requestedChange, 0);
+  assert.equal(review.netReclaimedTokens, 0);
+  assert.deepEqual(review.otherSizeChanges, []);
+  assert.match(
+    reviewed.announcement,
+    /Lookup .*still loaded.*stopped counting toward the score/,
+  );
+});
+
 test("a tool can stay loaded while its definition leaves context", async () => {
   const loaded = applyUsageContext(session, {
     basis: "reported",
