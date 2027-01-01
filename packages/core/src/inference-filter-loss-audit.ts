@@ -1,6 +1,6 @@
 import type { Category, IndexEntry } from "./index-entry.ts";
 import { inferFields } from "./infer-fields.ts";
-import { searchIndex } from "./index-search.ts";
+import { prepareIndexSearch } from "./index-search.ts";
 
 export type InferenceFilterLossFixture = {
   entry: IndexEntry;
@@ -64,15 +64,8 @@ function allSearchIds(
   text: string,
   limit: number,
 ): Set<string> {
-  const ids = new Set<string>();
-  let offset = 0;
-  while (true) {
-    const page = searchIndex(entries, { text, limit, offset });
-    for (const hit of page.hits) ids.add(hit.id);
-    if (page.nextOffset === undefined) break;
-    offset = page.nextOffset;
-  }
-  return ids;
+  const prepared = prepareIndexSearch(entries, { text, limit });
+  return new Set(prepared.visible.map(({ entry }) => entry.id));
 }
 
 function emptyIds(denominator: number): FilterLossIds {
@@ -91,13 +84,17 @@ export function auditInferenceFilterLoss(
     throw new RangeError("limit must be an integer from 1 to 50");
   }
 
+  const fixturesById = new Map(
+    fixtures.map((fixture) => [fixture.entry.id, fixture]),
+  );
   const inferredEntries = fixtures.map(({ entry }) =>
     inferFields(structuredClone(entry)),
   );
+  const inferredById = new Map(
+    inferredEntries.map((entry) => [entry.id, entry]),
+  );
   const reviewedEntries = inferredEntries.map((entry) => {
-    const reviewedCategory = fixtures.find(
-      (fixture) => fixture.entry.id === entry.id,
-    )!.reviewedCategory;
+    const reviewedCategory = fixturesById.get(entry.id)!.reviewedCategory;
     return {
       ...structuredClone(entry),
       category: { value: reviewedCategory, origin: "stated" as const },
@@ -156,8 +153,7 @@ export function auditInferenceFilterLoss(
         missingBeforeFiltering.ids.push(pair);
         continue;
       }
-      const inferred = inferredEntries.find(({ id }) => id === fixture.entry.id)
-        ?.category?.value;
+      const inferred = inferredById.get(fixture.entry.id)?.category?.value;
       if (
         inferred === undefined ||
         (inferred === "other" && query.category !== "other")
