@@ -44,19 +44,19 @@ function identityOf(request: OfflineFolderCopyRequest): SkillFolderIdentity {
 }
 
 async function cachedPin(
-  request: OfflineFolderCopyRequest,
+  identity: SkillFolderIdentity,
   options: CopyOfflineSkillFilesOptions,
 ): Promise<CachedSkillFolder | undefined> {
   let callbackError: unknown;
   let callbackCalled = false;
   try {
     return await cacheSkillFolder({
-      ...identityOf(request),
+      ...identity,
       cacheRoot: options.cacheRoot,
-      readSnapshot: async (identity) => {
+      readSnapshot: async (snapshotIdentity) => {
         callbackCalled = true;
         try {
-          return await options.readSnapshotOnMiss(identity);
+          return await options.readSnapshotOnMiss(snapshotIdentity);
         } catch (error) {
           callbackError = error;
           throw error;
@@ -79,17 +79,18 @@ export async function* streamOfflineSkillFolderFiles(
   }
 
   for (const [requestIndex, request] of options.requests.entries()) {
-    for (const path of request.files) validateRelativeFile(path);
-    if (request.files.length === 0) continue;
+    const files = [...request.files];
+    for (const path of files) validateRelativeFile(path);
+    if (files.length === 0) continue;
 
     const identity = identityOf(request);
-    const cached = await cachedPin(request, options);
+    const cached = await cachedPin(identity, options);
     const fileSet = cached ? new Set(cached.files) : undefined;
-    for (let start = 0; start < request.files.length; start += batchSize) {
+    for (let start = 0; start < files.length; start += batchSize) {
       const batch: OfflineFolderFileResult[] = [];
-      const end = Math.min(start + batchSize, request.files.length);
+      const end = Math.min(start + batchSize, files.length);
       for (let fileIndex = start; fileIndex < end; fileIndex += 1) {
-        const path = request.files[fileIndex]!;
+        const path = files[fileIndex]!;
         if (!cached) {
           batch.push({
             requestIndex,
