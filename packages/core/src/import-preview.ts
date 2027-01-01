@@ -51,6 +51,8 @@ export type ImportDeps = {
 
 const DEFAULT_MAX_BYTES = 256 * 1024;
 const DEFAULT_TIMEOUT_MS = 10_000;
+const INITIAL_BUFFER_BYTES = 1024;
+const READ_YIELD_INTERVAL = 64;
 const MAX_REDIRECTS = 3;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const UNSAFE_TEXT =
@@ -200,14 +202,59 @@ function parseHttpsUrl(
   return { ok: true, url: parsed };
 }
 
-function concatChunks(chunks: Uint8Array[], total: number): Uint8Array {
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
+function yieldTurn(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(ABORTED);
   }
-  return out;
+  return raceAbort(
+    new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    }),
+    signal,
+  );
+}
+
+type ByteAccumulator = {
+  append: (chunk: Uint8Array) => boolean;
+  bytes: () => Uint8Array;
+};
+
+function createByteAccumulator(maxBytes: number): ByteAccumulator {
+  let buffer = new Uint8Array(0);
+  let length = 0;
+
+  return {
+    append(chunk: Uint8Array): boolean {
+      const size = chunk.byteLength;
+      if (size > maxBytes - length) {
+        return false;
+      }
+      if (size === 0) {
+        return true;
+      }
+      const needed = length + size;
+      if (needed > buffer.byteLength) {
+        const grown = Math.max(
+          needed,
+          buffer.byteLength === 0
+            ? INITIAL_BUFFER_BYTES
+            : buffer.byteLength * 2,
+        );
+        const nextCapacity = Math.min(maxBytes, grown);
+        const next = new Uint8Array(nextCapacity);
+        if (length > 0) {
+          next.set(buffer.subarray(0, length), 0);
+        }
+        buffer = next;
+      }
+      buffer.set(chunk, length);
+      length = needed;
+      return true;
+    },
+    bytes(): Uint8Array {
+      return length === buffer.byteLength ? buffer : buffer.subarray(0, length);
+    },
+  };
 }
 
 function failed(reason: ImportFailureReason, message: string): ImportResult {
@@ -280,15 +327,18 @@ async function readFileBytes(
     };
   }
 
-  const chunks: Uint8Array[] = [];
-  let total = 0;
+  const accumulator = createByteAccumulator(maxBytes);
+  let readsSinceYield = 0;
   try {
     while (true) {
+      if (readsSinceYield >= READ_YIELD_INTERVAL) {
+        readsSinceYield = 0;
+        await yieldTurn(deadline.signal);
+      }
       const step = await raceAbort(iterator.next(), deadline.signal);
       if (step.done) break;
-      const chunk = step.value;
-      total += chunk.byteLength;
-      if (total > maxBytes) {
+      readsSinceYield++;
+      if (!accumulator.append(step.value)) {
         await cancelIterator(iterator);
         return {
           ok: false,
@@ -298,7 +348,6 @@ async function readFileBytes(
           ),
         };
       }
-      chunks.push(Uint8Array.from(chunk));
     }
   } catch (error) {
     await cancelIterator(iterator);
@@ -311,7 +360,7 @@ async function readFileBytes(
     };
   }
 
-  return { ok: true, bytes: concatChunks(chunks, total) };
+  return { ok: true, bytes: accumulator.bytes() };
 }
 
 async function readLinkBytes(
@@ -392,15 +441,18 @@ async function readLinkBytes(
     }
 
     const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
+    const accumulator = createByteAccumulator(maxBytes);
+    let readsSinceYield = 0;
     try {
       while (true) {
+        if (readsSinceYield >= READ_YIELD_INTERVAL) {
+          readsSinceYield = 0;
+          await yieldTurn(deadline.signal);
+        }
         const step = await raceAbort(reader.read(), deadline.signal);
         if (step.done) break;
-        const chunk = step.value;
-        total += chunk.byteLength;
-        if (total > maxBytes) {
+        readsSinceYield++;
+        if (!accumulator.append(step.value)) {
           await cancelReader(reader);
           return {
             ok: false,
@@ -410,7 +462,6 @@ async function readLinkBytes(
             ),
           };
         }
-        chunks.push(Uint8Array.from(chunk));
       }
     } catch (error) {
       await cancelReader(reader);
@@ -423,7 +474,7 @@ async function readLinkBytes(
       };
     }
 
-    return { ok: true, bytes: concatChunks(chunks, total) };
+    return { ok: true, bytes: accumulator.bytes() };
   }
 }
 
