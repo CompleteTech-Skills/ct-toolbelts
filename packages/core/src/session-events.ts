@@ -23,7 +23,7 @@ export type NewSessionEvent =
 export type SessionEvent = NewSessionEvent & { time: string; round: number };
 export type EventFiles = {
   mkdir(path: string): Promise<void>;
-  read(path: string): Promise<string | null>;
+  read(path: string): Promise<string | Uint8Array | null>;
   append(path: string, text: string): Promise<void>;
   truncate(path: string, byteLength: number): Promise<void>;
   withLock<T>(path: string, action: () => Promise<T>): Promise<T>;
@@ -138,33 +138,56 @@ export async function openSessionEvents(o: {
   let round = 1;
 
   async function replay() {
-    let fileText = await files.read(path);
+    const storedBytes = await files.read(path);
+    let fileBytes =
+      storedBytes === null
+        ? null
+        : typeof storedBytes === "string"
+          ? Buffer.from(storedBytes, "utf8")
+          : Buffer.from(storedBytes);
+    let fileText = fileBytes?.toString("utf8") ?? null;
     const restored: SessionEvent[] = [];
-    if (fileText !== null && fileText.length > 0) {
-      const lines = fileText.split("\n");
-      const hasTornLastLine = !fileText.endsWith("\n");
-      const completeCount = hasTornLastLine
-        ? lines.length - 1
-        : lines.length - 1;
+    if (fileBytes !== null && fileBytes.length > 0) {
+      const newlineOffsets: number[] = [];
+      for (let index = 0; index < fileBytes.length; index++)
+        if (fileBytes[index] === 0x0a) newlineOffsets.push(index);
+      const hasTornLastLine = newlineOffsets.at(-1) !== fileBytes.length - 1;
+      const completeCount = newlineOffsets.length;
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      let lineStart = 0;
       for (let index = 0; index < completeCount; index++) {
-        if (!lines[index]) invalid();
+        const lineEnd = newlineOffsets[index]!;
+        if (lineEnd === lineStart) invalid();
         let parsed: unknown;
         try {
-          parsed = JSON.parse(lines[index]);
+          parsed = JSON.parse(
+            decoder.decode(fileBytes.subarray(lineStart, lineEnd)),
+          );
         } catch {
           invalid();
         }
         restored.push(readStored(parsed));
+        lineStart = lineEnd + 1;
       }
-      let truncatedPrefix: string | null = null;
+      let truncateAt: number | null = null;
       if (hasTornLastLine) {
-        const last = lines.at(-1)!;
+        const last = fileBytes.subarray(lineStart);
         try {
-          restored.push(readStored(JSON.parse(last)));
+          let lastText: string;
+          let validUtf8 = true;
+          try {
+            lastText = decoder.decode(last);
+          } catch {
+            validUtf8 = false;
+            lastText = new TextDecoder("utf-8").decode(last);
+          }
+          const parsed = JSON.parse(lastText);
+          if (!validUtf8) invalid();
+          restored.push(readStored(parsed));
         } catch (error) {
           if (error instanceof SyntaxError) {
             // Defer truncation until complete records pass state checks.
-            truncatedPrefix = fileText.slice(0, fileText.lastIndexOf("\n") + 1);
+            truncateAt = lineStart;
           } else {
             throw error;
           }
@@ -185,10 +208,11 @@ export async function openSessionEvents(o: {
         if (event.type === "round-end") nextRound++;
       }
 
-      if (truncatedPrefix !== null) {
+      if (truncateAt !== null) {
         // Remove only the incomplete final fragment before any later append.
-        await files.truncate(path, Buffer.byteLength(truncatedPrefix, "utf8"));
-        fileText = truncatedPrefix;
+        await files.truncate(path, truncateAt);
+        fileBytes = fileBytes.subarray(0, truncateAt);
+        fileText = fileBytes.toString("utf8");
       }
 
       return {
@@ -400,7 +424,7 @@ export function nodeEventFiles(
     },
     async read(path) {
       try {
-        return await readFile(path, "utf8");
+        return await readFile(path);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
         throw error;
