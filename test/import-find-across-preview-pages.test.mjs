@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { previewImport } from "../packages/core/src/import-preview.ts";
 import {
+  IMPORT_REVIEW_LOCATE_ACTION,
   IMPORT_REVIEW_LOCATE_CLEAR_ACTION,
   IMPORT_REVIEW_LOCATE_NEXT_ACTION,
   IMPORT_REVIEW_LOCATE_PREV_ACTION,
@@ -129,4 +130,62 @@ test("stepping and clear preserve the preview binding", async () => {
   );
   assert.equal(cleared.state.destination, null);
   assert.equal(cleared.state.locator.previewId, importPreviewBinding(preview));
+});
+
+test("rendered destination keeps search controls and identifies each active item", async () => {
+  const preview = await filePreview("rendered-navigation");
+  const action = (name, extra = {}) => ({
+    action: [name],
+    previewId: [importPreviewBinding(preview)],
+    ...extra,
+  });
+  let state = findImportItemsAcrossPreviewPages(preview, "absent", 4);
+  let result = readImportFindAcrossPreviewPagesAction(
+    action(IMPORT_REVIEW_LOCATE_ACTION, { query: ["same_tool"] }),
+    state,
+    preview,
+  );
+  state = result.state;
+  let html = renderPage(result.view);
+  assert.match(html, /Active match: item 2\./);
+  assert.match(html, /name="action" value="import-review-locate-next"/);
+  assert.match(html, /Return to full review/);
+
+  result = readImportFindAcrossPreviewPagesAction(
+    action(IMPORT_REVIEW_LOCATE_NEXT_ACTION),
+    state,
+    preview,
+  );
+  state = result.state;
+  html = renderPage(result.view);
+  assert.match(html, /Active match: item 6\./);
+  assert.match(html, /name="action" value="import-review-locate-prev"/);
+
+  result = readImportFindAcrossPreviewPagesAction(
+    action(IMPORT_REVIEW_LOCATE_PREV_ACTION),
+    state,
+    preview,
+  );
+  assert.match(renderPage(result.view), /Active match: item 2\./);
+  result = readImportFindAcrossPreviewPagesAction(
+    action(IMPORT_REVIEW_LOCATE_CLEAR_ACTION),
+    result.state,
+    preview,
+  );
+  html = renderPage(result.view);
+  assert.doesNotMatch(html, /Active match:/);
+  assert.match(html, /Preview items \(6\)/);
+});
+
+test("unchanged reparse resolves the active match from the current preview rows", async () => {
+  const original = await filePreview("reparsed");
+  const reparsed = await filePreview("reparsed");
+  assert.equal(importPreviewBinding(original), importPreviewBinding(reparsed));
+  assert.notEqual(original.rows[1], reparsed.rows[1]);
+
+  const found = findImportItemsAcrossPreviewPages(original, "same_tool", 4);
+  const next = stepImportFindAcrossPreviewPages(found, reparsed, "next");
+  assert.equal(next.destination.rowIndex, 5);
+  assert.equal(next.destination.row, reparsed.rows[5]);
+  assert.equal(next.destination.page.previewId, importPreviewBinding(reparsed));
 });

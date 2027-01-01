@@ -26,7 +26,7 @@ import {
   type ImportPreviewPage,
   type ImportPreviewPageProjection,
 } from "./import-preview-page-continuity.ts";
-import type { ActionValues, PickerView } from "./picker-view.ts";
+import { el, type ActionValues, type PickerView } from "./picker-view.ts";
 
 export type ImportFindAcrossPreviewPagesDestination = {
   readonly rowIndex: number;
@@ -59,7 +59,7 @@ function destinationFor(
   const page = projection.pages[pageIndex];
   if (page === undefined || page.previewId !== locator.previewId) return null;
   const row = resolveImportPreviewPageRow(page, preview, match.rowIndex);
-  if (row === null || row !== match.row) return null;
+  if (row === null) return null;
   return Object.freeze({
     rowIndex: match.rowIndex,
     page,
@@ -81,6 +81,35 @@ function makeState(
     projection,
     destination: destinationFor(preview, locator, projection),
   });
+}
+
+function destinationView(
+  state: ImportFindAcrossPreviewPagesState,
+  preview: ImportPreviewResult,
+  options?: ImportReviewScreenOptions,
+): PickerView {
+  const destination = state.destination;
+  if (destination === null) {
+    return importReviewItemLocatorView(preview, state.locator, options);
+  }
+  const locatorView = importReviewItemLocatorView(
+    preview,
+    state.locator,
+    options,
+  );
+  return {
+    title: "Import preview page",
+    body: [
+      el(
+        "p",
+        {},
+        el("strong", {}, `Active match: item ${destination.rowIndex + 1}.`),
+      ),
+      ...destination.pageView.body,
+      ...locatorView.body,
+    ],
+    announcement: `Active match: item ${destination.rowIndex + 1} of ${destination.page.totalRows}. ${destination.pageView.announcement}`,
+  };
 }
 
 /** Start a search and select the page containing its first original row match. */
@@ -146,12 +175,14 @@ export function readImportFindAcrossPreviewPagesAction(
     state: next,
     view:
       next.destination !== null && (isStepAction || result.status === "updated")
-        ? next.destination.pageView
+        ? destinationView(next, preview, options)
         : clearAction ||
             result.status === "returned" ||
             result.status === "refreshed"
           ? result.view
-          : (next.destination?.pageView ?? result.view),
+          : next.destination !== null
+            ? destinationView(next, preview, options)
+            : result.view,
   });
 }
 
@@ -180,8 +211,6 @@ export function importFindAcrossPreviewPagesView(
   const current = makeState(preview, state.pageSize, state.locator);
   return Object.freeze({
     ...current,
-    view:
-      current.destination?.pageView ??
-      importReviewItemLocatorView(preview, current.locator, options),
+    view: destinationView(current, preview, options),
   });
 }
