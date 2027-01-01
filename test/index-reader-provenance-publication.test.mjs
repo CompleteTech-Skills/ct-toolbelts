@@ -47,6 +47,14 @@ function memoryFile() {
   };
 }
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
 function assertSnapshot(snapshot, expected, expectedShareable, label) {
   assert.deepEqual(
     snapshot.get(expected.id),
@@ -86,15 +94,23 @@ test("independent readers publish provenance, version, privacy, and removal as c
 
   await writer.replaceScope("saved", [original, publicEntry]);
   let failRead = false;
+  let pauseRead = false;
+  let readStarted;
+  let releaseRead;
   const readerFile = {
     ...storage.file,
     async read() {
       if (failRead) throw new Error("synthetic temporary read failure");
+      if (pauseRead) {
+        pauseRead = false;
+        readStarted.resolve();
+        await releaseRead.promise;
+      }
       return storage.file.read();
     },
   };
   const heldReader = await createIndexReader(readerFile);
-  const refreshingReader = await createIndexReader(storage.file);
+  const refreshingReader = await createIndexReader(readerFile);
   const originalHeld = heldReader.snapshot();
   assertSnapshot(originalHeld, original, [original, publicEntry], "original");
 
@@ -104,7 +120,19 @@ test("independent readers publish provenance, version, privacy, and removal as c
     values: {},
     origins: { tasks: { from: "worked-out", to: "stated" } },
   });
-  assert.deepEqual(await refreshingReader.refresh(), {
+  readStarted = deferred();
+  releaseRead = deferred();
+  pauseRead = true;
+  const pendingRefresh = refreshingReader.refresh();
+  await readStarted.promise;
+  assertSnapshot(
+    refreshingReader.snapshot(),
+    original,
+    [original, publicEntry],
+    "while private revision refresh is pending",
+  );
+  releaseRead.resolve();
+  assert.deepEqual(await pendingRefresh, {
     ok: true,
     published: true,
   });
