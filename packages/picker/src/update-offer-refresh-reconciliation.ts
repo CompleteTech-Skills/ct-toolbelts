@@ -1,6 +1,7 @@
 /** Reconcile a stale BeltUpdateOffer against a refreshed offer for the same library entry. */
 
 import type { Belt, BeltItem } from "../../core/src/belt-reader.ts";
+import { readBelt } from "../../core/src/belt-reader.ts";
 import {
   answerBeltUpdate,
   type BeltUpdateLibrary,
@@ -100,6 +101,47 @@ function gainedItemForLabel(
     .find((item) => item.kind === "skill" && item.name === label);
 }
 
+function legacySkillGains(offer: BeltUpdateOffer): {
+  items: BeltItem[];
+  ambiguousLabels: string[];
+} {
+  const parsed = readBelt(
+    offer.entry.text,
+    offer.entry.origin === "imported" ? "portable" : "local",
+  );
+  const baseIdentities = new Set(
+    parsed.ok
+      ? parsed.belt.items
+          .filter(
+            (item): item is Extract<BeltItem, { kind: "skill" }> =>
+              item.kind === "skill",
+          )
+          .map(skillIdentity)
+      : [],
+  );
+  const items: BeltItem[] = [];
+  const ambiguousLabels: string[] = [];
+  for (const label of unique(offer.gained)) {
+    if (label.includes("/")) {
+      const item = gainedItemForLabel(offer, label);
+      if (item) items.push(item);
+      continue;
+    }
+    const candidates = offer.items.filter(
+      (item) =>
+        item.kind === "skill" &&
+        item.name === label &&
+        !baseIdentities.has(skillIdentity(item)),
+    );
+    if (candidates.length === 1) {
+      items.push(candidates[0]!);
+    } else {
+      ambiguousLabels.push(`${label} (ambiguous legacy gain identity)`);
+    }
+  }
+  return { items, ambiguousLabels };
+}
+
 function gainedLabel(item: BeltItem): string {
   return item.kind === "skill"
     ? item.name
@@ -119,13 +161,9 @@ function skillForIdentity(
 function matchesFreshGain(
   rejectedItem: BeltItem | undefined,
   label: string,
-  fresh: BeltUpdateOffer,
+  freshItems: readonly BeltItem[],
+  freshLabels: readonly string[],
 ): boolean {
-  const freshItems =
-    fresh.gainedItems ??
-    fresh.gained
-      .map((freshLabel) => gainedItemForLabel(fresh, freshLabel))
-      .filter((item): item is BeltItem => item !== undefined);
   if (rejectedItem?.kind === "skill") {
     return freshItems.some(
       (item) =>
@@ -149,7 +187,7 @@ function matchesFreshGain(
         ),
     );
   }
-  return fresh.gained.includes(label);
+  return freshLabels.includes(label);
 }
 
 function changedGainDetail(
@@ -287,11 +325,14 @@ export function reconcileUpdateOffers(
   const rejectedConflictSet = new Set(rejectedConflicts);
 
   const freshGained = fresh ? unique(fresh.gained) : [];
-  const rejectedGainedItems =
-    rejected.gainedItems ??
-    rejectedGained
-      .map((label) => gainedItemForLabel(rejected, label))
-      .filter((item): item is BeltItem => item !== undefined);
+  const freshLegacyGains =
+    fresh && !fresh.gainedItems
+      ? legacySkillGains(fresh)
+      : { items: fresh?.gainedItems ?? [], ambiguousLabels: [] };
+  const legacyGains = rejected.gainedItems
+    ? { items: rejected.gainedItems, ambiguousLabels: [] }
+    : legacySkillGains(rejected);
+  const rejectedGainedItems = legacyGains.items;
 
   // A source can drop a tool even when other gains keep the offer open.
   // Recheck only tools absent from the proposal, so a new proposed fingerprint
@@ -324,11 +365,16 @@ export function reconcileUpdateOffers(
     ...(fresh?.conflicts ?? []),
     ...(latestMerge?.conflicts ?? []),
     ...(fresh ? [] : (options.conflicts ?? [])),
+    ...legacyGains.ambiguousLabels,
+    ...freshLegacyGains.ambiguousLabels,
   ]);
   const freshConflictSet = new Set(freshConflicts);
 
   const alreadyIncorporated: string[] = [];
-  const stillOutstanding: string[] = [];
+  const stillOutstanding: string[] = unique([
+    ...legacyGains.ambiguousLabels,
+    ...freshLegacyGains.ambiguousLabels,
+  ]);
 
   const duplicateSkillNames = new Set(
     rejectedGainedItems
@@ -350,7 +396,10 @@ export function reconcileUpdateOffers(
       rejectedItem.kind === "skill" && duplicateSkillNames.has(baseLabel)
         ? `${baseLabel} (${rejectedItem.repo}/${rejectedItem.path})`
         : baseLabel;
-    if (fresh && matchesFreshGain(rejectedItem, label, fresh)) {
+    if (
+      fresh &&
+      matchesFreshGain(rejectedItem, label, freshLegacyGains.items, freshGained)
+    ) {
       stillOutstanding.push(label);
     } else if (
       fresh &&
@@ -368,12 +417,7 @@ export function reconcileUpdateOffers(
       } else {
         alreadyIncorporated.push(label);
       }
-    } else if (
-      fresh &&
-      (rejectedItem?.kind === "skill" ||
-        (rejectedItem?.kind === "tool" && freshGained.includes(label))) &&
-      changedGainDetail(rejectedItem, label, fresh)
-    ) {
+    } else if (fresh && changedGainDetail(rejectedItem, label, fresh)) {
       stillOutstanding.push(
         changedGainDetail(rejectedItem, label, fresh) ?? label,
       );
