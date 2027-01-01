@@ -568,7 +568,7 @@ export const MAX_INFERRED_USE_CASES = 5;
 const USE_CASE_PATTERN =
   /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+([^.!?\n]+)/giu;
 const NEGATION_BEFORE_PATTERN =
-  /\b(?:(?:do|does|should|must|can|will|may|would|could|shall)\s+not|(?:should|must|would|could|shall)n['’]t|shan['’]t|won['’]t|cannot|can’t|can't|don’t|don't|doesn’t|doesn't|never)\s*$/iu;
+  /\b(?:avoid|(?:(?:do|does|did|should|must|can|will|may|would|could|shall)\s+not)|(?:(?:do|does|did|should|must|would|could|shall)n['’]t)|can['’]t|shan['’]t|won['’]t|cannot|never)\s*$/iu;
 
 /**
  * Infer complete use case phrases from a description without clipping overlong
