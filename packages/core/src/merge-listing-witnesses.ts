@@ -28,16 +28,17 @@ export function explainListingMergeWitnesses<L extends MergeableListing>(
   listings: readonly L[],
   mergedListings: readonly MergedListing<L>[],
 ): MergedListingWitnesses<L>[] {
+  if (mergedListings.length === 0) return [];
+  const suppliedListings = new Set(listings);
   const results: MergedListingWitnesses<L>[] = [];
   for (const merged of mergedListings) {
     const members = merged.listings;
-    const memberSet = new Set(members);
-    const inputMembers = listings.filter((listing) => memberSet.has(listing));
-    const repoRoots = new Set(
-      inputMembers.flatMap((listing) =>
-        listing.repo === undefined ? [] : [listing.repo.toLowerCase()],
-      ),
-    );
+    const repoRoots = new Set<string>();
+    for (const listing of members) {
+      if (suppliedListings.has(listing) && listing.repo !== undefined) {
+        repoRoots.add(listing.repo.toLowerCase());
+      }
+    }
     const evidenceByMember = new Map<L, ListingMergeEvidence[]>();
     const neighbors = new Map<L, Set<L>>();
     for (const listing of members) {

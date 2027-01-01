@@ -6,7 +6,6 @@ import {
 import {
   type CopyOfflineSkillFilesOptions,
   type OfflineFolderFileResult,
-  type OfflineFolderCopyRequest,
 } from "./folder-offline-copy-set.ts";
 
 type Fs = { readFile(path: string): Promise<Uint8Array> };
@@ -35,28 +34,29 @@ function validateRelativeFile(path: string): void {
   }
 }
 
-function identityOf(request: OfflineFolderCopyRequest): SkillFolderIdentity {
+function identityOf(identity: SkillFolderIdentity): SkillFolderIdentity {
   return {
-    repository: request.repository,
-    folder: request.folder,
-    commit: request.commit,
+    repository: identity.repository,
+    folder: identity.folder,
+    commit: identity.commit,
   };
 }
 
 async function cachedPin(
-  request: OfflineFolderCopyRequest,
-  options: CopyOfflineSkillFilesOptions,
+  identity: SkillFolderIdentity,
+  cacheRoot: string,
+  readSnapshotOnMiss: CopyOfflineSkillFilesOptions["readSnapshotOnMiss"],
 ): Promise<CachedSkillFolder | undefined> {
   let callbackError: unknown;
   let callbackCalled = false;
   try {
     return await cacheSkillFolder({
-      ...identityOf(request),
-      cacheRoot: options.cacheRoot,
-      readSnapshot: async (identity) => {
+      ...identityOf(identity),
+      cacheRoot,
+      readSnapshot: async (missingIdentity) => {
         callbackCalled = true;
         try {
-          return await options.readSnapshotOnMiss(identity);
+          return await readSnapshotOnMiss(missingIdentity);
         } catch (error) {
           callbackError = error;
           throw error;
@@ -78,18 +78,21 @@ export async function* streamOfflineSkillFolderFiles(
     throw new Error("Batch size must be a positive safe integer");
   }
 
+  const { cacheRoot, readSnapshotOnMiss } = options;
   for (const [requestIndex, request] of options.requests.entries()) {
-    for (const path of request.files) validateRelativeFile(path);
-    if (request.files.length === 0) continue;
+    const pinned = identityOf(request);
+    const files = [...request.files];
+    for (const path of files) validateRelativeFile(path);
+    if (files.length === 0) continue;
 
-    const identity = identityOf(request);
-    const cached = await cachedPin(request, options);
+    const cached = await cachedPin(pinned, cacheRoot, readSnapshotOnMiss);
     const fileSet = cached ? new Set(cached.files) : undefined;
-    for (let start = 0; start < request.files.length; start += batchSize) {
+    for (let start = 0; start < files.length; start += batchSize) {
       const batch: OfflineFolderFileResult[] = [];
-      const end = Math.min(start + batchSize, request.files.length);
+      const end = Math.min(start + batchSize, files.length);
       for (let fileIndex = start; fileIndex < end; fileIndex += 1) {
-        const path = request.files[fileIndex]!;
+        const path = files[fileIndex]!;
+        const identity = identityOf(pinned);
         if (!cached) {
           batch.push({
             requestIndex,
