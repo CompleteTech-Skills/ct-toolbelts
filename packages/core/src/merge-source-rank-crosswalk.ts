@@ -218,7 +218,9 @@ export function buildMergeSourceRankCrosswalk<L extends MergeableListing>(
   const groupsByObject = new Map<L, Set<number>>();
   // Track canonical field keys present in merged output for cloned-input fallback.
   const groupsByFieldKey = new Map<string, Set<number>>();
-  const remainingFieldSlots = new Map<string, number[]>();
+  // Keep bounded counts by group instead of one slot per occurrence. Exact
+  // reference matches and cloned fallbacks can then consume slots in O(1).
+  const remainingFieldSlots = new Map<string, Map<number, number>>();
 
   for (
     let groupIndex = 0;
@@ -236,8 +238,8 @@ export function buildMergeSourceRankCrosswalk<L extends MergeableListing>(
       fkGroups.add(groupIndex);
       groupsByFieldKey.set(fk, fkGroups);
 
-      const slots = remainingFieldSlots.get(fk) ?? [];
-      slots.push(groupIndex);
+      const slots = remainingFieldSlots.get(fk) ?? new Map<number, number>();
+      slots.set(groupIndex, (slots.get(groupIndex) ?? 0) + 1);
       remainingFieldSlots.set(fk, slots);
     }
   }
@@ -278,11 +280,12 @@ export function buildMergeSourceRankCrosswalk<L extends MergeableListing>(
       if (refGroups.size === 1) {
         const groupIndex = refGroups.values().next().value as number;
         const slots = remainingFieldSlots.get(item.fieldKey);
-        const slotIdx = slots?.indexOf(groupIndex) ?? -1;
-        if (slots !== undefined && slotIdx !== -1) {
+        const count = slots?.get(groupIndex) ?? 0;
+        if (slots !== undefined && count > 0) {
           assignedGroup[i] = groupIndex;
           // Consume one field-key slot so repeated references cannot overcount.
-          slots.splice(slotIdx, 1);
+          if (count === 1) slots.delete(groupIndex);
+          else slots.set(groupIndex, count - 1);
         } else {
           unmatchedPositions.push({
             source: item.source,
@@ -313,12 +316,10 @@ export function buildMergeSourceRankCrosswalk<L extends MergeableListing>(
 
   // Pass 2: fallback for cloned inputs using exact canonical fields.
   // Ambiguous when remaining slots for the same field key span multiple groups.
-  const remainingSlotsCursor = new Map<string, number>();
   for (const i of pendingFallbackIndices) {
     const item = inputs[i]!;
     const slots = remainingFieldSlots.get(item.fieldKey);
-    const cursor = remainingSlotsCursor.get(item.fieldKey) ?? 0;
-    if (slots === undefined || cursor >= slots.length) {
+    if (slots === undefined || slots.size === 0) {
       unmatchedPositions.push({
         source: item.source,
         position: item.position,
@@ -330,8 +331,7 @@ export function buildMergeSourceRankCrosswalk<L extends MergeableListing>(
       continue;
     }
 
-    const distinctRemainingGroups = new Set(slots.slice(cursor));
-    if (distinctRemainingGroups.size > 1) {
+    if (slots.size > 1) {
       ambiguousPositions.push({
         source: item.source,
         position: item.position,
@@ -339,15 +339,19 @@ export function buildMergeSourceRankCrosswalk<L extends MergeableListing>(
         listingUrl: item.listing.listingUrl,
         name: item.listing.name,
         reason: "multiple-merged-groups",
-        candidateGroupIds: [...distinctRemainingGroups]
+        candidateGroupIds: [...slots.keys()]
           .sort((left, right) => left - right)
           .map((idx) => mergedListings[idx]!.id),
       });
       continue;
     }
 
-    const groupIndex = slots[cursor]!;
-    remainingSlotsCursor.set(item.fieldKey, cursor + 1);
+    const [groupIndex, count] = slots.entries().next().value as [
+      number,
+      number,
+    ];
+    if (count === 1) slots.delete(groupIndex);
+    else slots.set(groupIndex, count - 1);
     assignedGroup[i] = groupIndex;
   }
 

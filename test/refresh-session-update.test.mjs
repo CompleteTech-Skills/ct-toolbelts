@@ -125,6 +125,102 @@ function dialogFor(f, prompt, beltItems = []) {
   });
 }
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+for (const status of ["no-gains", "missing-metadata"]) {
+  test(`opening retries a ${status} result when the session changes during the library read`, async () => {
+    const f = fixture();
+    if (status === "no-gains") f.session = { ...f.session, events: [] };
+    else f.session = { ...f.session, candidates: [] };
+    const entered = deferred();
+    const release = deferred();
+    const get = f.library.get;
+    let reads = 0;
+    f.library.get = async (id) => {
+      if (++reads === 1) {
+        entered.resolve();
+        await release.promise;
+      }
+      return get(id);
+    };
+    let prompts = 0;
+    const pending = dialogFor(f, () => {
+      prompts++;
+      return null;
+    }).present();
+    await entered.promise;
+    f.session = fixture().session;
+    release.resolve();
+
+    const result = await pending;
+    assert.equal(result.status, "cancelled");
+    assert.equal(prompts, 1);
+    assert.ok(reads >= 2);
+  });
+}
+
+for (const status of ["no-gains", "missing-metadata"]) {
+  test(`submission retries a ${status} result when the session changes during the library read`, async () => {
+    const f = fixture();
+    const next = ref("b");
+    const entered = deferred();
+    const release = deferred();
+    const get = f.library.get;
+    let reads = 0;
+    f.library.get = async (id) => {
+      if (++reads === 2) {
+        entered.resolve();
+        await release.promise;
+        f.session =
+          status === "no-gains"
+            ? {
+                ...f.session,
+                events: [itemEvent("load", next)],
+                candidates: [
+                  {
+                    ref: next,
+                    item: skill("newly-added", "skills/newly-added"),
+                  },
+                ],
+              }
+            : {
+                ...f.session,
+                candidates: [
+                  {
+                    ref: next,
+                    item: skill("newly-added", "skills/newly-added"),
+                  },
+                ],
+              };
+      }
+      return get(id);
+    };
+    let prompts = 0;
+    const pending = dialogFor(f, () => {
+      prompts++;
+      if (prompts === 1) return promptChoice("update");
+      return null;
+    }).present();
+    await entered.promise;
+    f.session =
+      status === "no-gains"
+        ? { ...f.session, events: [] }
+        : { ...f.session, events: [itemEvent("load", next)], candidates: [] };
+    release.resolve();
+
+    const result = await pending;
+    assert.equal(result.status, "cancelled");
+    assert.equal(prompts, 2);
+    assert.ok(reads >= 3);
+  });
+}
+
 test("candidate changes are detected when session and offer belt baselines differ", async () => {
   const f = fixture();
   f.session = {
@@ -156,6 +252,96 @@ test("candidate changes are detected when session and offer belt baselines diffe
   );
   assert.equal(stored.ok, true);
   assert.equal(stored.belt.items[1].commit, "b".repeat(40));
+});
+
+test("session changes during the library read refresh the offer before saving", async () => {
+  const f = fixture();
+  let finishRead;
+  let readStarted;
+  const firstRead = new Promise((resolve) => {
+    finishRead = resolve;
+  });
+  const started = new Promise((resolve) => {
+    readStarted = resolve;
+  });
+  const getEntry = f.library.get.bind(f.library);
+  let reads = 0;
+  f.library.get = (id) => {
+    if (++reads !== 1) return getEntry(id);
+    readStarted();
+    return firstRead;
+  };
+
+  let prompts = 0;
+  const pending = dialogFor(f, (_view, offer) => {
+    prompts++;
+    if (prompts === 1) assert.deepEqual(offer.gained, ["added"]);
+    else assert.deepEqual(offer.gained, ["added", "bee"]);
+    return promptChoice("update");
+  }).present();
+
+  await started;
+  f.session.events.push(itemEvent("load", f.b));
+  f.session.candidates.push({
+    ref: f.b,
+    item: skill("bee", "skills/bee"),
+  });
+  finishRead(await getEntry(f.original.id));
+
+  const result = await pending;
+  assert.equal(result.status, "updated");
+  assert.equal(prompts, 2);
+  const stored = readBelt((await getEntry(f.original.id)).text, "portable");
+  assert.equal(stored.ok, true);
+  assert.deepEqual(
+    stored.belt.items.map((item) => item.name),
+    ["base", "added", "bee"],
+  );
+});
+
+test("session changes during the submit-time library read refresh before saving", async () => {
+  const f = fixture();
+  let finishRead;
+  let readStarted;
+  const submitRead = new Promise((resolve) => {
+    finishRead = resolve;
+  });
+  const started = new Promise((resolve) => {
+    readStarted = resolve;
+  });
+  const getEntry = f.library.get.bind(f.library);
+  let reads = 0;
+  f.library.get = (id) => {
+    if (++reads !== 2) return getEntry(id);
+    readStarted();
+    return submitRead;
+  };
+
+  let prompts = 0;
+  const pending = dialogFor(f, (_view, offer) => {
+    prompts++;
+    if (prompts === 1) assert.deepEqual(offer.gained, ["added"]);
+    else assert.deepEqual(offer.gained, ["added", "bee"]);
+    return promptChoice("update");
+  }).present();
+
+  await started;
+  f.session.events.push(itemEvent("load", f.b));
+  f.session.candidates.push({
+    ref: f.b,
+    item: skill("bee", "skills/bee"),
+  });
+  finishRead(await getEntry(f.original.id));
+
+  const result = await pending;
+  assert.equal(result.status, "updated");
+  assert.equal(prompts, 2);
+  const stored = readBelt((await getEntry(f.original.id)).text, "portable");
+  assert.equal(stored.ok, true);
+  assert.deepEqual(
+    stored.belt.items.map((item) => item.name),
+    ["base", "added", "bee"],
+  );
 });
 
 function assertStatusOnly(view) {
@@ -226,6 +412,49 @@ for (const choice of ["update", "save-as-new"]) {
       assert.equal((await f.library.get(f.original.id)).text, f.original.text);
     });
   }
+}
+
+for (const status of ["no-gains", "missing-metadata"]) {
+  test(`failed write retries a ${status} result when the session changes during the library read`, async () => {
+    const f = fixture();
+    const currentSession = f.session;
+    const entered = deferred();
+    const release = deferred();
+    const get = f.library.get.bind(f.library);
+    let waitForFailedWriteRead = false;
+    let readsAfterFailedWrite = 0;
+    f.library.put = async () => {
+      f.session =
+        status === "no-gains"
+          ? { ...currentSession, events: [] }
+          : { ...currentSession, candidates: [] };
+      waitForFailedWriteRead = true;
+      return { status: "exists", entry: f.original };
+    };
+    f.library.get = async (id) => {
+      if (waitForFailedWriteRead && ++readsAfterFailedWrite === 1) {
+        waitForFailedWriteRead = false;
+        entered.resolve();
+        await release.promise;
+      }
+      return get(id);
+    };
+
+    let prompts = 0;
+    const pending = dialogFor(f, () => {
+      prompts++;
+      return prompts === 1
+        ? promptChoice("save-as-new", "sample-belt-copy")
+        : null;
+    }).present();
+    await entered.promise;
+    f.session = currentSession;
+    release.resolve();
+
+    const result = await pending;
+    assert.equal(result.status, "cancelled");
+    assert.equal(prompts, 2);
+  });
 }
 
 test("changed tool fingerprint with same name requires a fresh choice and updates refreshed content", async () => {

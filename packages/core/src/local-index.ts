@@ -2,7 +2,11 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { checkIndexEntry, type IndexEntry } from "./index-entry.ts";
-import { openLockFile } from "./lock-file.ts";
+import {
+  openLockFile,
+  retryWindowsFileOperation,
+  type LockFileOptions,
+} from "./lock-file.ts";
 
 export type IndexFile = {
   read(): Promise<string | undefined>;
@@ -397,7 +401,16 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
   };
 }
 
-export function nodeIndexFile(filename: string): IndexFile {
+export function nodeIndexFile(
+  filename: string,
+  lockOptions?: Pick<
+    LockFileOptions,
+    "platform" | "delay" | "delayMs" | "maxTransientAttempts"
+  > & { remove?: typeof rm },
+): IndexFile {
+  const removeFile = lockOptions?.remove ?? rm;
+  const retry = <T>(operation: () => Promise<T>) =>
+    retryWindowsFileOperation(operation, lockOptions);
   return {
     async withLock(operation) {
       const folder = path.dirname(filename);
@@ -408,7 +421,7 @@ export function nodeIndexFile(filename: string): IndexFile {
         await handle.close();
         return await operation();
       } finally {
-        await rm(lock, { force: true });
+        await retry(() => removeFile(lock, { force: true }));
       }
     },
     async read() {

@@ -35,6 +35,31 @@ function deferredStore() {
         values.set(JSON.stringify(key), { state: "skipped" });
       });
     },
+    setIfUnasked(key, tokens) {
+      const operation = deferred();
+      pending.push({
+        key: { ...key },
+        kind: "set-if-unasked",
+        tokens,
+        ...operation,
+      });
+      return operation.promise.then(() => {
+        const id = JSON.stringify(key);
+        if (values.has(id)) return false;
+        values.set(id, { state: "set", tokens });
+        return true;
+      });
+    },
+    skipIfUnasked(key) {
+      const operation = deferred();
+      pending.push({ key: { ...key }, kind: "skip-if-unasked", ...operation });
+      return operation.promise.then(() => {
+        const id = JSON.stringify(key);
+        if (values.has(id)) return false;
+        values.set(id, { state: "skipped" });
+        return true;
+      });
+    },
   };
 }
 
@@ -155,6 +180,19 @@ test("a write finishing after a pending open cannot replace the newly active pro
       return pendingWrite.promise.then(() => {
         values.set(JSON.stringify(key), { state: "set", tokens });
       });
+    },
+    async setIfUnasked(key, tokens) {
+      await pendingWrite.promise;
+      const id = JSON.stringify(key);
+      if (values.has(id)) return false;
+      values.set(id, { state: "set", tokens });
+      return true;
+    },
+    async skipIfUnasked(key) {
+      const id = JSON.stringify(key);
+      if (values.has(id)) return false;
+      values.set(id, { state: "skipped" });
+      return true;
     },
     async skip(key) {
       values.set(JSON.stringify(key), { state: "skipped" });

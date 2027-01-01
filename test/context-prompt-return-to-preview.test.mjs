@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { openContextSizes } from "../packages/core/src/context-size-setting.ts";
+import { createContextPromptFlow } from "../packages/picker/src/context-prompt-flow.ts";
 import { createContextPromptReturnToPreview } from "../packages/picker/src/context-prompt-return-to-preview.ts";
 
 function memoryFile() {
@@ -139,6 +140,66 @@ test("skipping resumes with the skipped status and preserves selection", async (
   assert.deepEqual(resumed.selectedItemIds, selectedItemIds);
   assert.deepEqual(resumed.state.saved, { state: "skipped" });
   assert.equal(resumed.state.chosen, null);
+});
+
+for (const action of ["save-context-size", "skip-context-size"]) {
+  test(`a stale identical ${action} succeeds and resumes the preview`, async () => {
+    const file = memoryFile();
+    const store = openContextSizes(file);
+    const coordinator = createContextPromptReturnToPreview(store);
+    const other = createContextPromptFlow(store);
+    const resumed = [];
+    await coordinator.suspend(request(), selectedItemIds, (value) =>
+      resumed.push(value),
+    );
+    await other.open(request());
+    const values =
+      action === "save-context-size" ? saveValues(64_000) : skipValues();
+    await other.handle(values);
+
+    const result = await coordinator.handle(values);
+    assert.equal(result.resumed, true);
+    assert.equal(result.state.problem, null);
+    assert.deepEqual(
+      result.state.saved,
+      action === "save-context-size"
+        ? { state: "set", tokens: 64_000 }
+        : { state: "skipped" },
+    );
+    assert.equal(resumed.length, 1);
+    assert.equal(file.writes, 1);
+  });
+}
+
+test("retry after a write lands but throws succeeds when the stored answer matches", async () => {
+  const file = memoryFile();
+  const replace = file.replace;
+  let throwAfterWrite = true;
+  file.replace = async (next) => {
+    await replace(next);
+    if (throwAfterWrite) {
+      throwAfterWrite = false;
+      throw new Error("synthetic post-write failure");
+    }
+  };
+  const coordinator = createContextPromptReturnToPreview(
+    openContextSizes(file),
+  );
+  const resumed = [];
+  await coordinator.suspend(request(), selectedItemIds, (value) =>
+    resumed.push(value),
+  );
+
+  const failed = await coordinator.handle(saveValues(64_000));
+  assert.equal(failed.resumed, false);
+  assert.match(failed.state.problem ?? "", /could not save/i);
+  assert.deepEqual(resumed, []);
+  const retried = await coordinator.handle(saveValues(64_000));
+  assert.equal(retried.resumed, true);
+  assert.equal(retried.state.problem, null);
+  assert.deepEqual(retried.state.saved, { state: "set", tokens: 64_000 });
+  assert.equal(resumed.length, 1);
+  assert.equal(file.writes, 1);
 });
 
 test("latest report is used while editing; changed model abandons the old preview", async () => {

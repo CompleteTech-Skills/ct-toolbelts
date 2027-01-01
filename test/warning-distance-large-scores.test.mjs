@@ -24,19 +24,20 @@ function checkDistance(
   assert.equal(warning.confirm, confirm);
 
   for (const text of [renderNodes([section]), spokenText]) {
-    assert.deepEqual(text.match(/\d+(?:\.\d+)?/g), [
-      shown,
-      limit,
-      drop,
-      target,
-      limit,
-    ]);
+    const expectedNumbers = [shown];
     if (shown === limit) {
+      expectedNumbers.push(limit);
       assert.ok(text.includes(`${level} limit just reached: ${limit}.`), text);
     } else {
+      expectedNumbers.push(shown, limit);
       assert.doesNotMatch(text, /just reached/i);
-      assert.ok(text.includes(`${level} limit exceeded: ${limit}.`), text);
+      assert.ok(
+        text.includes(`${level} level at ${shown}; limit ${limit}.`),
+        text,
+      );
     }
+    expectedNumbers.push(drop, target, limit);
+    assert.deepEqual(text.match(/\d+(?:\.\d+)?/g), expectedNumbers);
     assert.ok(
       text.includes(`fall by ${drop} to ${target} to enter ${lower}.`),
       text,

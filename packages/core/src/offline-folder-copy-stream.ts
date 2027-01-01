@@ -86,6 +86,7 @@ export async function* streamOfflineSkillFolderFiles(
     if (files.length === 0) continue;
 
     const cached = await cachedPin(pinned, cacheRoot, readSnapshotOnMiss);
+    const fileSet = cached ? new Set(cached.files) : undefined;
     for (let start = 0; start < files.length; start += batchSize) {
       const batch: OfflineFolderFileResult[] = [];
       const end = Math.min(start + batchSize, files.length);
@@ -100,7 +101,7 @@ export async function* streamOfflineSkillFolderFiles(
             path,
             status: "missing-pin",
           });
-        } else if (!cached.files.includes(path)) {
+        } else if (!fileSet!.has(path)) {
           batch.push({
             requestIndex,
             fileIndex,

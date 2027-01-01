@@ -127,6 +127,20 @@ export function readReminderAnswer(
   }
 
   const answer = submittedAnswer[0];
-  if (answer === "not-now" || answer === "never") return answer;
-  return null;
+  if (answer !== "not-now" && answer !== "never") return null;
+
+  if (Object.hasOwn(values, "action")) {
+    const submittedAction = values.action;
+    const expectedAction =
+      answer === "not-now" ? "reminder-not-now" : "reminder-never";
+    if (
+      !Array.isArray(submittedAction) ||
+      submittedAction.length !== 1 ||
+      submittedAction[0] !== expectedAction
+    ) {
+      return null;
+    }
+  }
+
+  return answer;
 }

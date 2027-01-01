@@ -22,6 +22,16 @@ function memoryStore() {
       async skip(key) {
         values.set(id(key), "skipped");
       },
+      async setIfUnasked(key, tokens) {
+        if (values.has(id(key))) return false;
+        values.set(id(key), tokens);
+        return true;
+      },
+      async skipIfUnasked(key) {
+        if (values.has(id(key))) return false;
+        values.set(id(key), "skipped");
+        return true;
+      },
     },
   };
 }
@@ -129,3 +139,60 @@ test("returns to interrupted pair questions with drafts and rechecks current ans
   assert.deepEqual(returnedPi.currentPair, refreshed.currentPair);
   assert.equal(values.size, 1);
 });
+
+for (const action of ["save-context-size", "skip-context-size"]) {
+  test(`retrying a refused ${action} preserves the other picker's answer`, async () => {
+    const { store, values } = memoryStore();
+    const stale = createContextPromptModelReturn(store);
+    const winner = createContextPromptModelReturn(store);
+    const prompt = request("codex", "shared-model");
+    const { key } = prompt;
+    const pair = { agent: [key.agent], model: [key.model] };
+    const saved = { state: "set", tokens: 48_000 };
+    const saving = action === "save-context-size";
+    const submission = {
+      ...pair,
+      action: [action],
+      ...(saving ? { tokens: ["32000"] } : {}),
+    };
+    const refusal = saving
+      ? "Already saved as 48000 tokens; 32000 tokens was not saved."
+      : "Already saved as 48000 tokens; your skip was not applied.";
+
+    await stale.open(prompt);
+    await winner.open(prompt);
+    const accepted = await winner.handle({
+      ...pair,
+      action: ["save-context-size"],
+      tokens: ["48000"],
+    });
+    assert.equal(accepted.problem, null);
+    assert.deepEqual(accepted.saved, saved);
+
+    const refused = await stale.handle(submission);
+    assert.equal(refused.problem, refusal);
+    assert.equal(refused.view.announcement, refusal);
+    assert.deepEqual(refused.saved, saved);
+    assert.equal(refused.freeSpaceLabel, "Free space: 48000 tokens (estimate)");
+    if (saving) assert.match(renderNodes(refused.view.body), /value="32000"/);
+    assert.match(renderNodes(refused.view.body), /cancel-context-size/);
+    assert.deepEqual(await store.get(key), saved);
+    assert.equal(values.size, 1);
+
+    const cancelled = await stale.handle({
+      ...pair,
+      action: ["cancel-context-size"],
+      editId: [refused.view.editId],
+    });
+    assert.equal(cancelled.problem, null);
+    assert.equal(cancelled.shouldPrompt, false);
+    assert.equal(cancelled.view, null);
+    assert.deepEqual(cancelled.saved, saved);
+
+    const reopened = await stale.open(prompt);
+    assert.equal(reopened.problem, null);
+    assert.equal(reopened.view, null);
+    assert.equal(reopened.draft, "");
+    assert.deepEqual(reopened.saved, saved);
+  });
+}
