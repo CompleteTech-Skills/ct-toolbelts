@@ -115,9 +115,7 @@ type ScoreIndexResult = {
   hiddenBest: HiddenCandidate[];
 };
 
-type ParsedQuery = {
-  queryWords: QueryWord[];
-  hasText: boolean;
+type ParsedFilters = {
   kindFilter: IndexFilters["kind"];
   categoryFilter: IndexFilters["category"];
   taskFilterWords: QueryWord[];
@@ -126,6 +124,35 @@ type ParsedQuery = {
   hasCategoryFilter: boolean;
   hasTaskFilter: boolean;
   hasUseCaseFilter: boolean;
+};
+
+type ParsedQuery = ParsedFilters & {
+  queryWords: QueryWord[];
+  hasText: boolean;
+};
+
+type LexicalFields = {
+  names: readonly string[];
+  taskTexts: readonly string[];
+  useCases: readonly string[];
+  categories: readonly string[];
+  tags: readonly string[];
+  descriptions: readonly string[];
+  tokenCache: Map<string, { normalized: string; stems: Set<string> }>;
+};
+
+type TermCoverageCandidate = {
+  id: string;
+  distinctWords: number;
+  weightSum: number;
+  matched: FieldMatch[];
+};
+
+type TermCoverageState = {
+  term: string;
+  queryWords: QueryWord[];
+  bestVisible: TermCoverageCandidate | undefined;
+  bestHidden: TermCoverageCandidate | undefined;
 };
 
 const MAX_LINE_LENGTH = 160;
@@ -241,40 +268,132 @@ function toDisplayedQueryWords(text: string | undefined): string[] {
   return result;
 }
 
+function isBetterCoverageCandidate(
+  distinctWords: number,
+  weightSum: number,
+  id: string,
+  current: TermCoverageCandidate | undefined,
+): boolean {
+  if (current === undefined) return true;
+  return (
+    compareRankedValues(
+      distinctWords,
+      weightSum,
+      id,
+      current.distinctWords,
+      current.weightSum,
+      current.id,
+    ) < 0
+  );
+}
+
 /** Explain which distinct query terms have lexical evidence in the shortlist. */
 export function queryTermCoverage(
   entries: readonly IndexEntry[],
   query: IndexQuery,
 ): QueryTermCoverage[] {
   const terms = toDisplayedQueryWords(query.text);
-  return terms.map((term) => {
-    const allMatches = searchIndex(entries, { text: term, limit: 1 });
-    const filteredMatches = searchIndex(entries, {
-      text: term,
-      filters: query.filters,
-      limit: 1,
-    });
-    if (filteredMatches.total > 0) {
-      const visibleId = filteredMatches.hits[0].id;
-      const textMatch = scoreIndexEntries(
-        entries,
-        parseQuery({ text: term }),
-        true,
-      ).visible.find((item) => item.entry.id === visibleId);
+  if (terms.length === 0) return [];
+
+  const filters = parseFilters(query.filters);
+  const states: TermCoverageState[] = terms.map((term) => ({
+    term,
+    queryWords: toQueryWords(term),
+    bestVisible: undefined,
+    bestHidden: undefined,
+  }));
+
+  for (const entry of entries) {
+    let isVisible =
+      (!filters.hasKindFilter || entry.kind.value === filters.kindFilter) &&
+      (!filters.hasCategoryFilter ||
+        entry.category?.value === filters.categoryFilter);
+
+    const allTermsVisible = states.every(
+      (state) => state.bestVisible !== undefined,
+    );
+    if (!isVisible && allTermsVisible) continue;
+
+    const taskTexts = entry.tasks?.value.map(taskText) ?? [];
+    const useCases = entry.useCases?.value ?? [];
+    if (isVisible) {
+      isVisible =
+        (!filters.hasTaskFilter ||
+          taskTexts.some((text) =>
+            valueMatchesAllWords(text, filters.taskFilterWords),
+          )) &&
+        (!filters.hasUseCaseFilter ||
+          useCases.some((text) =>
+            valueMatchesAllWords(text, filters.useCaseFilterWords),
+          ));
+    }
+    if (!isVisible && allTermsVisible) continue;
+
+    const fields = buildLexicalFields(entry, taskTexts, useCases);
+
+    for (const state of states) {
+      if (!isVisible && state.bestVisible !== undefined) continue;
+
+      const matched: FieldMatch[] = [];
+      const seenMatches = new Set<string>();
+      const { distinctWords, weightSum } = scoreLexicalWords(
+        fields,
+        state.queryWords,
+        matched,
+        seenMatches,
+      );
+      if (distinctWords === 0) continue;
+
+      if (isVisible) {
+        if (
+          isBetterCoverageCandidate(
+            distinctWords,
+            weightSum,
+            entry.id,
+            state.bestVisible,
+          )
+        ) {
+          state.bestVisible = {
+            id: entry.id,
+            distinctWords,
+            weightSum,
+            matched,
+          };
+        }
+      } else if (
+        isBetterCoverageCandidate(
+          distinctWords,
+          weightSum,
+          entry.id,
+          state.bestHidden,
+        )
+      ) {
+        state.bestHidden = {
+          id: entry.id,
+          distinctWords,
+          weightSum,
+          matched,
+        };
+      }
+    }
+  }
+
+  return states.map((state) => {
+    if (state.bestVisible !== undefined) {
       return {
-        term,
+        term: state.term,
         status: "visible",
-        matched: textMatch?.matched ?? [],
+        matched: state.bestVisible.matched,
       };
     }
-    if (allMatches.total > 0 || allMatches.hidden.total > 0) {
+    if (state.bestHidden !== undefined) {
       return {
-        term,
+        term: state.term,
         status: "filtered",
-        matched: allMatches.hits[0]?.matched ?? [],
+        matched: state.bestHidden.matched,
       };
     }
-    return { term, status: "unmatched", matched: [] };
+    return { term: state.term, status: "unmatched", matched: [] };
   });
 }
 
@@ -565,6 +684,25 @@ function addMatch(
   matched.push({ field, word });
 }
 
+function parseFilters(filters: IndexFilters | undefined): ParsedFilters {
+  const active = filters ?? {};
+  const kindFilter = active.kind;
+  const categoryFilter = active.category;
+  const taskFilterWords = toQueryWords(active.task);
+  const useCaseFilterWords = toQueryWords(active.useCase);
+
+  return {
+    kindFilter,
+    categoryFilter,
+    taskFilterWords,
+    useCaseFilterWords,
+    hasKindFilter: kindFilter !== undefined,
+    hasCategoryFilter: categoryFilter !== undefined,
+    hasTaskFilter: taskFilterWords.length > 0,
+    hasUseCaseFilter: useCaseFilterWords.length > 0,
+  };
+}
+
 function parseQuery(query: IndexQuery): ParsedQuery {
   if (query === null || typeof query !== "object" || Array.isArray(query)) {
     throw new TypeError("query must be an object");
@@ -572,19 +710,12 @@ function parseQuery(query: IndexQuery): ParsedQuery {
 
   const queryWords = toQueryWords(query.text);
   const hasText = queryWords.length > 0;
-
-  const filters = query.filters ?? {};
-  const kindFilter = filters.kind;
-  const categoryFilter = filters.category;
-  const taskFilterWords = toQueryWords(filters.task);
-  const useCaseFilterWords = toQueryWords(filters.useCase);
-
-  const hasKindFilter = kindFilter !== undefined;
-  const hasCategoryFilter = categoryFilter !== undefined;
-  const hasTaskFilter = taskFilterWords.length > 0;
-  const hasUseCaseFilter = useCaseFilterWords.length > 0;
+  const parsedFilters = parseFilters(query.filters);
   const hasFilters =
-    hasKindFilter || hasCategoryFilter || hasTaskFilter || hasUseCaseFilter;
+    parsedFilters.hasKindFilter ||
+    parsedFilters.hasCategoryFilter ||
+    parsedFilters.hasTaskFilter ||
+    parsedFilters.hasUseCaseFilter;
 
   if (!hasText && !hasFilters) {
     throw new TypeError("query must include text or at least one filter");
@@ -593,15 +724,115 @@ function parseQuery(query: IndexQuery): ParsedQuery {
   return {
     queryWords,
     hasText,
-    kindFilter,
-    categoryFilter,
-    taskFilterWords,
-    useCaseFilterWords,
-    hasKindFilter,
-    hasCategoryFilter,
-    hasTaskFilter,
-    hasUseCaseFilter,
+    ...parsedFilters,
   };
+}
+
+function buildLexicalFields(
+  entry: IndexEntry,
+  taskTexts: readonly string[],
+  useCases: readonly string[],
+): LexicalFields {
+  const categories: string[] = [];
+  if (entry.category !== undefined) categories.push(entry.category.value);
+  if (entry.sourceCategories !== undefined) {
+    categories.push(...entry.sourceCategories);
+  }
+  return {
+    names: [entry.name],
+    taskTexts,
+    useCases,
+    categories,
+    tags: entry.sourceTags ?? [],
+    descriptions: entry.description !== undefined ? [entry.description] : [],
+    tokenCache: new Map(),
+  };
+}
+
+function scoreLexicalWords(
+  fields: LexicalFields,
+  queryWords: readonly QueryWord[],
+  matched: FieldMatch[],
+  seenMatches: Set<string>,
+  wordContributions?: WordContribution[],
+): { distinctWords: number; weightSum: number } {
+  let distinctWords = 0;
+  let weightSum = 0;
+
+  for (const word of queryWords) {
+    let bestWeight = 0;
+    let bestField: WordContribution["field"] | undefined;
+
+    if (listMatchesWord(fields.names, word, fields.tokenCache)) {
+      addMatch(matched, seenMatches, "name", word.raw);
+      if (FIELD_WEIGHTS.name > bestWeight) {
+        bestWeight = FIELD_WEIGHTS.name;
+        bestField = "name";
+      }
+    }
+    if (
+      fields.taskTexts.length > 0 &&
+      listMatchesWord(fields.taskTexts, word, fields.tokenCache)
+    ) {
+      addMatch(matched, seenMatches, "task", word.raw);
+      if (FIELD_WEIGHTS.task > bestWeight) {
+        bestWeight = FIELD_WEIGHTS.task;
+        bestField = "task";
+      }
+    }
+    if (
+      fields.useCases.length > 0 &&
+      listMatchesWord(fields.useCases, word, fields.tokenCache)
+    ) {
+      addMatch(matched, seenMatches, "useCase", word.raw);
+      if (FIELD_WEIGHTS.useCase > bestWeight) {
+        bestWeight = FIELD_WEIGHTS.useCase;
+        bestField = "useCase";
+      }
+    }
+    if (
+      fields.categories.length > 0 &&
+      listMatchesWord(fields.categories, word, fields.tokenCache)
+    ) {
+      addMatch(matched, seenMatches, "category", word.raw);
+      if (FIELD_WEIGHTS.category > bestWeight) {
+        bestWeight = FIELD_WEIGHTS.category;
+        bestField = "category";
+      }
+    }
+    if (
+      fields.tags.length > 0 &&
+      listMatchesWord(fields.tags, word, fields.tokenCache)
+    ) {
+      addMatch(matched, seenMatches, "tag", word.raw);
+      if (FIELD_WEIGHTS.tag > bestWeight) {
+        bestWeight = FIELD_WEIGHTS.tag;
+        bestField = "tag";
+      }
+    }
+    if (
+      fields.descriptions.length > 0 &&
+      listMatchesWord(fields.descriptions, word, fields.tokenCache)
+    ) {
+      addMatch(matched, seenMatches, "description", word.raw);
+      if (FIELD_WEIGHTS.description > bestWeight) {
+        bestWeight = FIELD_WEIGHTS.description;
+        bestField = "description";
+      }
+    }
+
+    if (bestWeight > 0 && bestField !== undefined) {
+      distinctWords += 1;
+      weightSum += bestWeight;
+      wordContributions?.push({
+        word: word.raw,
+        field: bestField,
+        weight: bestWeight,
+      });
+    }
+  }
+
+  return { distinctWords, weightSum };
 }
 
 function scoreIndexEntries(
@@ -723,90 +954,15 @@ function scoreIndexEntries(
       continue;
     }
 
-    const tokenCache = new Map<
-      string,
-      { normalized: string; stems: Set<string> }
-    >();
-    const categories: string[] = [];
-    if (entry.category !== undefined) categories.push(entry.category.value);
-    if (entry.sourceCategories !== undefined) {
-      categories.push(...entry.sourceCategories);
-    }
-    const tags = entry.sourceTags ?? [];
-    const descriptions =
-      entry.description !== undefined ? [entry.description] : [];
-    const names = [entry.name];
-
-    let distinctWords = 0;
-    let weightSum = 0;
+    const fields = buildLexicalFields(entry, taskTexts, useCases);
     const wordContributions: WordContribution[] = [];
-
-    for (const word of parsed.queryWords) {
-      let bestWeight = 0;
-      let bestField: WordContribution["field"] | undefined;
-
-      if (listMatchesWord(names, word, tokenCache)) {
-        addMatch(matched, seenMatches, "name", word.raw);
-        if (FIELD_WEIGHTS.name > bestWeight) {
-          bestWeight = FIELD_WEIGHTS.name;
-          bestField = "name";
-        }
-      }
-      if (
-        taskTexts.length > 0 &&
-        listMatchesWord(taskTexts, word, tokenCache)
-      ) {
-        addMatch(matched, seenMatches, "task", word.raw);
-        if (FIELD_WEIGHTS.task > bestWeight) {
-          bestWeight = FIELD_WEIGHTS.task;
-          bestField = "task";
-        }
-      }
-      if (useCases.length > 0 && listMatchesWord(useCases, word, tokenCache)) {
-        addMatch(matched, seenMatches, "useCase", word.raw);
-        if (FIELD_WEIGHTS.useCase > bestWeight) {
-          bestWeight = FIELD_WEIGHTS.useCase;
-          bestField = "useCase";
-        }
-      }
-      if (
-        categories.length > 0 &&
-        listMatchesWord(categories, word, tokenCache)
-      ) {
-        addMatch(matched, seenMatches, "category", word.raw);
-        if (FIELD_WEIGHTS.category > bestWeight) {
-          bestWeight = FIELD_WEIGHTS.category;
-          bestField = "category";
-        }
-      }
-      if (tags.length > 0 && listMatchesWord(tags, word, tokenCache)) {
-        addMatch(matched, seenMatches, "tag", word.raw);
-        if (FIELD_WEIGHTS.tag > bestWeight) {
-          bestWeight = FIELD_WEIGHTS.tag;
-          bestField = "tag";
-        }
-      }
-      if (
-        descriptions.length > 0 &&
-        listMatchesWord(descriptions, word, tokenCache)
-      ) {
-        addMatch(matched, seenMatches, "description", word.raw);
-        if (FIELD_WEIGHTS.description > bestWeight) {
-          bestWeight = FIELD_WEIGHTS.description;
-          bestField = "description";
-        }
-      }
-
-      if (bestWeight > 0 && bestField !== undefined) {
-        distinctWords += 1;
-        weightSum += bestWeight;
-        wordContributions.push({
-          word: word.raw,
-          field: bestField,
-          weight: bestWeight,
-        });
-      }
-    }
+    const { distinctWords, weightSum } = scoreLexicalWords(
+      fields,
+      parsed.queryWords,
+      matched,
+      seenMatches,
+      wordContributions,
+    );
 
     if (distinctWords === 0) continue;
 
