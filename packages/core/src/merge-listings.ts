@@ -24,6 +24,49 @@ function key(...parts: string[]): string {
   return JSON.stringify(parts);
 }
 
+type PathNode = {
+  index?: number;
+  children?: Map<string, PathNode>;
+};
+
+function indexPath(root: PathNode, path: string, index: number): void {
+  let node = root;
+  if (path !== ".") {
+    for (const segment of path.split("/").reverse()) {
+      node.children ??= new Map();
+      let child = node.children.get(segment);
+      if (!child) {
+        child = {};
+        node.children.set(segment, child);
+      }
+      node = child;
+    }
+  }
+  // Rule 1 already joined all listings at this path.
+  node.index = index;
+}
+
+function uniquePathMatch(root: PathNode, ref: string): number | undefined {
+  if (!ref) return undefined;
+  // The whole ref could be a branch for a skill at the repository root.
+  let match = root.index;
+  let node = root;
+  let end = ref.length;
+  while (end > 0 && node.children) {
+    const slash = ref.lastIndexOf("/", end - 1);
+    if (slash < 0) break; // Leave at least one segment for the branch.
+    const child = node.children.get(ref.slice(slash + 1, end));
+    if (!child) break;
+    if (child.index !== undefined) {
+      if (match !== undefined) return undefined; // Ambiguous boundary.
+      match = child.index;
+    }
+    node = child;
+    end = slash;
+  }
+  return match;
+}
+
 function listingFields(item: MergeableListing): (string | null)[] {
   return [
     item.source,
@@ -193,52 +236,35 @@ export function mergeListings<L extends MergeableListing>(
     ),
   );
 
-  // Rule 2: a pathless ref can identify the longest known path suffix.
-  // Rule 1 already joined every listing at a path, so one index per name suffices.
-  const byRepoPathName = new Map<string, number>();
-  for (let index = 0; index < listings.length; index += 1) {
-    const item = listings[index]!;
-    if (item.repo === undefined || item.path === undefined) continue;
-    byRepoPathName.set(
-      key(item.repo.toLowerCase(), item.path, item.name),
-      index,
-    );
-  }
-  const refBuckets = groupBy(
+  // Rule 2: match a ref only when one known path fits its branch boundary.
+  const byRepoName = groupBy(
     listings.map((_, index) => index),
     (index) => {
       const item = listings[index]!;
       return item.repo !== undefined &&
-        item.path === undefined &&
-        item.refAndPath !== undefined
-        ? key(item.repo.toLowerCase(), item.refAndPath, item.name)
+        (item.path !== undefined || item.refAndPath !== undefined)
+        ? key(item.repo.toLowerCase(), item.name)
         : undefined;
     },
   );
-  joinBuckets(refBuckets);
-  for (const [refKey, bucket] of refBuckets) {
-    const [repo, ref, name] = JSON.parse(refKey) as [string, string, string];
-    const refParts = ref.split("/");
-    const suffixMatches = new Set<number>();
-    // Trying every branch prefix exposes ambiguous branch/path boundaries.
-    for (let start = 1; start < refParts.length; start += 1) {
-      const path = refParts.slice(start).join("/");
-      const suffixMatch = byRepoPathName.get(key(repo, path, name));
-      if (suffixMatch !== undefined) suffixMatches.add(suffixMatch);
+  for (const indices of byRepoName.values()) {
+    const refBuckets = groupBy(indices, (index) => {
+      const item = listings[index]!;
+      return item.path === undefined ? item.refAndPath : undefined;
+    });
+    if (refBuckets.size === 0) continue;
+    joinBuckets(refBuckets);
+
+    // Index final segments first so a missing segment rules out longer paths.
+    const root: PathNode = {};
+    for (const index of indices) {
+      const path = listings[index]!.path;
+      if (path !== undefined) indexPath(root, path, index);
     }
-    // A whole ref can also be a branch name for a root skill. If a
-    // non-root suffix matches as well, the branch/path boundary is unknown.
-    const rootMatch = ref
-      ? byRepoPathName.get(key(repo, ".", name))
-      : undefined;
-    if (
-      rootMatch !== undefined &&
-      suffixMatches.size > 0 &&
-      [...suffixMatches].some((suffixMatch) => rootMatch !== suffixMatch)
-    )
-      continue;
-    const match = suffixMatches.size === 1 ? [...suffixMatches][0] : rootMatch;
-    if (match !== undefined) join(bucket[0]!, match);
+    for (const [ref, bucket] of refBuckets) {
+      const match = uniquePathMatch(root, ref);
+      if (match !== undefined) join(bucket[0]!, match);
+    }
   }
 
   // Rule 3: listings lacking both path forms can join one uniquely named group.
