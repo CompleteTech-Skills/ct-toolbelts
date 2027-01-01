@@ -40,23 +40,97 @@ export type FirstWarningTimingResult = {
   }>;
 };
 
-function firstCrossing(
+type ThresholdGroup = {
+  threshold: number;
+  indices: number[];
+};
+
+function groupThresholdsAscending(
+  thresholds: readonly number[],
+): ThresholdGroup[] {
+  const byThreshold = new Map<number, number[]>();
+  for (let index = 0; index < thresholds.length; index += 1) {
+    const threshold = thresholds[index];
+    const indices = byThreshold.get(threshold);
+    if (indices) {
+      indices.push(index);
+    } else {
+      byThreshold.set(threshold, [index]);
+    }
+  }
+  return [...byThreshold.entries()]
+    .map(([threshold, indices]) => ({ threshold, indices }))
+    .sort((left, right) => left.threshold - right.threshold);
+}
+
+function unresolvedResult(
+  incompleteAtStep: number | null,
+): WarningPrefixResult {
+  return incompleteAtStep === null
+    ? { status: "never-reached", firstStep: null }
+    : { status: "incomplete-prefix", firstStep: null, incompleteAtStep };
+}
+
+function firstCrossings(
   tokens: readonly number[],
   scoreSettings: FirstWarningTimingInput["score"],
-  threshold: number,
-): WarningPrefixResult {
+  sortedThresholds: readonly ThresholdGroup[],
+  incompleteAtStep: number | null,
+  thresholdCount: number,
+): WarningPrefixResult[] {
+  const results = new Array<WarningPrefixResult>(thresholdCount);
+  if (sortedThresholds.length === 0) {
+    return results;
+  }
+
+  let nextThresholdIndex = 0;
   const items: LoadScoreInput["items"][number][] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     items.push({ kind: "tool", tokens: tokens[index], loaded: true });
     const score = calculateLoadScore({ ...scoreSettings, items });
     if (score.display === "unknown") {
-      return { status: "unavailable-capacity", firstStep: null };
+      for (
+        let groupIndex = nextThresholdIndex;
+        groupIndex < sortedThresholds.length;
+        groupIndex += 1
+      ) {
+        for (const originalIndex of sortedThresholds[groupIndex].indices) {
+          results[originalIndex] = {
+            status: "unavailable-capacity",
+            firstStep: null,
+          };
+        }
+      }
+      return results;
     }
-    if (Number(score.display) >= threshold) {
-      return { status: "reached", firstStep: index + 1 };
+
+    const displayed = Number(score.display);
+    while (
+      nextThresholdIndex < sortedThresholds.length &&
+      displayed >= sortedThresholds[nextThresholdIndex].threshold
+    ) {
+      const firstStep = index + 1;
+      for (const originalIndex of sortedThresholds[nextThresholdIndex]
+        .indices) {
+        results[originalIndex] = { status: "reached", firstStep };
+      }
+      nextThresholdIndex += 1;
+    }
+    if (nextThresholdIndex === sortedThresholds.length) {
+      break;
     }
   }
-  return { status: "never-reached", firstStep: null };
+
+  for (
+    let groupIndex = nextThresholdIndex;
+    groupIndex < sortedThresholds.length;
+    groupIndex += 1
+  ) {
+    for (const originalIndex of sortedThresholds[groupIndex].indices) {
+      results[originalIndex] = unresolvedResult(incompleteAtStep);
+    }
+  }
+  return results;
 }
 
 function timingOf(
@@ -117,32 +191,27 @@ export function compareFirstWarningTiming(
     measuredTokens.push(item.measuredTokens);
   }
 
-  const thresholdResults = thresholds.map((threshold) => {
-    const estimate = firstCrossing(estimateTokens, input.score, threshold);
-    const measured =
-      incompleteAtStep === null
-        ? firstCrossing(measuredTokens, input.score, threshold)
-        : (() => {
-            const reached = firstCrossing(
-              measuredTokens,
-              input.score,
-              threshold,
-            );
-            return reached.status === "reached"
-              ? reached
-              : {
-                  status: "incomplete-prefix" as const,
-                  firstStep: null,
-                  incompleteAtStep,
-                };
-          })();
-    return {
-      threshold,
-      estimate,
-      measured,
-      timing: timingOf(estimate, measured),
-    };
-  });
+  const sortedThresholds = groupThresholdsAscending(thresholds);
+  const estimateResults = firstCrossings(
+    estimateTokens,
+    input.score,
+    sortedThresholds,
+    null,
+    thresholds.length,
+  );
+  const measuredResults = firstCrossings(
+    measuredTokens,
+    input.score,
+    sortedThresholds,
+    incompleteAtStep,
+    thresholds.length,
+  );
+  const thresholdResults = thresholds.map((threshold, index) => ({
+    threshold,
+    estimate: estimateResults[index],
+    measured: measuredResults[index],
+    timing: timingOf(estimateResults[index], measuredResults[index]),
+  }));
 
   return { pairing, thresholds: thresholdResults };
 }
