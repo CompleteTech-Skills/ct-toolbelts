@@ -50,59 +50,265 @@ function compareFieldArrays(
   return 0;
 }
 
-// Sort preserved data by its contents, rather than property insertion order.
-function dataKey(value: unknown, ancestors = new Set<object>()): string {
-  if (value === null) return "null";
-  if (typeof value === "function" || typeof value === "symbol")
-    throw new TypeError("Unsupported preserved listing data");
-  if (typeof value !== "object")
-    return JSON.stringify([
-      typeof value,
-      Object.is(value, -0) ? "-0" : String(value),
-    ]);
-  if (ancestors.has(value)) throw new TypeError("Circular listing data");
-  const prototype = Object.getPrototypeOf(value) as unknown;
-  const names = Reflect.ownKeys(value);
-  if (names.some((name) => typeof name !== "string"))
-    throw new TypeError("Unsupported preserved listing data");
-  if (prototype === Date.prototype) {
-    if (names.length !== 0) throw new TypeError("Unsupported Date properties");
-    return JSON.stringify(["date", String(Date.prototype.getTime.call(value))]);
+type PrimitiveDataKind =
+  "bigint" | "boolean" | "date" | "null" | "number" | "string" | "undefined";
+
+type DataNode =
+  | { kind: PrimitiveDataKind; value: string }
+  | { kind: "array"; items: DataNode[] }
+  | { kind: "null-prototype object" | "object"; entries: [string, DataNode][] };
+
+type NormalizeFrame =
+  | { type: "visit"; value: unknown; assign: (node: DataNode) => void }
+  | { type: "finalize"; source: object; node: DataNode };
+
+type CompareFrame =
+  | { type: "node"; left: DataNode; right: DataNode }
+  | {
+      type: "entry";
+      leftKey: string;
+      rightKey: string;
+      leftValue: DataNode;
+      rightValue: DataNode;
+    }
+  | { type: "length"; diff: number }
+  | { type: "equal"; left: DataNode; right: DataNode };
+
+const DATA_KIND_ORDER: Record<DataNode["kind"], number> = {
+  array: 0,
+  bigint: 1,
+  boolean: 2,
+  date: 3,
+  "null-prototype object": 4,
+  number: 5,
+  object: 6,
+  string: 7,
+  undefined: 8,
+  null: 9,
+};
+
+// Normalize preserved data into a reusable structure without nested JSON escaping.
+function normalizeData(root: unknown, cache: Map<object, DataNode>): DataNode {
+  let result: DataNode | undefined;
+  const ancestors = new Set<object>();
+  const stack: NormalizeFrame[] = [
+    {
+      type: "visit",
+      value: root,
+      assign(node) {
+        result = node;
+      },
+    },
+  ];
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    if (frame.type === "finalize") {
+      ancestors.delete(frame.source);
+      cache.set(frame.source, frame.node);
+      continue;
+    }
+    const { value, assign } = frame;
+    if (value === null) {
+      assign({ kind: "null", value: "null" });
+      continue;
+    }
+    if (typeof value === "function" || typeof value === "symbol")
+      throw new TypeError("Unsupported preserved listing data");
+    if (typeof value !== "object") {
+      assign({
+        kind: typeof value as PrimitiveDataKind,
+        value: Object.is(value, -0) ? "-0" : String(value),
+      });
+      continue;
+    }
+    if (ancestors.has(value)) throw new TypeError("Circular listing data");
+    const cached = cache.get(value);
+    if (cached !== undefined) {
+      assign(cached);
+      continue;
+    }
+    const prototype = Object.getPrototypeOf(value) as unknown;
+    const names = Reflect.ownKeys(value);
+    if (names.some((name) => typeof name !== "string"))
+      throw new TypeError("Unsupported preserved listing data");
+    if (prototype === Date.prototype) {
+      if (names.length !== 0)
+        throw new TypeError("Unsupported Date properties");
+      const node: DataNode = {
+        kind: "date",
+        value: String(Date.prototype.getTime.call(value)),
+      };
+      cache.set(value, node);
+      assign(node);
+      continue;
+    }
+    const array = Array.isArray(value);
+    if (
+      (array && prototype !== Array.prototype) ||
+      (!array && prototype !== Object.prototype && prototype !== null)
+    )
+      throw new TypeError("Unsupported preserved listing data");
+    const keys = names as string[];
+    if (array && (keys.length !== value.length + 1 || !keys.includes("length")))
+      throw new TypeError("Unsupported array properties or holes");
+    const properties = keys.filter((name) => !(array && name === "length"));
+    if (array && properties.some((name, index) => name !== String(index)))
+      throw new TypeError("Unsupported array properties or holes");
+    const childValues = new Map<string, unknown>();
+    for (const name of properties) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, name)!;
+      if (!descriptor.enumerable || !("value" in descriptor))
+        throw new TypeError("Unsupported preserved listing property");
+      childValues.set(name, descriptor.value);
+    }
+    ancestors.add(value);
+    if (array) {
+      const items = new Array<DataNode>(value.length);
+      const node: DataNode = { kind: "array", items };
+      assign(node);
+      stack.push({ type: "finalize", source: value, node });
+      for (let index = value.length - 1; index >= 0; index -= 1) {
+        const slot = index;
+        stack.push({
+          type: "visit",
+          value: childValues.get(String(slot)),
+          assign(child) {
+            items[slot] = child;
+          },
+        });
+      }
+    } else {
+      properties.sort(compare);
+      const entries = new Array<[string, DataNode]>(properties.length);
+      const node: DataNode = {
+        kind: prototype === null ? "null-prototype object" : "object",
+        entries,
+      };
+      assign(node);
+      stack.push({ type: "finalize", source: value, node });
+      for (let index = properties.length - 1; index >= 0; index -= 1) {
+        const slot = index;
+        const name = properties[slot]!;
+        stack.push({
+          type: "visit",
+          value: childValues.get(name),
+          assign(child) {
+            entries[slot] = [name, child];
+          },
+        });
+      }
+    }
   }
-  const array = Array.isArray(value);
-  if (
-    (array && prototype !== Array.prototype) ||
-    (!array && prototype !== Object.prototype && prototype !== null)
-  )
-    throw new TypeError("Unsupported preserved listing data");
-  const keys = names as string[];
-  if (array && (keys.length !== value.length + 1 || !keys.includes("length")))
-    throw new TypeError("Unsupported array properties or holes");
-  const properties = keys.filter((name) => !(array && name === "length"));
-  if (array && properties.some((name, index) => name !== String(index)))
-    throw new TypeError("Unsupported array properties or holes");
-  for (const name of properties) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, name)!;
-    if (!descriptor.enumerable || !("value" in descriptor))
-      throw new TypeError("Unsupported preserved listing property");
+  return result!;
+}
+
+function recordEqual(
+  knownEqual: Map<DataNode, Set<DataNode>>,
+  left: DataNode,
+  right: DataNode,
+): void {
+  let seen = knownEqual.get(left);
+  if (seen === undefined) {
+    seen = new Set<DataNode>();
+    knownEqual.set(left, seen);
   }
-  ancestors.add(value);
-  const result = array
-    ? JSON.stringify([
-        "array",
-        value.map((item: unknown) => dataKey(item, ancestors)),
-      ])
-    : JSON.stringify([
-        prototype === null ? "null-prototype object" : "object",
-        properties
-          .sort(compare)
-          .map((name) => [
-            name,
-            dataKey((value as Record<string, unknown>)[name], ancestors),
-          ]),
-      ]);
-  ancestors.delete(value);
-  return result;
+  seen.add(right);
+}
+
+function compareDataNodes(leftRoot: DataNode, rightRoot: DataNode): number {
+  if (leftRoot === rightRoot) return 0;
+  const knownEqual = new Map<DataNode, Set<DataNode>>();
+  const stack: CompareFrame[] = [
+    { type: "node", left: leftRoot, right: rightRoot },
+  ];
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    if (frame.type === "length") {
+      if (frame.diff !== 0) return frame.diff;
+      continue;
+    }
+    if (frame.type === "equal") {
+      recordEqual(knownEqual, frame.left, frame.right);
+      continue;
+    }
+    if (frame.type === "entry") {
+      const keyOrder = compare(frame.leftKey, frame.rightKey);
+      if (keyOrder !== 0) return keyOrder;
+      stack.push({
+        type: "node",
+        left: frame.leftValue,
+        right: frame.rightValue,
+      });
+      continue;
+    }
+    const { left, right } = frame;
+    if (left === right || knownEqual.get(left)?.has(right)) continue;
+    const kindOrder = DATA_KIND_ORDER[left.kind] - DATA_KIND_ORDER[right.kind];
+    if (kindOrder !== 0) return kindOrder;
+    if (left.kind === "array" && right.kind === "array") {
+      const limit = Math.min(left.items.length, right.items.length);
+      if (left.items.length !== right.items.length) {
+        stack.push({
+          type: "length",
+          diff: left.items.length - right.items.length,
+        });
+      } else {
+        stack.push({ type: "equal", left, right });
+      }
+      for (let index = limit - 1; index >= 0; index -= 1) {
+        stack.push({
+          type: "node",
+          left: left.items[index]!,
+          right: right.items[index]!,
+        });
+      }
+      continue;
+    }
+    if (
+      (left.kind === "object" || left.kind === "null-prototype object") &&
+      (right.kind === "object" || right.kind === "null-prototype object")
+    ) {
+      const limit = Math.min(left.entries.length, right.entries.length);
+      if (left.entries.length !== right.entries.length) {
+        stack.push({
+          type: "length",
+          diff: left.entries.length - right.entries.length,
+        });
+      } else {
+        stack.push({ type: "equal", left, right });
+      }
+      for (let index = limit - 1; index >= 0; index -= 1) {
+        const [leftKey, leftValue] = left.entries[index]!;
+        const [rightKey, rightValue] = right.entries[index]!;
+        stack.push({
+          type: "entry",
+          leftKey,
+          rightKey,
+          leftValue,
+          rightValue,
+        });
+      }
+      continue;
+    }
+    const valueOrder = compare(
+      (left as { value: string }).value,
+      (right as { value: string }).value,
+    );
+    if (valueOrder !== 0) return valueOrder;
+  }
+  return 0;
+}
+
+function compareDataNodeLists(
+  left: readonly DataNode[],
+  right: readonly DataNode[],
+): number {
+  const limit = Math.min(left.length, right.length);
+  for (let index = 0; index < limit; index += 1) {
+    const order = compareDataNodes(left[index]!, right[index]!);
+    if (order !== 0) return order;
+  }
+  return left.length - right.length;
 }
 
 function stableId(value: string): string {
@@ -130,8 +336,11 @@ export function mergeListings<L extends MergeableListing>(
   listings: readonly L[],
 ): MergedListing<L>[] {
   // Validate even single listings, which may never reach a sort comparator.
-  // Reuse these keys for sorting and group tie-breaking within this call only.
-  const dataKeys = listings.map((listing) => dataKey(listing));
+  // Reuse normalized nodes for sorting and group tie-breaking within this call only.
+  const dataCache = new Map<object, DataNode>();
+  const dataNodes = listings.map((listing) =>
+    normalizeData(listing, dataCache),
+  );
   const fieldsByIndex = listings.map((item) => listingFields(item));
   const parent = listings.map((_, index) => index);
   const find = (index: number): number => {
@@ -321,7 +530,7 @@ export function mergeListings<L extends MergeableListing>(
       .sort(
         (left, right) =>
           compareFieldArrays(fieldsByIndex[left]!, fieldsByIndex[right]!) ||
-          compare(dataKeys[left]!, dataKeys[right]!),
+          compareDataNodes(dataNodes[left]!, dataNodes[right]!),
       );
     const sortedListings = sortedIndices.map((index) => listings[index]!);
     const sortedFields = sortedIndices.map((index) => fieldsByIndex[index]!);
@@ -352,7 +561,7 @@ export function mergeListings<L extends MergeableListing>(
     return {
       signature,
       fields: sortedFields,
-      data: JSON.stringify(sortedIndices.map((index) => dataKeys[index]!)),
+      data: sortedIndices.map((index) => dataNodes[index]!),
       value: {
         id: stableId(signature),
         name,
@@ -369,7 +578,7 @@ export function mergeListings<L extends MergeableListing>(
       const order = compareFieldArrays(a[index]!, b[index]!);
       if (order !== 0) return order;
     }
-    return a.length - b.length || compare(left.data, right.data);
+    return a.length - b.length || compareDataNodeLists(left.data, right.data);
   });
   const usedIds = new Map<string, number>();
   return merged.map(({ value }) => {
