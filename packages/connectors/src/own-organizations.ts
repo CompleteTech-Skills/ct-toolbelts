@@ -53,6 +53,15 @@ function splitFullName(
   return { owner: parts[0], repoName: parts[1] };
 }
 
+function encodePathSegments(segments: string[]): string | null {
+  try {
+    return segments.map(encodeURIComponent).join("/");
+  } catch (error) {
+    if (error instanceof URIError) return null;
+    throw error;
+  }
+}
+
 function redactToken(value: string, token: string | null): string {
   if (!token) return value;
   return value.split(token).join("");
@@ -446,11 +455,20 @@ export function createOwnOrganizationConnector(o: {
             }
             const repositoryKey = `${parsedRepo.owner.toLowerCase()}/${parsedRepo.repoName.toLowerCase()}`;
             if (seenRepositories.has(repositoryKey)) continue;
+            const encodedRepo = encodePathSegments([
+              parsedRepo.owner,
+              parsedRepo.repoName,
+            ]);
+            const encodedBranch = encodePathSegments([repo.default_branch]);
+            if (encodedRepo === null || encodedBranch === null) {
+              dropped += 1;
+              continue;
+            }
             seenRepositories.add(repositoryKey);
             scannedRepos += 1;
 
             const treeUrl = new URL(
-              `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(parsedRepo.owner)}/${encodeURIComponent(parsedRepo.repoName)}/git/trees/${encodeURIComponent(repo.default_branch)}`,
+              `${GITHUB_API_ORIGIN}/repos/${encodedRepo}/git/trees/${encodedBranch}`,
             );
             treeUrl.searchParams.set("recursive", "1");
 
@@ -507,11 +525,12 @@ export function createOwnOrganizationConnector(o: {
                 `${parsedRepo.repoName} ${description ?? ""} ${parsedPath.folder === "." ? "" : parsedPath.folder}`.toLowerCase();
               if (!words.every((word) => haystack.includes(word))) continue;
 
-              const encodedPath = entry.path
-                .split("/")
-                .map(encodeURIComponent)
-                .join("/");
-              const listingUrl = `https://github.com/${encodeURIComponent(parsedRepo.owner)}/${encodeURIComponent(parsedRepo.repoName)}/blob/${encodeURIComponent(repo.default_branch)}/${encodedPath}`;
+              const encodedPath = encodePathSegments(entry.path.split("/"));
+              if (encodedPath === null) {
+                dropped += 1;
+                continue;
+              }
+              const listingUrl = `https://github.com/${encodedRepo}/blob/${encodedBranch}/${encodedPath}`;
               const added = addCandidate(
                 {
                   owner: parsedRepo.owner,
