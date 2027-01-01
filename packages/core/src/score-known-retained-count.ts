@@ -27,7 +27,7 @@ export function calculateKnownRetainedCountBounds(
   input: KnownRetainedCountInput,
 ): KnownRetainedCountBounds {
   const seen = new Set<number>();
-  const eligibleItemIndexes: number[] = [];
+  const eligible = new Set<number>();
 
   for (const index of input.eligibleItemIndexes) {
     if (
@@ -55,28 +55,27 @@ export function calculateKnownRetainedCountBounds(
     }
     // A tool whose definition is absent cannot be retained in context.
     if (item.kind === "tool" && item.definitionInContext === false) continue;
-    eligibleItemIndexes.push(index);
+    eligible.add(index);
   }
 
   if (
     !Number.isSafeInteger(input.retainedCount) ||
     input.retainedCount < 0 ||
-    input.retainedCount > eligibleItemIndexes.length
+    input.retainedCount > eligible.size
   ) {
     throw new RangeError(
       "retainedCount must be an integer within the eligible item count",
     );
   }
 
-  const bySize = (a: number, b: number): number =>
-    input.items[a].tokens - input.items[b].tokens || a - b;
-  const minimumIndexes = [...eligibleItemIndexes]
-    .sort(bySize)
+  const orderedIndexes = [...eligible].sort(
+    (a, b) => input.items[a].tokens - input.items[b].tokens || a - b,
+  );
+  const minimumIndexes = orderedIndexes
     .slice(0, input.retainedCount)
     .sort((a, b) => a - b);
-  const maximumIndexes = [...eligibleItemIndexes]
-    .sort((a, b) => bySize(b, a))
-    .slice(0, input.retainedCount)
+  const maximumIndexes = orderedIndexes
+    .slice(orderedIndexes.length - input.retainedCount)
     .sort((a, b) => a - b);
 
   const scoreAt = (selected: readonly number[]): LoadScore => {
@@ -84,7 +83,7 @@ export function calculateKnownRetainedCountBounds(
     return calculateLoadScore({
       ...input,
       items: input.items.map((item, index) =>
-        eligibleItemIndexes.includes(index)
+        eligible.has(index)
           ? { ...item, inContext: retained.has(index) }
           : item,
       ),
