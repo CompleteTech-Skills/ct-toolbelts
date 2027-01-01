@@ -301,23 +301,28 @@ export async function handleLoadedItemsSizeNavigation(
       total: 0,
     };
   }
-  const survived =
-    itemId !== null && after.loaded.some((row) => row.id === itemId);
   let anchor = requestedAnchor;
-  if (itemId !== null && index >= 0 && !survived) {
-    anchor =
-      ordered
-        .slice(index + 1)
-        .find((row) =>
-          after.loaded.some((remaining) => remaining.id === row.id),
-        )?.id ??
-      ordered
-        .slice(0, index)
-        .reverse()
-        .find((row) =>
-          after.loaded.some((remaining) => remaining.id === row.id),
-        )?.id ??
-      null;
+  if (itemId !== null && index >= 0) {
+    const remainingIds = new Set(after.loaded.map((row) => row.id));
+    if (!remainingIds.has(itemId)) {
+      anchor = null;
+      for (let i = index + 1; i < ordered.length; i += 1) {
+        const candidateId = ordered[i]!.id;
+        if (remainingIds.has(candidateId)) {
+          anchor = candidateId;
+          break;
+        }
+      }
+      if (anchor === null) {
+        for (let i = index - 1; i >= 0; i -= 1) {
+          const candidateId = ordered[i]!.id;
+          if (remainingIds.has(candidateId)) {
+            anchor = candidateId;
+            break;
+          }
+        }
+      }
+    }
   }
   return makePage(
     after,
