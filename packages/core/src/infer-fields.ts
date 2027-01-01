@@ -386,10 +386,51 @@ function splitTaskSentences(description: string): string[] {
   return sentences;
 }
 
+function stripCompleteHtmlComments(description: string): string | undefined {
+  if (!description.includes("<!--") && !description.includes("-->")) {
+    return description;
+  }
+
+  let visible = "";
+  let index = 0;
+
+  while (index < description.length) {
+    const openIndex = description.indexOf("<!--", index);
+    const closeIndex = description.indexOf("-->", index);
+
+    if (openIndex === -1 && closeIndex === -1) {
+      visible += description.slice(index);
+      break;
+    }
+
+    if (closeIndex !== -1 && (openIndex === -1 || closeIndex < openIndex)) {
+      return undefined;
+    }
+
+    const endIndex = description.indexOf("-->", openIndex + 4);
+    if (endIndex === -1) {
+      return undefined;
+    }
+
+    const nestedOpenIndex = description.indexOf("<!--", openIndex + 4);
+    if (nestedOpenIndex !== -1 && nestedOpenIndex < endIndex) {
+      return undefined;
+    }
+
+    visible += description.slice(index, openIndex);
+    visible += " ";
+    index = endIndex + 3;
+  }
+
+  return visible;
+}
+
 function inferTasks(description: string | undefined): Task[] | undefined {
   if (!description) return undefined;
+  const visibleDescription = stripCompleteHtmlComments(description);
+  if (!visibleDescription) return undefined;
   const tasks: Task[] = [];
-  for (const sentence of splitTaskSentences(description)) {
+  for (const sentence of splitTaskSentences(visibleDescription)) {
     const clauses = sentence.split(/\b(?:while|whereas|but)\b/iu);
     const listingSubject =
       /(?:^\s*|,\s*)(?:(?:this|the)\s+(?:tool|listing)|it)\s+(?:(?:can|does|will|may|should)\s+)?/iu;
@@ -614,9 +655,12 @@ export function inferFields(entry: IndexEntry): IndexEntry {
     if (value) result.category = { value, origin: "worked-out" };
   }
   if (!result.tasks) {
+    const negationDescription = entry.description
+      ? (stripCompleteHtmlComments(entry.description) ?? entry.description)
+      : undefined;
     const value =
       inferTasks(entry.description) ??
-      inferTasksFromName(entry.name, entry.description);
+      inferTasksFromName(entry.name, negationDescription);
     if (value) result.tasks = { value, origin: "worked-out" };
   }
   if (!result.useCases) {
