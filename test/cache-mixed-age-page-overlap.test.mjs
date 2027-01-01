@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createCacheRepeatSavings } from "../packages/core/src/cache-repeat-savings.ts";
 import { createSearchCache } from "../packages/core/src/search-cache.ts";
 import { summarizeCacheResultAges } from "../packages/core/src/cache-result-age-summary.ts";
 import { summarizeMixedAgePageOverlaps } from "../packages/core/src/cache-mixed-age-page-overlap.ts";
@@ -29,49 +30,125 @@ test("reports an overlap between a refreshed page and a reused older page withou
   let requests = 0;
   const file = memoryFile();
   const cache = createSearchCache({ file, now: () => now });
-  const policy = { saveToDisk: true, keepMs: 100, dailyLimit: 10 };
+  const observed = createCacheRepeatSavings(cache);
+  const policy = { saveToDisk: true, keepMs: 100, dailyLimit: 3 };
   const search = (page, ask) =>
-    cache.search("catalog", { text: "local sample", page }, policy, ask);
+    observed.search("catalog", { text: "local sample", page }, policy, ask);
   const oldFirst = await search(1, async () => {
     requests++;
-    return { ok: true, results: [{ id: "shared" }, { id: "only-old" }] };
+    return { ok: true, results: [{ id: "moved" }, { id: "only-old" }] };
   });
   now = 1_050;
   const olderSecond = await search(2, async () => {
     requests++;
-    return { ok: true, results: [{ id: "shared" }, { id: "page-two" }] };
+    return { ok: true, results: [{ id: "moved" }, { id: "page-two" }] };
   });
   now = 1_101;
   const refreshedFirst = await search(1, async () => {
     requests++;
-    return { ok: true, results: [{ id: "shared" }, { id: "only-new" }] };
+    return { ok: true, results: [{ id: "new-first" }, { id: "moved" }] };
   });
   const reusedSecond = await search(2, async () => {
     requests++;
     return { ok: true, results: [] };
   });
   assert.equal(reusedSecond.fromCache, true);
+  assert.deepEqual(reusedSecond.results, [{ id: "moved" }, { id: "page-two" }]);
+  const skippedThird = await search(3, async () => {
+    requests++;
+    return { ok: true, results: [{ id: "never-fetched" }] };
+  });
+  assert.equal(skippedThird.kind, "limit-reached");
+  assert.equal(skippedThird.retryAt, Date.UTC(1970, 0, 2));
+  const repeatedSecond = await search(2, async () => {
+    requests++;
+    return { ok: true, results: [] };
+  });
+  assert.equal(repeatedSecond.fromCache, true);
+  assert.deepEqual(repeatedSecond.results, reusedSecond.results);
+  const independent = await observed.search(
+    "other-catalog",
+    { text: "local sample", page: 1 },
+    policy,
+    async () => {
+      requests++;
+      return { ok: true, results: [{ id: "other-source" }] };
+    },
+  );
+  assert.equal(independent.ok, true);
+  assert.equal(requests, 4);
+  assert.deepEqual(observed.snapshot().bySource, {
+    catalog: {
+      askInvocations: 3,
+      cacheHits: 2,
+      limitResponses: 1,
+      sharedAnswers: 0,
+      ambiguousOutcomes: 0,
+    },
+    "other-catalog": {
+      askInvocations: 1,
+      cacheHits: 0,
+      limitResponses: 0,
+      sharedAnswers: 0,
+      ambiguousOutcomes: 0,
+    },
+  });
   const before = {
     requests,
     writes: file.writes(),
     stored: file.snapshot(),
-    answers: structuredClone([refreshedFirst, reusedSecond]),
+    answers: structuredClone([
+      refreshedFirst,
+      reusedSecond,
+      skippedThird,
+      repeatedSecond,
+      independent,
+    ]),
   };
   const summary = summarizeCacheResultAges(
     [
       { source: "catalog", page: 1, answer: refreshedFirst },
       { source: "catalog", page: 2, answer: reusedSecond },
+      { source: "catalog", page: 3, answer: skippedThird },
     ],
     now,
   );
   const overlaps = summarizeMixedAgePageOverlaps(summary, [
-    { source: "catalog", page: 1, identities: ["shared", "only-new"] },
-    { source: "catalog", page: 2, identities: ["shared", "page-two"] },
+    { source: "catalog", page: 1, identities: ["new-first", "moved"] },
+    { source: "catalog", page: 2, identities: ["moved", "page-two"] },
+    { source: "catalog", page: 3, identities: [] },
+  ]);
+  assert.deepEqual(overlaps.pages, [
+    {
+      source: "catalog",
+      page: 1,
+      outcome: "success",
+      fetchedAt: 1_101,
+      fromCache: false,
+      identityCount: 2,
+    },
+    {
+      source: "catalog",
+      page: 2,
+      outcome: "success",
+      fetchedAt: 1_050,
+      fromCache: true,
+      identityCount: 2,
+    },
+    {
+      source: "catalog",
+      page: 3,
+      outcome: "skipped",
+      fetchedAt: null,
+      fromCache: false,
+      identityCount: 0,
+      retryAt: Date.UTC(1970, 0, 2),
+    },
   ]);
   assert.deepEqual(overlaps.overlaps, [
     {
       source: "catalog",
-      identity: "shared",
+      identity: "moved",
       kind: "fresh-and-reused-pages",
       withinResponse: false,
       sameAge: false,
@@ -98,7 +175,13 @@ test("reports an overlap between a refreshed page and a reused older page withou
       requests,
       writes: file.writes(),
       stored: file.snapshot(),
-      answers: [refreshedFirst, reusedSecond],
+      answers: [
+        refreshedFirst,
+        reusedSecond,
+        skippedThird,
+        repeatedSecond,
+        independent,
+      ],
     },
     before,
   );
