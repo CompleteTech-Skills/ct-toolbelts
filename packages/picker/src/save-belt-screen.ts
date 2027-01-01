@@ -98,6 +98,45 @@ export function saveQuestionAnswer(
 
 export const NAME_TAKEN_MESSAGE = "That belt name is already taken.";
 
+const MAX_BELT_NAME_LENGTH = 64;
+const VALID_BELT_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const NAME_ERROR_ID = "save-belt-name-error";
+const EMPTY_NAME_MESSAGE =
+  "Invalid belt name. Enter a belt name between 1 and 64 characters.";
+
+/** Return targeted feedback for a belt name using the core 64-character rule. */
+function beltNameValidationMessage(name: string): string | null {
+  if (VALID_BELT_NAME.test(name)) return null;
+  if (name.length === 0) return EMPTY_NAME_MESSAGE;
+
+  const reasons: string[] = [];
+  if (name.length > MAX_BELT_NAME_LENGTH) {
+    reasons.push(
+      `Belt names must be ${MAX_BELT_NAME_LENGTH} characters or fewer (you entered ${name.length}).`,
+    );
+  }
+  if (!/^[a-zA-Z0-9]/.test(name)) {
+    reasons.push(
+      "Belt names must start with an ASCII letter or digit (a-z, A-Z, 0-9).",
+    );
+  }
+  if (!/^[a-zA-Z0-9._-]*$/.test(name)) {
+    reasons.push(
+      "Use only ASCII letters, digits, dots (.), underscores (_), or hyphens (-).",
+    );
+  }
+  return `Invalid belt name. ${reasons.join(" ")}`;
+}
+
+function isNameErrorMessage(message: string | undefined): boolean {
+  if (!message) return false;
+  return (
+    message === NAME_TAKEN_MESSAGE ||
+    message.includes("Invalid belt name.") ||
+    message.includes(MULTIPLE_NAMES_MESSAGE)
+  );
+}
+
 function messageFor(result: SaveAnswerResult): string {
   if (result.status === "name-taken") return NAME_TAKEN_MESSAGE;
   if (result.status === "invalid") {
@@ -301,9 +340,28 @@ function renderSaveForm(
   });
   const attribution = saveAttribution(question, checkedRows);
   const multipleOrigins = serversWithMultipleOrigins(question);
+  const inlineNameError =
+    state.message === undefined &&
+    state.name !== undefined &&
+    state.name.length > MAX_BELT_NAME_LENGTH
+      ? beltNameValidationMessage(state.name)
+      : null;
+  const message = state.message ?? inlineNameError ?? undefined;
+  const hasMessage = message !== undefined && message.length > 0;
+  const hasNameError = isNameErrorMessage(message);
   const children: ViewNode[] = [el("h2", {}, "Save a belt?")];
-  if (state.message !== undefined && state.message.length > 0) {
-    children.push(el("p", { class: "error", role: "status" }, state.message));
+  if (hasMessage) {
+    children.push(
+      el(
+        "p",
+        {
+          ...(hasNameError ? { id: NAME_ERROR_ID } : {}),
+          class: "error",
+          role: "status",
+        },
+        message,
+      ),
+    );
   }
   if (multipleOrigins.size > 0) {
     children.push(
@@ -321,6 +379,9 @@ function renderSaveForm(
         value: name,
         maxlength: "64",
         required: true,
+        ...(hasNameError
+          ? { "aria-describedby": NAME_ERROR_ID, "aria-invalid": "true" }
+          : {}),
       }),
     ),
     el(
@@ -402,7 +463,7 @@ function renderSaveForm(
         },
       },
     ],
-    announcement: state.message ?? null,
+    announcement: hasMessage ? message : null,
   };
 }
 
@@ -470,6 +531,19 @@ export async function submitSaveQuestion(
           ),
         ],
       };
+    } else if (
+      result.status === "invalid" &&
+      result.problems.includes("Invalid belt name.")
+    ) {
+      const detail = beltNameValidationMessage(name);
+      if (detail !== null) {
+        result = {
+          status: "invalid",
+          problems: result.problems.map((problem) =>
+            problem === "Invalid belt name." ? detail : problem,
+          ),
+        };
+      }
     }
   }
   const shouldKeepForm = choice === "save" && result.status !== "saved";
