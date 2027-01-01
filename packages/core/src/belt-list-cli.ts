@@ -6,6 +6,7 @@ import { writeBeltList } from "./write-belt-list.ts";
 
 const UPDATE_COMMAND =
   "node --experimental-strip-types packages/core/src/belt-list-cli.ts";
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -40,7 +41,7 @@ async function main(): Promise<void> {
   if (checkOnly) {
     let committed: string;
     try {
-      committed = await readFile(indexPath, "utf8");
+      committed = utf8Decoder.decode(await readFile(indexPath));
     } catch {
       console.error(
         `belts/index.json is missing or unreadable. Run: ${UPDATE_COMMAND}`,
