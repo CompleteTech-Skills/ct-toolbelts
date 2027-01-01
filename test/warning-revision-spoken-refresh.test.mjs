@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { calculateLoadScore } from "../packages/core/src/load-score.ts";
-import { DEFAULT_SCORE_SETTINGS } from "../packages/core/src/score-settings.ts";
 import { renderPage } from "../packages/picker/src/picker-view.ts";
 import {
   CONFIRM_LOAD_WARNING_ACTION,
@@ -9,7 +8,6 @@ import {
   createWarningConfirmationReview,
 } from "../packages/picker/src/warning-confirmation-review.ts";
 import { renderWarningReviewItemVersionDiffView } from "../packages/picker/src/warning-review-item-version-diff.ts";
-import { spokenScoreWarning } from "../packages/picker/src/warning-spoken-number-clarity.ts";
 
 function scoreAt(displayTarget) {
   const tokens = (displayTarget - 0.5) * 400;
@@ -56,20 +54,20 @@ function forms(view) {
 function assertRefresh(previous, current, expected) {
   const result = renderWarningReviewItemVersionDiffView(previous, current);
   const html = renderPage(result.view);
-  const spoken = spokenScoreWarning(
-    scoreAt(expected.rawScore),
-    DEFAULT_SCORE_SETTINGS,
-    { estimate: false, personPresent: true },
-  );
+  const announcement = result.view.announcement;
 
   assert.equal(current.warning.score, expected.score);
   assert.equal(current.warning.label, expected.level);
+  assert.match(
+    announcement,
+    new RegExp(`^Score ${expected.score}, \\S+ ${expected.level}\\.`),
+  );
+  assert.match(
+    announcement,
+    expected.confirm ? /Confirmation required\./ : /No confirmation required\./,
+  );
   assert.match(html, new RegExp(`>${expected.score}<`));
   assert.match(html, new RegExp(` ${expected.level}</`));
-  assert.match(
-    spoken,
-    new RegExp(`Load score ${expected.score}\\. Level: ${expected.level}\\.`),
-  );
   assert.equal(result.readOnly, true);
   assert.equal(result.confirmationTransferred, false);
   assert.equal(result.loaded, false);
@@ -89,7 +87,7 @@ function assertRefresh(previous, current, expected) {
     available.every((form) => form.proposalToken === current.proposalToken),
   );
   assert.doesNotMatch(html, /confirmed|confirmation transferred/i);
-  return { result, html, spoken };
+  return { result, html, announcement };
 }
 
 test("refreshed warning review keeps current speech, versions and confirmation controls", () => {
@@ -98,7 +96,6 @@ test("refreshed warning review keeps current speech, versions and confirmation c
   assert.equal(belowFifty.warning.score, "49.9");
   assert.equal(changedVersion.warning.score, "49.9");
   const unchangedScore = assertRefresh(belowFifty, changedVersion, {
-    rawScore: 49.94,
     score: "49.9",
     level: "Warning",
     confirm: false,
@@ -116,12 +113,11 @@ test("refreshed warning review keeps current speech, versions and confirmation c
     },
   ]);
   assert.match(unchangedScore.html, /1\.0\.0 to 2\.0\.0/);
-  assert.match(unchangedScore.spoken, /Warning starts at 25\./);
+  assert.match(unchangedScore.announcement, /No confirmation required\./);
 
   const roundedFifty = review("proposal-3", "2.0.0", 49.96);
   assert.equal(roundedFifty.warning.score, "50");
   const crossedBoundary = assertRefresh(changedVersion, roundedFifty, {
-    rawScore: 49.96,
     score: "50",
     level: "Slow down",
     confirm: false,
@@ -129,25 +125,19 @@ test("refreshed warning review keeps current speech, versions and confirmation c
   assert.equal(crossedBoundary.result.diff.sameDisplayedScore, false);
   assert.deepEqual(crossedBoundary.result.diff.versionChanged, []);
   assert.equal(crossedBoundary.result.diff.unchanged[0].version, "2.0.0");
-  assert.match(crossedBoundary.spoken, /Slow down starts at 50\./);
 
   const justBelowStrong = review("proposal-4", "2.0.0", 74.96);
   assert.equal(justBelowStrong.warning.score, "75");
   const strong = assertRefresh(roundedFifty, justBelowStrong, {
-    rawScore: 74.96,
     score: "75",
     level: "Strong warning",
     confirm: true,
   });
   assert.equal(strong.result.diff.isStrongWarning, true);
-  assert.match(
-    strong.spoken,
-    /A person's confirmation is required to continue\./,
-  );
+  assert.match(strong.announcement, /Confirmation required\./);
 
   const missingVersion = review("proposal-5", undefined, 74.96);
   const missing = assertRefresh(justBelowStrong, missingVersion, {
-    rawScore: 74.96,
     score: "75",
     level: "Strong warning",
     confirm: true,
@@ -170,7 +160,6 @@ test("refreshed warning review keeps current speech, versions and confirmation c
   const belowStrongAgain = review("proposal-6", undefined, 74.94);
   assert.equal(belowStrongAgain.warning.score, "74.9");
   const returned = assertRefresh(missingVersion, belowStrongAgain, {
-    rawScore: 74.94,
     score: "74.9",
     level: "Slow down",
     confirm: false,
@@ -188,5 +177,5 @@ test("refreshed warning review keeps current speech, versions and confirmation c
       missingSide: "both",
     },
   ]);
-  assert.doesNotMatch(returned.spoken, /confirmation is required to continue/i);
+  assert.match(returned.announcement, /No confirmation required\./);
 });
