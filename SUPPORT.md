@@ -10,7 +10,7 @@ For settled design choices, see [Decisions](docs/decisions.md). The [Roadmap](do
 
 ## Questions and ideas
 
-This repository and its issues are public. Do not post secrets, personal or private information, vulnerabilities, or belt contents that could cause harm if shared. Do not report a vulnerability or harmful belt in a public issue. Report one [privately](https://github.com/CompleteTech-Skills/ct-toolbelts/security/advisories/new) instead. The [security policy](SECURITY.md) says what happens next.
+This repository and its issues are public. Do not post secrets, personal or private information, vulnerabilities, or belt contents that could cause harm if shared. Do not report a vulnerability or harmful belt in a public issue. None of the public issue forms below handle confidential reports.
 
 For ordinary, non-sensitive questions and ideas, [search existing issues](https://github.com/CompleteTech-Skills/ct-toolbelts/issues) first. If you find a match, ask your question or add your idea there. Otherwise, [open a new issue](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/new/choose).
 
