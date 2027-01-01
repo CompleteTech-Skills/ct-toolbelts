@@ -33,10 +33,11 @@ export async function renderNoticeChainLocalEvidenceSection(
   if (chains.entries.length === 0) return null;
 
   const history = analyzeRevertedVersionHistory(
-    chains.entries.map(({ notice, repository, folder }) => ({
+    chains.entries.map(({ notice, repository, folder, operation }) => ({
       notice,
       repository,
       folder,
+      operation,
     })),
   );
   const historyByIndex = new Map(

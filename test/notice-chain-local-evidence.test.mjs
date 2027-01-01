@@ -12,15 +12,20 @@ const softWarning = {
 };
 const commit = (letter) => letter.repeat(40);
 
-function row(previous, current, folder = "skills/check") {
+function row(
+  previous,
+  current,
+  folder = "skills/check",
+  { name = "check", operation = "load" } = {},
+) {
   const notice = createUpdateNotice(softWarning, {
     kind: "skill",
-    name: "check",
+    name,
     repository,
     previousCommit: commit(previous),
     currentCommit: commit(current),
   });
-  return { notice, repository, folder, operation: "load" };
+  return { notice, repository, folder, operation };
 }
 
 function cachedDiff({ from, to }) {
@@ -113,4 +118,40 @@ test("same repository sibling folder does not bridge the selected skill chain", 
   assert.doesNotMatch(html, /missing transition evidence/i);
   assert.match(html, /skills\/check/);
   assert.match(html, /skills\/other/);
+});
+
+test("interleaved operations and renamed notices use the displayed chain scope", async () => {
+  const inputs = [
+    row("a", "b", "skills/check", { name: "old-name", operation: "load" }),
+    row("b", "c", "skills/check", { name: "scan-name", operation: "scan" }),
+    row("b", "a", "skills/check", { name: "new-name", operation: "load" }),
+  ];
+  const html = renderNodes([
+    await renderNoticeChainLocalEvidenceSection({
+      inputs,
+      cacheRoot: "/cache",
+      compareRevisions: cachedDiff,
+    }),
+  ]);
+  assert.match(html, /Step 1: old-name/);
+  assert.match(html, /Step 1: scan-name/);
+  assert.match(html, /Step 2: new-name/);
+  assert.equal((html.match(/returns to an earlier version/gi) ?? []).length, 1);
+  assert.match(html, /Step 2: new-name[\s\S]*returns to an earlier version/i);
+});
+
+test("a return in a different operation starts that operation at step one", async () => {
+  const inputs = [
+    row("a", "b", "skills/check", { operation: "load" }),
+    row("b", "a", "skills/check", { operation: "scan" }),
+  ];
+  const html = renderNodes([
+    await renderNoticeChainLocalEvidenceSection({
+      inputs,
+      cacheRoot: "/cache",
+      compareRevisions: cachedDiff,
+    }),
+  ]);
+  assert.match(html, /Step 1: check[\s\S]*Step 1: check/);
+  assert.doesNotMatch(html, /returns to an earlier version/i);
 });
