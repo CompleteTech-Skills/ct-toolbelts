@@ -146,6 +146,12 @@ test("review just one new tool, then update the same name and keep every origina
 
 test("save as new retries a taken name with the same selection and leaves the original intact", async () => {
   const f = fixture();
+  const get = f.library.get;
+  const readsAfterSave = [];
+  f.library.get = (id) => {
+    if (f.entries.has("copy")) readsAfterSave.push(id);
+    return get(id);
+  };
   f.entries.set("taken", { ...f.entry, id: "taken", name: "busy" });
   const original = structuredClone(f.entry);
   const result = await run(
@@ -159,6 +165,7 @@ test("save as new retries a taken name with the same selection and leaves the or
     },
   );
   assert.equal(result.status, "saved");
+  assert.deepEqual(readsAfterSave, []);
   assert.deepEqual(f.calls, ["put", "put"]);
   assert.deepEqual(f.entries.get("original"), original);
   assert.equal(f.entries.get("copy").origin, "saved");
@@ -255,6 +262,50 @@ test("cancellation, unknown selections and out-of-step submissions cannot write"
   }
 });
 
+for (const [choice, version] of [
+  ["update", "4.0.0"],
+  ["save-as-new", "2.8.7"],
+]) {
+  test(`${choice} after the original was edited during selection at version ${version}`, async () => {
+    const f = fixture();
+    const latest = {
+      ...f.entry,
+      version,
+      text: JSON.stringify({ ...f.belt, version, description: "Other edit" }),
+    };
+    const result = await run(
+      f,
+      () => {
+        f.entries.set(f.entry.id, latest);
+        return review("1");
+      },
+      (html) => {
+        assert.match(html, /value="update"[^>]*disabled/);
+        assert.doesNotMatch(html, /2\.9\.0|publish/);
+        assert.match(html, /site\/format/);
+        assert.match(html, /copy at version 1\.0\.0/);
+        assert.match(html, /value="save-as-new"/);
+        assert.doesNotMatch(html, /value="save-as-new"[^>]*disabled/);
+        return answer(choice, "copy");
+      },
+    );
+    assert.deepEqual(f.entries.get(f.entry.id), latest);
+    if (choice === "update") {
+      assert.equal(result.status, "changed");
+      assert.deepEqual(f.calls, []);
+    } else {
+      assert.equal(result.status, "saved");
+      assert.deepEqual(f.calls, ["put"]);
+      assert.deepEqual(JSON.parse(f.entries.get("copy").text), {
+        ...f.belt,
+        name: "copy",
+        version: "1.0.0",
+        items: [skill, { ...server, tools: [existing, wanted] }],
+      });
+    }
+  });
+}
+
 test("a stale offer never overwrites an intervening same-version change", async () => {
   const f = fixture();
   const latest = {
@@ -347,4 +398,23 @@ test("a failed update never falls back to another write", async () => {
   );
   assert.deepEqual(f.calls, ["replace"]);
   assert.deepEqual(f.entries.get("original"), f.entry);
+});
+
+test("a copy retry cannot resubmit Update after losing the reviewed entry", async () => {
+  const f = fixture();
+  const result = await run(
+    f,
+    review("1"),
+    () => {
+      f.entries.delete(f.entry.id);
+      return answer("save-as-new", "bad name");
+    },
+    (html) => {
+      assert.match(html, /value="update"[^>]*disabled/);
+      f.entries.set(f.entry.id, f.entry);
+      return answer("update");
+    },
+  );
+  assert.equal(result.status, "changed");
+  assert.deepEqual(f.calls, []);
 });

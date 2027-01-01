@@ -20,7 +20,11 @@ import {
   type ActionValues,
   type PickerView,
 } from "./picker-view.ts";
-import { submitUpdateBelt, updateBeltView } from "./update-belt-screen.ts";
+import {
+  originalMatchesReview,
+  submitUpdateBelt,
+  updateBeltView,
+} from "./update-belt-screen.ts";
 
 export const UPDATE_GAINS_ACTION = "update-gains-selection";
 
@@ -255,11 +259,16 @@ export async function reviewUpdateGains(
       return cancelled;
     }
 
-    let view = updateBeltView(offer);
+    let requiresFreshOffer = !(await originalMatchesReview(offer, library));
+    let view = updateBeltView(offer, { requiresFreshOffer });
     while (true) {
       const answer = await prompt(view);
       if (!answer) return cancelled;
-      const submission = await submitUpdateBelt(offer, belt, answer, library);
+      const submission = await submitUpdateBelt(offer, belt, answer, library, {
+        requiresFreshOffer,
+        closeOnSave: true,
+      });
+      requiresFreshOffer = submission.requiresFreshOffer;
       const { result } = submission;
       if (result.status !== "invalid" && result.status !== "name-taken") {
         return result;
