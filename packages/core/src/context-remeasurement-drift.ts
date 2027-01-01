@@ -58,14 +58,15 @@ function validateItems(
 
 function missing(
   status: "missing-prior-measurement" | "missing-next-measurement",
+  estimatedInputs: readonly string[] = [],
 ): ContextRemeasurementDrift {
   return {
     status,
     observedFreeSpaceChange: null,
     expectedFreeSpaceChange: null,
     unexplainedFreeSpaceChange: null,
-    estimated: false,
-    estimatedInputs: [],
+    estimated: estimatedInputs.length > 0,
+    estimatedInputs,
   };
 }
 
@@ -76,11 +77,22 @@ export function explainContextRemeasurementDrift(
   validateNumber("next freeSpace", input.next.freeSpace);
   validateNumber("next totalWindow", input.next.totalWindow);
   validateItems("current visible", input.currentVisibleItems);
-  if (input.previous === null) return missing("missing-prior-measurement");
+  const estimatedInputs = new Set<string>();
+  for (const item of input.currentVisibleItems) {
+    if (item.estimated) estimatedInputs.add(item.id);
+  }
+  if (input.previous === null) {
+    return missing("missing-prior-measurement", [...estimatedInputs].sort());
+  }
   validateNumber("previous freeSpace", input.previous.freeSpace);
   validateNumber("previous totalWindow", input.previous.totalWindow);
   validateItems("previous resident", input.previous.residentItems);
-  if (input.next.freeSpace === null) return missing("missing-next-measurement");
+  if (input.next.freeSpace === null) {
+    return missing("missing-next-measurement", [...estimatedInputs].sort());
+  }
+  for (const item of input.previous.residentItems) {
+    if (item.estimated) estimatedInputs.add(item.id);
+  }
 
   const previousTokens = new Map(
     input.previous.residentItems.map((item) => [item.id, item.tokens]),
@@ -93,14 +105,6 @@ export function explainContextRemeasurementDrift(
   for (const id of ids) {
     itemOccupancyChange +=
       (currentTokens.get(id) ?? 0) - (previousTokens.get(id) ?? 0);
-  }
-
-  const estimatedInputs = new Set<string>();
-  for (const item of input.previous.residentItems) {
-    if (item.estimated) estimatedInputs.add(item.id);
-  }
-  for (const item of input.currentVisibleItems) {
-    if (item.estimated) estimatedInputs.add(item.id);
   }
 
   let totalWindowChange = 0;

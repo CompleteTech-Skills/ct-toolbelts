@@ -5,6 +5,11 @@ import type {
   OwnOrganization,
 } from "../../core/src/own-organization.ts";
 import { noOrganizations } from "../../core/src/own-organization.ts";
+import type { LibraryEntry } from "../../core/src/belt-library.ts";
+import {
+  organizationAffectedCopies,
+  type OrganizationAffectedCopiesInput,
+} from "./organization-affected-copies.ts";
 import {
   organizationMembershipOverview,
   ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION,
@@ -34,6 +39,8 @@ export type OrganizationCheckPageInput = {
   readonly previous: OrganizationCheckSnapshot;
   readonly current?: OrganizationCheckSnapshot;
   readonly reviewing?: string;
+  readonly libraryEntries?: readonly LibraryEntry[];
+  readonly ownerFacts?: OrganizationAffectedCopiesInput["ownerFacts"];
 };
 
 export type OrganizationCheckPageResult = {
@@ -92,6 +99,8 @@ function pageView(
   current: OrganizationCheckSnapshot,
   reviewing: string | null,
   refresh: OrganizationReviewRefreshResult | null,
+  libraryEntries: readonly LibraryEntry[],
+  ownerFacts: OrganizationAffectedCopiesInput["ownerFacts"],
 ): PickerView {
   const overview = organizationMembershipOverview(
     current.organizations,
@@ -208,6 +217,12 @@ function pageView(
         el("p", {}, presentMessage),
         el("p", {}, evidenceMessage),
         ...(refresh === null ? [] : refresh.view.body),
+        organizationAffectedCopies({
+          organization: reviewing,
+          libraryEntries,
+          ownerFacts,
+          organizations: current.organizations,
+        }),
       ),
     );
   }
@@ -258,7 +273,14 @@ export function organizationCheckPage(
       { organizations: current.organizations },
     );
   }
-  const view = pageView(input.previous, current, reviewing, refresh);
+  const view = pageView(
+    input.previous,
+    current,
+    reviewing,
+    refresh,
+    input.libraryEntries ?? [],
+    input.ownerFacts ?? [],
+  );
   return Object.freeze({ view, refresh, reviewedOrganization: reviewing });
 }
 

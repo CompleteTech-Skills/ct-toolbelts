@@ -131,9 +131,13 @@ function parseMemory(text: string | undefined): MemoryState | null {
       return null;
     }
     const asked: string[] = [];
+    const seen = new Set<string>();
     for (const key of rawEntry.asked) {
       if (typeof key !== "string" || !sha256Pattern.test(key)) return null;
-      if (!asked.includes(key)) asked.push(key);
+      if (!seen.has(key)) {
+        seen.add(key);
+        asked.push(key);
+      }
     }
     projects[hash] = { optedOut: rawEntry.optedOut, asked };
   }
