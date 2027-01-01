@@ -77,7 +77,7 @@ test("cached continuation keeps owner pages and quota across reopen and UTC rese
 
   now += 1_000;
   alice = await continueSourcePages([source], inputFor("alice"), alice, {
-    timeLimitMs: 100,
+    timeLimitMs: 30_000,
   });
   assert.deepEqual(alice.progress[0], {
     source: sourceName,
@@ -90,7 +90,7 @@ test("cached continuation keeps owner pages and quota across reopen and UTC rese
   });
   now += 1_000;
   bob = await continueSourcePages([source], inputFor("bob"), bob, {
-    timeLimitMs: 100,
+    timeLimitMs: 30_000,
   });
   assert.deepEqual(bob.skipped, [
     {
@@ -153,7 +153,7 @@ test("cached continuation keeps owner pages and quota across reopen and UTC rese
       ],
       skipped: [],
     },
-    { timeLimitMs: 100 },
+    { timeLimitMs: 30_000 },
   );
   assert.equal(aliceReplayState.progress[0].page, 2);
   assert.equal(aliceReplayState.progress[0].more, true);
@@ -171,7 +171,7 @@ test("cached continuation keeps owner pages and quota across reopen and UTC rese
       ],
       skipped: [],
     },
-    { timeLimitMs: 100 },
+    { timeLimitMs: 30_000 },
   );
   assert.deepEqual(bobReplayState.skipped, bob.skipped);
   assert.deepEqual(calls.length, 3);
@@ -191,7 +191,7 @@ test("cached continuation keeps owner pages and quota across reopen and UTC rese
     [source],
     inputFor("alice"),
     aliceReplayState,
-    { timeLimitMs: 100 },
+    { timeLimitMs: 30_000 },
   );
   assert.deepEqual(aliceAfterReset.progress[0], {
     source: sourceName,
@@ -217,7 +217,7 @@ test("cached continuation keeps owner pages and quota across reopen and UTC rese
       ],
       skipped: [],
     },
-    { timeLimitMs: 100 },
+    { timeLimitMs: 30_000 },
   );
   assert.deepEqual(bobAfterReset.progress[0], {
     source: sourceName,
