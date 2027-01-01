@@ -61,7 +61,14 @@ function childPath(parent: string, key: string): string {
   return parent === "$" ? segment : `${parent}.${segment}`;
 }
 
-function stringFix(field: string, rule: Record<string, any>, value: string) {
+function stringFix(
+  field: string,
+  rule: { minLength?: number; maxLength?: number },
+  value: string,
+) {
+  const sharedName = rule === schema.$defs.name;
+  const nameCharacters =
+    "ASCII letters, digits, dots (.), underscores (_) or hyphens (-)";
   let fix = "Use text matching the documented belt format.";
   if (field === "version")
     fix =
@@ -76,11 +83,38 @@ function stringFix(field: string, rule: Record<string, any>, value: string) {
   else if (field.endsWith(".fingerprint"))
     fix =
       "Use sha256: followed by exactly 64 lowercase hexadecimal characters.";
+  else if (sharedName) {
+    const kind =
+      field === "name"
+        ? "belt"
+        : field.endsWith(".server")
+          ? "server"
+          : "skill";
+    fix = `Start the ${kind} name with an ASCII letter or digit. Then use only ${nameCharacters}.`;
+  } else if (rule === schema.$defs.tool.properties.name)
+    fix = `Use 1 to 128 ${nameCharacters} for the tool name. Any of these can come first.`;
+  else if (rule === schema.$defs.skill.properties.found_on.items)
+    fix =
+      "Use 1 to 64 characters for the discovery ID. Start with a lowercase ASCII letter or digit. Then use only lowercase ASCII letters, digits, dots (.) or hyphens (-).";
+  else if (field.endsWith(".package")) {
+    const npm =
+      "For npm, use lowercase names as in npm:name@1.2.3 or npm:@scope/name@1.2.3. Avoid ranges and floating tags.";
+    const oci =
+      "For OCI, use a lowercase image path as in oci:registry.example.org/team/image@1.2.3. Use a tag of at most 128 characters without build metadata (+).";
+    const form = value.startsWith("npm:")
+      ? npm
+      : value.startsWith("oci:")
+        ? oci
+        : `${npm} ${oci}`;
+    fix = `The belt format requires an exact SemVer version. ${form}`;
+  } else if (field.endsWith(".url"))
+    fix =
+      "Start the HTTPS URL with https:// followed by a DNS host or bracketed IPv6 address in hexadecimal. Omit credentials. Use a port from 0 to 65535 if needed. Percent-encode spaces and other disallowed characters.";
 
   const length = [...value].length;
   const tooShort = rule.minLength !== undefined && length < rule.minLength;
   const tooLong = rule.maxLength !== undefined && length > rule.maxLength;
-  if (tooShort || tooLong) {
+  if (sharedName || tooShort || tooLong) {
     const min = rule.minLength ?? 0;
     const max = rule.maxLength;
     const bound =
