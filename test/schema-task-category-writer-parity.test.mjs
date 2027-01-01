@@ -82,7 +82,14 @@ const metadataWitnesses = [
     accepted: true,
   },
   {
-    name: "empty task list and minimum strings",
+    name: "empty task list",
+    edit(belt) {
+      belt.tasks = [];
+    },
+    accepted: true,
+  },
+  {
+    name: "minimum string lengths",
     edit(belt) {
       belt.tasks = ["x"];
       belt.category = "y";
