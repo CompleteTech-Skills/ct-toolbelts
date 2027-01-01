@@ -216,6 +216,9 @@ function summarizeDraft(
   };
 }
 
+const VALID_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const INVALID_NAME_MESSAGE = "Invalid belt name.";
+
 // Save joins submission errors into one string. Revalidate the current draft
 // separately: a discarded form index cannot be inferred from its remaining rows.
 function currentFormMessage(
@@ -233,11 +236,8 @@ function currentFormMessage(
     return name === rejectedName ? message : undefined;
 
   const errors: string[] = [];
-  if (
-    message.startsWith("Invalid belt name.") &&
-    !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(name)
-  )
-    errors.push("Invalid belt name.");
+  if (message.startsWith(INVALID_NAME_MESSAGE) && !VALID_NAME.test(name))
+    errors.push(INVALID_NAME_MESSAGE);
   if (message.startsWith(MULTIPLE_NAMES_MESSAGE) && name === rejectedName)
     errors.push(MULTIPLE_NAMES_MESSAGE);
   if (!next && message.endsWith(INVALID_SELECTION_MESSAGE))
@@ -406,8 +406,9 @@ function checkboxReview(draft: GroupDraft, message?: string) {
     rows,
     notice,
     error,
+    namePattern: error === INVALID_NAME_MESSAGE ? VALID_NAME.source : undefined,
     rejectedName:
-      error && !error.startsWith("The belt could not be saved")
+      error === NAME_TAKEN_MESSAGE || error === MULTIPLE_NAMES_MESSAGE
         ? (draft.state.name ?? draft.question.suggestedName)
         : undefined,
     // Replacing [] with a nonempty indented array adds two more spaces.

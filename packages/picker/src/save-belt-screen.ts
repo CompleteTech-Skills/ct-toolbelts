@@ -56,6 +56,8 @@ function decodeSelectedIndexes(
       hasInvalid = true;
       continue;
     }
+    // Keep the shown row's own reference through answerDraft. Equal IDs
+    // can belong to different checkboxes in a version review.
     selected.push(item.ref);
   }
   return { selected, hasInvalid };
@@ -171,10 +173,75 @@ function serversWithMultipleOrigins(question: SaveQuestion): Set<string> {
   return servers;
 }
 
+// The attribution view uses one index per displayed row. Tools contribute
+// independently, but only the first checked skill for a folder survives Save.
+// Give each site in that folder one row, even if several choices share it.
+function saveAttribution(question: SaveQuestion, checked: readonly boolean[]) {
+  const items: SaveQuestion["items"] = [];
+  const visible: ItemRef[] = [];
+  const folders = new Map<
+    string,
+    { id: number; sites: Map<string | undefined, number> }
+  >();
+  const included = new Set<string>();
+  const controls = question.items.map((row, position) => {
+    const { item, ref } = row;
+    const add = (item: BeltItem) => {
+      const index = items.length;
+      items.push({
+        ...row,
+        item,
+        ref: { kind: ref.kind, id: String(index) },
+      });
+      return index;
+    };
+    if (item.kind === "tool") {
+      const index = add(item);
+      if (checked[position]) visible.push(items[index].ref);
+      return { indexes: [index] };
+    }
+    const key = JSON.stringify([item.repo, item.path]);
+    const folder = folders.get(key) ?? {
+      id: folders.size,
+      sites: new Map<string | undefined, number>(),
+    };
+    folders.set(key, folder);
+    const indexes = (item.found_on?.length ? item.found_on : [undefined]).map(
+      (site) => {
+        let index = folder.sites.get(site);
+        if (index === undefined) {
+          index = add(
+            site === undefined ? item : { ...item, found_on: [site] },
+          );
+          folder.sites.set(site, index);
+        }
+        return index;
+      },
+    );
+    if (checked[position] && !included.has(key)) {
+      included.add(key);
+      for (const index of indexes) visible.push(items[index].ref);
+    }
+    return { folder: folder.id, indexes };
+  });
+  return {
+    controls,
+    view: saveQuestionSiteAttributionView({ ...question, items }, visible),
+  };
+}
+
 /** Render the suggested name and each candidate as a separately labelled checkbox. */
 export function saveQuestionView(
   question: SaveQuestion,
   state: SaveQuestionViewState = {},
+): PickerView {
+  return renderSaveForm(question, state);
+}
+
+function renderSaveForm(
+  question: SaveQuestion,
+  state: SaveQuestionViewState,
+  posted?: ReadonlySet<string>,
 ): PickerView {
   const name = state.name ?? question.suggestedName;
   const selected = new Set(
@@ -189,15 +256,14 @@ export function saveQuestionView(
     if (items.length > 1 && !conflicts.has(key))
       linked.set(key, String(linked.size));
   }
-  // Attribution looks up a single index per reference. Give each displayed
-  // row its own identity there, including every member of a linked choice.
-  const attributionItems = question.items.map((row, index) => ({
-    ...row,
-    ref: { kind: row.ref.kind, id: String(index) },
-  }));
-  const attributed = attributionItems.filter((_, index) =>
-    selected.has(refKey(question.items[index].ref)),
+  // Save expands compatible references. Conflicting checkboxes remain
+  // individual choices on a rejected submission, just as on a rebase.
+  const checkedRows = question.items.map(({ ref }, index) =>
+    posted && conflicts.has(refKey(ref))
+      ? posted.has(String(index))
+      : selected.has(refKey(ref)),
   );
+  const attribution = saveAttribution(question, checkedRows);
   const multipleOrigins = serversWithMultipleOrigins(question);
   const children: ViewNode[] = [el("h2", {}, "Save a belt?")];
   if (state.message !== undefined && state.message.length > 0) {
@@ -245,7 +311,7 @@ export function saveQuestionView(
               type: "checkbox",
               name: "selected",
               value: String(index),
-              ...(selected.has(refKey(ref)) ? { checked: true } : {}),
+              ...(checkedRows[index] ? { checked: true } : {}),
               "aria-describedby": statusId,
               ...(link === undefined ? {} : { "data-save-linked": link }),
             }),
@@ -264,10 +330,7 @@ export function saveQuestionView(
         );
       }),
     ),
-    saveQuestionSiteAttributionView(
-      { ...question, items: attributionItems },
-      attributed.map((row) => row.ref),
-    ),
+    attribution.view,
     el("button", { type: "submit", name: "choice", value: "save" }, "Save"),
     el(
       "button",
@@ -291,9 +354,18 @@ export function saveQuestionView(
     ),
   );
 
+  const form = actionForm(SAVE_QUESTION_ACTION, {}, ...children);
   return {
     title: "Save a belt",
-    body: [actionForm(SAVE_QUESTION_ACTION, {}, ...children)],
+    body: [
+      {
+        ...form,
+        attrs: {
+          ...form.attrs,
+          "data-save-attribution": JSON.stringify(attribution.controls),
+        },
+      },
+    ],
     announcement: state.message ?? null,
   };
 }
@@ -364,10 +436,14 @@ export async function submitSaveQuestion(
   const shouldKeepForm = choice === "save" && result.status !== "saved";
   return {
     result,
-    view: saveQuestionView(question, {
-      name,
-      selected: shouldKeepForm ? selected : undefined,
-      message: messageFor(result),
-    }),
+    view: renderSaveForm(
+      question,
+      {
+        name,
+        selected: shouldKeepForm ? selected : undefined,
+        message: messageFor(result),
+      },
+      shouldKeepForm ? new Set(selectedEntries) : undefined,
+    ),
   };
 }

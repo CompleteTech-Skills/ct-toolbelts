@@ -98,18 +98,27 @@ function canonicalValue(value: unknown): unknown {
   return value;
 }
 
-function itemDefinitionKey(item: SaveQuestionItem): string {
-  return JSON.stringify(canonicalValue(item.item));
+function candidateIdentity({ ref, item }: SaveQuestionItem): string {
+  return JSON.stringify(
+    item.kind === "skill"
+      ? [refKey(ref), item.kind, item.repo, item.path]
+      : [
+          refKey(ref),
+          item.kind,
+          item.server,
+          item.tools.map((tool) => tool.name).sort(),
+        ],
+  );
 }
 
 // Match exact definitions first, distinguishing repeated copies by occurrence.
 function reviewRowKeys(question: SaveQuestion) {
   const occurrences = new Map<string, number>();
   return question.items.map((row) => {
-    const definition = JSON.stringify([
-      refKey(row.ref),
-      itemDefinitionKey(row),
-    ]);
+    // A complete JSON array is an unambiguous prefix for live identity
+    // checks. Explicit rebases still compare the entire definition.
+    const definition =
+      candidateIdentity(row) + JSON.stringify(canonicalValue(row.item));
     const occurrence = occurrences.get(definition) ?? 0;
     occurrences.set(definition, occurrence + 1);
     return definition + occurrence;
@@ -172,16 +181,21 @@ export function reviewDraft(
     if (!selected.has(key)) return false;
     const prior = state.selectedCandidates?.[key];
     if (!prior) return true;
+    if (prior.includes(rowKeys[index])) return true;
     const count = byRef.get(key)!.length;
-    // A single ordinary row follows live origin updates. A newly conflicting
-    // choice with the same members remains blocked by Save pending a refresh.
+    // Live origin or revision changes can affect feedback for an ordinary
+    // choice. A reused reference alone cannot identify a replacement.
     if (
-      !separate.has(key) &&
-      prior.length === count &&
-      (count === 1 || conflicts.has(key))
+      separate.has(key) ||
+      prior.length !== count ||
+      (count > 1 && !conflicts.has(key))
     )
-      return true;
-    return prior.includes(rowKeys[index]);
+      return false;
+    const identity = candidateIdentity(row);
+    return (
+      prior.filter((entry) => entry.startsWith(identity)).length ===
+      rowKeys.filter((entry) => entry.startsWith(identity)).length
+    );
   });
   const withheld = withheldReferences(question, conflicts, matches, selected);
   const needsFreshReview = withheld.size > 0;
@@ -255,40 +269,64 @@ function matchReviewRows(
       matched.add(prior);
     }
   }
-  pairUnique(({ ref, item }) =>
-    JSON.stringify(
-      item.kind === "skill"
-        ? [refKey(ref), item.repo, item.path]
-        : [
-            refKey(ref),
-            item.server,
-            item.tools.map((tool) => tool.name).sort(),
-          ],
-    ),
-  );
+  pairUnique(candidateIdentity);
   pairUnique((row) => refKey(row.ref));
   return { previousIndex, matched };
 }
 
-function selectedKeySet(
-  selected: readonly ItemRef[],
-  knownKeys: ReadonlySet<string>,
-): Set<string> {
-  const keys = new Set<string>();
-  for (const ref of selected) {
-    if (
-      ref &&
-      typeof ref === "object" &&
-      typeof ref.kind === "string" &&
-      typeof ref.id === "string"
-    ) {
-      const key = refKey(ref);
-      if (knownKeys.has(key)) {
-        keys.add(key);
+// answerDraft passes the actual ref objects decoded from the shown indexes.
+// Keep that row information until we have a definition snapshot. A copied
+// reference or a ref object reused by two rows cannot identify a checkbox.
+function submittedRows(
+  question: SaveQuestion,
+  draft: SaveReviewDraft,
+  rowKeys: readonly string[],
+) {
+  const indexes = new Map<string, number[]>();
+  question.items.forEach(({ ref }, index) => {
+    const key = refKey(ref);
+    const group = indexes.get(key) ?? [];
+    group.push(index);
+    indexes.set(key, group);
+  });
+  const selected = new Set<string>();
+  const resolved = new Set<string>();
+  const separate = new Set(draft.separateRefs);
+  const withheld = new Map<string, ItemRef>();
+  for (const ref of draft.selected) {
+    if (!ref || typeof ref.kind !== "string" || typeof ref.id !== "string")
+      continue;
+    const key = refKey(ref);
+    const group = indexes.get(key);
+    if (!group || resolved.has(key)) continue;
+    const snapshot = draft.selectedCandidates?.[key];
+    if (snapshot) {
+      resolved.add(key);
+      const matches = group.filter((index) =>
+        snapshot.includes(rowKeys[index]),
+      );
+      for (const index of matches) selected.add(rowKeys[index]);
+      // The shown question itself may have been changed in place. Do not
+      // let a new use default stand in for an unmatched earlier check.
+      if (
+        matches.length !== snapshot.length ||
+        matches.length !== group.length
+      ) {
+        separate.add(key);
+        if (matches.length === 0) withheld.set(key, freezeRef(ref));
       }
+    } else if (group.length === 1) {
+      selected.add(rowKeys[group[0]]);
+    } else {
+      separate.add(key);
+      const matches = group.filter(
+        (index) => question.items[index].ref === ref,
+      );
+      if (matches.length === 1) selected.add(rowKeys[matches[0]]);
+      else withheld.set(key, freezeRef(ref));
     }
   }
-  return keys;
+  return { indexes, selected, separate, withheld };
 }
 
 function versionDetail(entry: SaveQuestionItem): string {
@@ -330,20 +368,18 @@ export function rebaseSaveReviewSelection(
     refreshedQuestion,
     nextKeys,
   );
-  const oldKnownKeys = new Set(
-    previousQuestion.items.map((row) => refKey(row.ref)),
-  );
-  const oldSelected = selectedKeySet(previousDraft.selected, oldKnownKeys);
-  const previouslySeparate = new Set(previousDraft.separateRefs);
+  const {
+    indexes,
+    selected: oldSelected,
+    separate: previouslySeparate,
+    withheld,
+  } = submittedRows(previousQuestion, previousDraft, oldKeys);
   const { conflicts } = saveReferenceGroups(refreshedQuestion);
   const separate = new Set([...previouslySeparate, ...conflicts]);
 
   const oldChoices = previousQuestion.items.map((row, index) => {
     const key = refKey(row.ref);
-    const wasSelected =
-      oldSelected.has(key) &&
-      (previousDraft.selectedCandidates?.[key]?.includes(oldKeys[index]) ??
-        true);
+    const wasSelected = !withheld.has(key) && oldSelected.has(oldKeys[index]);
     const wasExplicitlyEdited =
       previouslySeparate.has(key) || wasSelected !== row.checked;
     return { previousItem: row, wasSelected, wasExplicitlyEdited };
@@ -380,7 +416,7 @@ export function rebaseSaveReviewSelection(
     }
     // A use event is keyed by reference. It cannot establish that an
     // additional member of a previously reviewed reference was used.
-    const sibling = oldKnownKeys.has(key);
+    const sibling = indexes.has(key);
     const checked = !sibling && nextItem.checked;
     return { ref, key, checked, addedItem: nextItem, sibling };
   });
@@ -401,7 +437,6 @@ export function rebaseSaveReviewSelection(
     conflicts,
     choices.map((choice) => choice.checked),
   );
-  const withheld = new Map<string, ItemRef>();
   const selected: ItemRef[] = [];
   const carriedSelections: ItemRef[] = [];
   const carriedDeselections: ItemRef[] = [];
@@ -526,7 +561,7 @@ export function saveReviewSelectionRebaseSummary(
       el(
         "p",
         {},
-        "Items sharing a reference are saved together. Review these choices before selecting them again",
+        "Some checks could not be matched safely. Review these choices before selecting them again",
         ...rebase.withheld.map(formatRefSuffix),
         ".",
       ),

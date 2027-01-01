@@ -278,7 +278,17 @@ function scheduleAnnouncement(announcement, message, requestId) {
 }
 function updateSaveAttribution(form) {
   if (!(form instanceof HTMLFormElement)) return;
-  const selected = new Set(Array.from(form.querySelectorAll('input[name="selected"]:checked'), (input) => input.value));
+  const controls = JSON.parse(form.getAttribute?.("data-save-attribution") ?? "[]");
+  const selected = new Set();
+  const folders = new Set();
+  for (const input of form.querySelectorAll('input[name="selected"]:checked')) {
+    const { folder, indexes } = controls[input.value] ?? { indexes: [input.value] };
+    if (folder !== undefined) {
+      if (folders.has(folder)) continue;
+      folders.add(folder);
+    }
+    for (const index of indexes) selected.add(String(index));
+  }
   for (const item of form.querySelectorAll("[data-save-attribution-item]")) {
     item.hidden = !selected.has(item.getAttribute("data-save-attribution-item"));
   }
@@ -397,7 +407,10 @@ function updateSaveReview(form, review, selectionChanged) {
   const error = form.querySelector('[role="status"]');
   if (error) {
     const notice = !selectionChanged && review.notice && error.textContent.includes(review.notice) ? review.notice : "";
-    const message = review.rejectedName === undefined || name === review.rejectedName ? review.error : "";
+    const applies = review.namePattern
+      ? !new RegExp(review.namePattern).test(name)
+      : review.rejectedName === undefined || name === review.rejectedName;
+    const message = applies ? review.error : "";
     error.textContent = [message, notice].filter(Boolean).join(" ");
     error.hidden = !error.textContent;
   }
@@ -449,8 +462,18 @@ document.addEventListener("submit", async (event) => {
   cancelAnnouncementTimer();
   const focusedId = document.activeElement instanceof HTMLElement ? document.activeElement.id : "";
   const announcement = document.getElementById("announcement");
+  const locked = [];
   try {
     const data = new FormData(form, event.submitter);
+    // Group responses replace the whole draft. Capture its fields before
+    // disabling them, and keep newer edits out of the pending replacement.
+    if (event.submitter?.name === "save-selection-group") {
+      for (const control of form.elements) {
+        if (control.disabled) continue;
+        locked.push(control);
+        control.disabled = true;
+      }
+    }
     const response = await fetch("/action", {
       method: "POST",
       body: new URLSearchParams(data),
@@ -479,6 +502,8 @@ document.addEventListener("submit", async (event) => {
     if (requestId === latestRequest) {
       scheduleAnnouncement(announcement, "The request failed. Reopen the picker from the agent.", requestId);
     }
+  } finally {
+    for (const control of locked) control.disabled = false;
   }
 });`;
 
