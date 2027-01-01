@@ -107,13 +107,24 @@ function cloneSnapshot(snapshot: SkillFolderSnapshot): SkillFolderSnapshot {
   };
 }
 
+type Waiter = {
+  resolve: (snapshot: SkillFolderSnapshot) => void;
+  reject: (error: unknown) => void;
+};
+
+function abortReason(signal: AbortSignal): unknown {
+  return (
+    signal.reason ?? new DOMException("The operation was aborted", "AbortError")
+  );
+}
+
 /**
  * Wrap a snapshot reader so simultaneous uncached reads for the same
  * repository, exact folder, and full commit share a single pending read.
  *
  * Each caller receives an independent clone of snapshot bytes and metadata.
- * The pending entry is removed as soon as the read settles (success or
- * failure) so the durable disk cache remains responsible for reuse.
+ * Retire the read when it settles or its last waiter cancels. The durable
+ * disk cache remains responsible for reuse.
  */
 export function createCoalescedSnapshotReader(
   readSnapshot: SnapshotReader,
@@ -122,82 +133,70 @@ export function createCoalescedSnapshotReader(
     throw new TypeError("readSnapshot must be a function");
   }
 
-  const inFlight = new Map<string, Promise<SkillFolderSnapshot>>();
+  const inFlight = new Map<string, Set<Waiter>>();
+
+  function retire(key: string, waiters: Set<Waiter>): void {
+    // An abandoned source may settle after a retry has taken its place.
+    if (inFlight.get(key) === waiters) inFlight.delete(key);
+  }
+
+  async function startRead(
+    key: string,
+    request: SkillFolderIdentity,
+    waiters: Set<Waiter>,
+  ): Promise<void> {
+    try {
+      const snapshot = await readSnapshot(request);
+      if (!waiters.size) return;
+      const copy = cloneSnapshot(snapshot);
+      for (const waiter of waiters) waiter.resolve(copy);
+    } catch (error) {
+      for (const waiter of waiters) waiter.reject(error);
+    } finally {
+      retire(key, waiters);
+    }
+  }
 
   return async (
     identity: SkillFolderIdentity,
     options?: SnapshotReadOptions,
   ): Promise<SkillFolderSnapshot> => {
     const signal = options?.signal;
-    if (signal?.aborted) {
-      return Promise.reject(
-        signal.reason ??
-          new DOMException("The operation was aborted", "AbortError"),
-      );
-    }
+    if (signal?.aborted) throw abortReason(signal);
+
     const key = snapshotKey(identity);
-    let pending = inFlight.get(key);
-    if (!pending) {
-      const request: SkillFolderIdentity = {
+    const existing = inFlight.get(key);
+    const waiters = existing ?? new Set<Waiter>();
+    if (!existing) inFlight.set(key, waiters);
+
+    // Register even the first waiter before the reader can reenter or abort.
+    let onAbort: (() => void) | undefined;
+    const pending = new Promise<SkillFolderSnapshot>((resolve, reject) => {
+      const waiter = { resolve, reject };
+      waiters.add(waiter);
+      if (!signal) return;
+      onAbort = () => {
+        if (!waiters.delete(waiter)) return;
+        if (!waiters.size) retire(key, waiters);
+        reject(abortReason(signal));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) onAbort();
+    });
+
+    if (!existing && waiters.size) {
+      const request = {
         repository: identity.repository,
         folder: identity.folder,
         commit: identity.commit,
       };
-      let resolveRead!: (snapshot: SkillFolderSnapshot) => void;
-      let rejectRead!: (error: unknown) => void;
-      const read = new Promise<SkillFolderSnapshot>((resolve, reject) => {
-        resolveRead = resolve;
-        rejectRead = reject;
-      });
-      pending = read.finally(() => {
-        if (inFlight.get(key) === pending) {
-          inFlight.delete(key);
-        }
-      });
-      inFlight.set(key, pending);
-
-      // Publish the pending promise before entering injected code. A reader
-      // may synchronously request this same pin while it starts the read.
-      let result: Promise<SkillFolderSnapshot>;
-      try {
-        result = Promise.resolve(readSnapshot(request));
-      } catch (error) {
-        rejectRead(error);
-        result = Promise.reject(error);
-      }
-      void result.then(cloneSnapshot).then(resolveRead, rejectRead);
+      void startRead(key, request, waiters);
     }
-    if (!signal) return pending.then(cloneSnapshot);
 
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const cleanup = () => signal.removeEventListener("abort", onAbort);
-      const onAbort = () => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(
-          signal.reason ??
-            new DOMException("The operation was aborted", "AbortError"),
-        );
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      pending.then(
-        (snapshot) => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          resolve(cloneSnapshot(snapshot));
-        },
-        (error: unknown) => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          reject(error);
-        },
-      );
-      // Cover a signal that became aborted while the listener was registered.
-      if (signal.aborted) onAbort();
-    });
+    try {
+      return cloneSnapshot(await pending);
+    } finally {
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+    }
   };
 }
