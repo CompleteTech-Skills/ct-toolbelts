@@ -224,7 +224,7 @@ test("explains unknown capacity and half-up display boundaries alongside replay"
   assert.equal(scaled.itemCountContribution, 1);
   assert.equal(scaled.contextContribution, 16.875);
 
-  const tieItems = [tool(9_779)];
+  const tieItems = [tool(9_764)];
   const tieReplay = calculateLoadScoreMixedSequence({
     initial: { totalContext: 100_000, multiplier: 5 },
     items: [{ key: "base", item: tieItems[0] }],
@@ -233,13 +233,14 @@ test("explains unknown capacity and half-up display boundaries alongside replay"
   const tieExplanation = explainLoadScore({
     totalContext: 100_000,
     multiplier: 5,
-    items: [tool(9_779), tool(16)],
+    items: [tool(9_764), tool(16)],
   });
   assert.equal(tieReplay.steps[0].score.display, "25.5");
   assert.deepEqual(tieReplay.steps[0].score, tieExplanation.score);
   assert.equal(tieExplanation.score.level, "warning");
   assert.equal(tieExplanation.itemCountContribution, 1);
-  assert.equal(tieExplanation.contextContribution, 24.4875);
+  assert.equal(tieExplanation.contextContribution, 24.45);
+  assert.equal(tieExplanation.score.rawScore, 25.45);
 });
 
 test("keeps measured resident capacity fixed while the resident item grows", () => {
