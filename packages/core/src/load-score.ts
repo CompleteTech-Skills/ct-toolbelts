@@ -109,7 +109,7 @@ function add(a: Fraction, b: Fraction): Fraction {
   return { num: a.num * (den / a.den) + b.num * (den / b.den), den };
 }
 
-function measuredResidentTokens(input: LoadScoreInput): Fraction {
+function measureResidents(input: LoadScoreInput) {
   if (
     (input.residentTokens === undefined) !==
     (input.residentCount === undefined)
@@ -129,7 +129,8 @@ function measuredResidentTokens(input: LoadScoreInput): Fraction {
     );
   }
 
-  let total = decimalFraction(unlisted);
+  const unlistedTokens = decimalFraction(unlisted);
+  let total = unlistedTokens;
   for (const item of input.items) {
     const tokens = nonNegativeFinite("item tokens", item.tokens);
     const present = itemIsPresent(item);
@@ -142,7 +143,7 @@ function measuredResidentTokens(input: LoadScoreInput): Fraction {
       );
     }
   }
-  return total;
+  return { unlistedCount, unlistedTokens, total };
 }
 
 /** Returns the resident tokens included in the score's available capacity. */
@@ -158,7 +159,7 @@ export function calculateResidentTokenTotal(
   validateCombinedCount(unlistedCount, listedCount, itemCountAdjustment);
   return finiteFractionToNumber(
     "residentTokens",
-    measuredResidentTokens(input),
+    measureResidents(input).total,
   );
 }
 
@@ -336,53 +337,29 @@ export function calculateLoadScore(
   input: LoadScoreInput,
   itemCountAdjustment: -1 | 0 = 0,
 ): LoadScore {
-  const multiplier = nonNegativeFinite("multiplier", input.multiplier ?? 5);
-  if (
-    (input.residentTokens === undefined) !==
-    (input.residentCount === undefined)
-  ) {
-    throw new RangeError(
-      "residentTokens and residentCount must be given together",
-    );
-  }
-  const unlistedResidentTokens =
-    input.residentTokens === undefined
-      ? 0
-      : nonNegativeFinite("residentTokens", input.residentTokens);
-  const unlistedResidentCount = safeResidentCount(input.residentCount ?? 0);
-  if (unlistedResidentCount === 0 && unlistedResidentTokens > 0) {
-    throw new RangeError(
-      "residentTokens must be zero when residentCount is zero",
-    );
-  }
-  let itemCount = BigInt(unlistedResidentCount);
-  let exactTokens: Fraction = decimalFraction(unlistedResidentTokens);
-  const residentTokens = measuredResidentTokens(input);
+  return createLoadScoreAccumulator(input).score(itemCountAdjustment);
+}
 
-  for (const item of input.items) {
+/** Track current usage against the original measurement as new items arrive. */
+export function createLoadScoreAccumulator(input: LoadScoreInput) {
+  const multiplier = nonNegativeFinite("multiplier", input.multiplier ?? 5);
+  const residents = measureResidents(input);
+  let listedCount = 0n;
+  let exactTokens = residents.unlistedTokens;
+
+  function countItem(item: LoadItem) {
     const tokens = nonNegativeFinite("item tokens", item.tokens);
-    if (item.inContext !== undefined || item.residentTokens !== undefined) {
-      const present = itemIsPresent(item);
-      if (present) {
-        itemCount += 1n;
-        exactTokens = add(exactTokens, decimalFraction(tokens));
-      }
-      continue;
-    }
-    if (
-      (!item.loaded && !item.resident) ||
-      (item.kind === "tool" && item.definitionInContext === false)
-    )
-      continue;
-    itemCount += 1n;
+    if (!itemIsPresent(item)) return;
+    listedCount += 1n;
     exactTokens = add(exactTokens, decimalFraction(tokens));
   }
+  for (const item of input.items) countItem(item);
 
   let contextCapacity: number | null = null;
   let capacityFraction: Fraction | null = null;
   if (input.freeContext !== undefined) {
     const free = nonNegativeFinite("freeContext", input.freeContext);
-    capacityFraction = add(decimalFraction(free), residentTokens);
+    capacityFraction = add(decimalFraction(free), residents.total);
     contextCapacity = finiteFractionToNumber(
       "contextCapacity",
       capacityFraction,
@@ -391,17 +368,44 @@ export function calculateLoadScore(
     contextCapacity = nonNegativeFinite("totalContext", input.totalContext);
     capacityFraction = decimalFraction(contextCapacity);
   }
-  const exactItemCount = validateCombinedCount(
-    unlistedResidentCount,
-    itemCount - BigInt(unlistedResidentCount),
-    itemCountAdjustment,
-  );
-  const scoredItemCount = Number(exactItemCount);
-  const tokensUsed = finiteFractionToNumber("tokensUsed", exactTokens);
-  if (contextCapacity === null || contextCapacity === 0 || !capacityFraction) {
+
+  return {
+    addItem(item: LoadItem) {
+      // Additions were absent at measurement, even if marked resident.
+      countItem({ ...item, resident: false });
+    },
+    score(itemCountAdjustment: -1 | 0 = 0): LoadScore {
+      const count = validateCombinedCount(
+        residents.unlistedCount,
+        listedCount,
+        itemCountAdjustment,
+      );
+      return scoreFromTotals(
+        Number(count),
+        exactTokens,
+        contextCapacity,
+        capacityFraction,
+        multiplier,
+      );
+    },
+  };
+}
+
+function scoreFromTotals(
+  scoredItemCount: number,
+  exactTokens: Fraction,
+  contextCapacity: number | null,
+  capacityFraction: Fraction | null,
+  multiplier: number,
+): LoadScore {
+  if (
+    contextCapacity === null ||
+    !capacityFraction ||
+    capacityFraction.num === 0n
+  ) {
     return {
       itemCount: scoredItemCount,
-      tokensUsed,
+      tokensUsed: finiteFractionToNumber("tokensUsed", exactTokens),
       contextCapacity,
       percentUsed: null,
       rawScore: null,
@@ -417,6 +421,8 @@ export function calculateLoadScore(
       capacityFraction,
       multiplier,
     );
+  const { display, tenths } = displayFromRawScore(rawScoreFraction);
+  const tokensUsed = finiteFractionToNumber("tokensUsed", exactTokens);
   const quotient = tokensUsed / contextCapacity;
   const rawPercentUsed = quotient * 100;
   const percentUsed =
@@ -436,7 +442,6 @@ export function calculateLoadScore(
           product >= MIN_NORMAL_NUMBER
         ? rawFloat
         : fractionToNumber(rawScoreFraction);
-  const { display, tenths } = displayFromRawScore(rawScoreFraction);
   const level: LoadScoreLevel =
     tenths >= 750n
       ? "strong-warning"
