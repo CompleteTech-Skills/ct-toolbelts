@@ -196,7 +196,7 @@ function copyRow(row: ImportRow): ImportRow {
   };
 }
 
-function beltToRows(belt: Belt): ImportRow[] {
+export function beltToRows(belt: Belt): ImportRow[] {
   const rows: ImportRow[] = [];
   for (const item of belt.items) {
     if (item.kind === "skill") {

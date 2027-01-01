@@ -1,11 +1,12 @@
-/** Read-only reverse lookup of import preview folders and their pinned commits. */
+/** Read-only reverse lookup of import and saved-library folder pins. */
 
 import type { ImportRow } from "../../core/src/import-preview.ts";
 import { el, type ViewElement, type ViewNode } from "./picker-view.ts";
 
 export type ImportFolderPinOccurrence = {
-  /** One-based position in the original ImportRow array, including tool rows. */
+  /** One-based position in the source ImportRow array, including tool rows. */
   readonly rowNumber: number;
+  readonly source: "preview" | "library";
   readonly provider: string;
   readonly commit: string;
 };
@@ -31,49 +32,56 @@ type MutableFolderPin = {
 };
 
 /**
- * Index skill preview rows by exact repository and folder. Full commit strings
- * and every original row are retained; tool rows only affect row numbering.
+ * Index skill rows from an import preview and saved library belt by exact
+ * repository and folder. Full commits and every source row are retained;
+ * tool rows only affect row numbering.
  */
 export function findImportFolderPinConflicts(
-  rows: readonly ImportRow[],
+  previewRows: readonly ImportRow[],
+  libraryRows: readonly ImportRow[] = [],
 ): readonly ImportFolderPinLookup[] {
   const folders = new Map<string, Map<string, MutableFolderPin>>();
+  for (const [source, rows] of [
+    ["preview", previewRows],
+    ["library", libraryRows],
+  ] as const) {
+    for (const [index, row] of rows.entries()) {
+      if (row.kind !== "skill") continue;
+      let byFolder = folders.get(row.repo);
+      if (byFolder === undefined) {
+        byFolder = new Map();
+        folders.set(row.repo, byFolder);
+      }
 
-  for (const [index, row] of rows.entries()) {
-    if (row.kind !== "skill") continue;
-    let byFolder = folders.get(row.repo);
-    if (byFolder === undefined) {
-      byFolder = new Map();
-      folders.set(row.repo, byFolder);
+      let pin = byFolder.get(row.path);
+      if (pin === undefined) {
+        pin = {
+          repo: row.repo,
+          folder: row.path,
+          commits: [],
+          seenCommits: new Set(),
+          commitCounts: new Map(),
+          occurrences: [],
+        };
+        byFolder.set(row.path, pin);
+      }
+      if (!pin.seenCommits.has(row.commit)) {
+        pin.seenCommits.add(row.commit);
+        pin.commits.push(row.commit);
+      }
+      pin.commitCounts.set(
+        row.commit,
+        (pin.commitCounts.get(row.commit) ?? 0) + 1,
+      );
+      pin.occurrences.push(
+        Object.freeze({
+          rowNumber: index + 1,
+          source,
+          provider: row.provider,
+          commit: row.commit,
+        }),
+      );
     }
-
-    let pin = byFolder.get(row.path);
-    if (pin === undefined) {
-      pin = {
-        repo: row.repo,
-        folder: row.path,
-        commits: [],
-        seenCommits: new Set(),
-        commitCounts: new Map(),
-        occurrences: [],
-      };
-      byFolder.set(row.path, pin);
-    }
-    if (!pin.seenCommits.has(row.commit)) {
-      pin.seenCommits.add(row.commit);
-      pin.commits.push(row.commit);
-    }
-    pin.commitCounts.set(
-      row.commit,
-      (pin.commitCounts.get(row.commit) ?? 0) + 1,
-    );
-    pin.occurrences.push(
-      Object.freeze({
-        rowNumber: index + 1,
-        provider: row.provider,
-        commit: row.commit,
-      }),
-    );
   }
 
   return Object.freeze(
@@ -107,7 +115,7 @@ function conflictNode(conflict: ImportFolderPinLookup): ViewNode {
         el(
           "li",
           {},
-          `Row ${occurrence.rowNumber}: `,
+          `${occurrence.source === "preview" ? "Preview" : "Library"} row ${occurrence.rowNumber}: `,
           el("strong", {}, occurrence.provider),
           " — commit ",
           el("code", {}, occurrence.commit),
@@ -119,11 +127,13 @@ function conflictNode(conflict: ImportFolderPinLookup): ViewNode {
 
 /** Highlight exact folders named at more than one commit, without choosing one. */
 export function importFolderPinConflictsSection(
-  rows: readonly ImportRow[],
+  previewRows: readonly ImportRow[],
+  libraryRows: readonly ImportRow[] = [],
 ): ViewElement | null {
-  const conflicts = findImportFolderPinConflicts(rows).filter(
-    (folder) => folder.hasMultipleCommits,
-  );
+  const conflicts = findImportFolderPinConflicts(
+    previewRows,
+    libraryRows,
+  ).filter((folder) => folder.hasMultipleCommits);
   if (conflicts.length === 0) return null;
 
   return el(
