@@ -7,6 +7,10 @@ import {
   type LoadScore,
   type LoadScoreInput,
 } from "./load-score.ts";
+import {
+  projectRetentionEndpoint,
+  validateUncertainItemIndexes,
+} from "./score-retention-uncertainty.ts";
 
 export type ReleaseRetentionEnvelopeInput = LoadScoreInput & {
   displayedBoundary: number;
@@ -30,20 +34,10 @@ export type ReleaseRetentionEnvelope = {
 export function calculateReleaseRetentionEnvelope(
   input: ReleaseRetentionEnvelopeInput,
 ): ReleaseRetentionEnvelope {
-  const uncertain = new Set<number>();
-  for (const index of input.uncertainItemIndexes) {
-    if (
-      !Number.isInteger(index) ||
-      index < 0 ||
-      index >= input.items.length ||
-      uncertain.has(index)
-    ) {
-      throw new RangeError(
-        "uncertain item indexes must be unique valid indexes",
-      );
-    }
-    uncertain.add(index);
-  }
+  const uncertain = validateUncertainItemIndexes(
+    input.items,
+    input.uncertainItemIndexes,
+  );
 
   for (const index of input.eligibleItemIndexes) {
     if (uncertain.has(index)) {
@@ -54,25 +48,7 @@ export function calculateReleaseRetentionEnvelope(
   }
 
   const endpoint = (retained: boolean): ReleaseRetentionEndpoint => {
-    const projected: LoadScoreInput = {
-      ...input,
-      items: input.items.map((item, index) =>
-        uncertain.has(index)
-          ? {
-              ...item,
-              inContext: retained,
-              ...(item.resident && item.residentTokens === undefined
-                ? {
-                    residentTokens:
-                      item.kind === "tool" && item.definitionInContext === false
-                        ? 0
-                        : item.tokens,
-                  }
-                : {}),
-            }
-          : item,
-      ),
-    };
+    const projected = projectRetentionEndpoint(input, uncertain, retained);
     return {
       score: calculateLoadScore(projected),
       minimumRelease: calculateMinimumReleaseCount(
