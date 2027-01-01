@@ -16,6 +16,36 @@ function stringArray(value: unknown): string[] | undefined {
   return value.filter((item): item is string => typeof item === "string");
 }
 
+function encodeSlugSegment(segment: string): string | null {
+  for (let i = 0; i < segment.length; i += 1) {
+    const code = segment.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = segment.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1;
+        continue;
+      }
+      return null;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) return null;
+  }
+  try {
+    return encodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
+function toListingUrl(slug: string): string | null {
+  const encoded: string[] = [];
+  for (const part of slug.split("/")) {
+    const value = encodeSlugSegment(part);
+    if (value === null) return null;
+    encoded.push(value);
+  }
+  return `https://agentskill.sh/${encoded.join("/")}`;
+}
+
 export function createAgentskillShConnector(options: {
   fetch: FetchLike;
   now: () => number;
@@ -57,10 +87,11 @@ export function createAgentskillShConnector(options: {
           dropped += 1;
           continue;
         }
-        const listingUrl = `https://agentskill.sh/${slug
-          .split("/")
-          .map((part) => encodeURIComponent(part))
-          .join("/")}`;
+        const listingUrl = toListingUrl(slug);
+        if (!listingUrl) {
+          dropped += 1;
+          continue;
+        }
         const candidate: Record<string, unknown> = {
           source: "agentskill.sh",
           name: item.name,
