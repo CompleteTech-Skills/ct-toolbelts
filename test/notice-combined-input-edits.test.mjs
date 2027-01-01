@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createUpdateNotice } from "../packages/core/src/update-notice.ts";
 import { toolFingerprint } from "../packages/core/src/tool-fingerprint.ts";
 import { noticeCombinedInputEditsSection } from "../packages/picker/src/notice-combined-input-edits.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
@@ -53,20 +54,59 @@ test("combines numeric bounds and string choices under one update header", async
 
 test("retains enum detail when a different numeric comparison is unsupported", async () => {
   const before = definition({
+    count: { type: "integer", minimum: 1 },
     value: { type: "integer", minimum: 1 },
     mode: { type: "string", enum: ["old"] },
   });
   const after = definition({
+    count: { type: "integer", minimum: 2 },
     value: { type: "number", minimum: 2 },
     mode: { type: "string", enum: ["new"] },
   });
+  const itemNotice = await notice(before, after);
   const section = await noticeCombinedInputEditsSection(
-    await notice(before, after),
+    {
+      ...itemNotice,
+      text: "lookup on server alpha changed from versions. Changed fields: inputSchema.",
+    },
     before,
     after,
   );
   assert.match(text(section), /Added choices: "new"/);
+  assert.match(
+    text(section),
+    /count: minimum 1 \(inclusive\) -> 2 \(inclusive\)/,
+  );
+  assert.match(text(section), /Changed fields: inputSchema\./);
   assert.doesNotMatch(text(section), /value: minimum/);
+});
+
+test("keeps createUpdateNotice identity and versions to one display", async () => {
+  const before = definition({ mode: { type: "string", enum: ["old"] } });
+  const after = definition({ mode: { type: "string", enum: ["new"] } });
+  const itemNotice = createUpdateNotice(
+    {
+      outcome: "soft-warning",
+      reason: "An approved item changed",
+      requiresHumanApproval: false,
+    },
+    {
+      kind: "tool",
+      name: "lookup",
+      server: "alpha",
+      previousFingerprint: await toolFingerprint(before),
+      currentFingerprint: await toolFingerprint(after),
+      changedFields: ["inputSchema"],
+    },
+  );
+  assert.ok(itemNotice);
+  const rendered = renderNodes([
+    await noticeCombinedInputEditsSection(itemNotice, before, after),
+  ]);
+  assert.equal((rendered.match(/lookup on server alpha/g) ?? []).length, 1);
+  assert.equal((rendered.match(/Previous version:/g) ?? []).length, 1);
+  assert.equal((rendered.match(/current version:/g) ?? []).length, 1);
+  assert.match(rendered, /Changed fields: inputSchema\./);
 });
 
 test("uses fallback for reversed and fingerprint-mismatched definitions", async () => {
