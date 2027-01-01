@@ -334,9 +334,25 @@ export function createGitHubSnapshotReader(options: {
         trees[entry.sha] = b64(body);
       }
       const entries: SkillFolderEntry[] = [];
+      const verifiedBlobs = new Map<string, Uint8Array>();
       let downloaded = 0;
       const rawBase = `https://raw.githubusercontent.com/${encodeURIComponent(owner!)}/${encodeURIComponent(repository!)}/${encodeURIComponent(identity.commit.toLowerCase())}`;
       for (const item of files) {
+        const cached = verifiedBlobs.get(item.sha);
+        if (cached !== undefined) {
+          if (cached.length !== item.size)
+            fail("bad-response", "GitHub blob size does not match listing");
+          if (cached.length > maxBytes - downloaded)
+            fail("too-large", "GitHub folder exceeds configured limits");
+          downloaded += cached.length;
+          entries.push({
+            path: item.path,
+            kind: "file",
+            bytes: Buffer.from(cached),
+            executable: item.mode === "100755",
+          });
+          continue;
+        }
         const encodedPath = [...parts, ...item.path.split("/")]
           .map(encodeURIComponent)
           .join("/");
@@ -371,6 +387,7 @@ export function createGitHubSnapshotReader(options: {
         const bytes = Buffer.concat(chunks, length);
         if (objectId("blob", bytes) !== item.sha)
           fail("bad-response", "GitHub blob does not match listed object");
+        verifiedBlobs.set(item.sha, bytes);
         entries.push({
           path: item.path,
           kind: "file",

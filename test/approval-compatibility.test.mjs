@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { decideApproval } from "../packages/core/src/approval-decisions.ts";
 
-test("legacy callers typecheck without weakening the approval facts contract", () => {
+test("approval facts typecheck and fresh literals reject disclosure fields", () => {
   const dir = mkdtempSync(join(tmpdir(), "approval-types-"));
   try {
     const fixture = join(dir, "caller.mts");
@@ -20,7 +20,9 @@ const facts = { operation: "load", itemId: "item", currentVersion: "v1", isNewIt
     writeFileSync(
       fixture,
       prefix +
-        `decideApproval({ ...facts, tableRowDisclosed: true });
+        `decideApproval(facts);
+decideApproval({ ...facts, tableRowDisclosed: true });
+decideApproval({ ...facts, tableRowDisclosed: false });
 decideApproval({ ...facts, tableRowDisclosed: 'yes' });
 decideApproval({ ...facts, unexpected: true });
 `,
@@ -41,7 +43,7 @@ decideApproval({ ...facts, unexpected: true });
         (diagnostic) =>
           diagnostic.file?.getLineAndCharacterOfPosition(diagnostic.start).line,
       );
-    assert.deepEqual(lines, [3, 4]);
+    assert.deepEqual(lines, [3, 4, 5, 6]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -85,5 +87,17 @@ test("legacy disclosure does not affect approval or replace evidence", () => {
       decideApproval({ ...facts, evidence, tableRowDisclosed: value }).outcome,
       "allowed",
     );
+    for (const failedFacts of [
+      { ...facts, scan: "failed" },
+      { ...facts, evidence, scan: "failed" },
+    ]) {
+      const expected = decideApproval(failedFacts);
+      assert.equal(expected.outcome, "paused");
+      assert.equal(expected.requiresHumanApproval, true);
+      assert.deepEqual(
+        decideApproval({ ...failedFacts, tableRowDisclosed: value }),
+        expected,
+      );
+    }
   }
 });

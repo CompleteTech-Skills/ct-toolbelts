@@ -67,7 +67,6 @@ function makeEvidenceFacts(
     scope,
     scopeId,
     setting,
-    tableRowDisclosed: true,
     itemId,
     currentVersion,
     isNewItem: false,
@@ -215,7 +214,9 @@ test("adjacent colliding updates separated by an ordinary short display keep eac
   for (const ordered of [notices, [...notices].reverse()]) {
     const section = updateNoticesSection(ordered);
     assert.ok(section !== null);
-    const rows = collectElements(section, "li");
+    const rows = collectElements(section, "li").filter((row) =>
+      row.children.some((child) => child?.tag === "h3"),
+    );
     assert.equal(rows.length, ordered.length);
 
     for (let i = 0; i < ordered.length; i += 1) {
@@ -291,23 +292,23 @@ test("adjacent colliding tool fingerprints identify servers and changed fields w
     const html = renderNodes([section]);
     assert.doesNotMatch(html, /https?:\/\//);
 
-    const rows = collectElements(section, "li");
+    const rows = collectElements(section, "li").filter((row) =>
+      row.children.some((child) => child?.tag === "h3"),
+    );
     assert.equal(rows.length, ordered.length);
     for (let i = 0; i < ordered.length; i += 1) {
       const notice = ordered[i];
-      const rowText = visibleText(rows[i]);
-      assert.ok(rowText.includes(`tool: search on server ${notice.server}`));
-      assert.ok(rowText.includes(notice.previousVersion));
-      assert.ok(rowText.includes(notice.currentVersion));
+      const rowHtml = renderNodes([rows[i]]);
+      assert.ok(rowHtml.includes(`tool: search on server ${notice.server}`));
+      assert.ok(rowHtml.includes(notice.previousVersion));
+      assert.ok(rowHtml.includes(notice.currentVersion));
       assert.equal(notice.changesUrl, null);
       if (notice.changedFields.length > 0) {
-        assert.ok(
-          rowText.includes(
-            `Changed fields: ${notice.changedFields.join(", ")}.`,
-          ),
-        );
+        for (const field of notice.changedFields) {
+          assert.ok(rowHtml.includes(`<li><code>${field}</code></li>`));
+        }
       } else {
-        assert.doesNotMatch(rowText, /Changed fields:/);
+        assert.match(rowHtml, /Changed fields: Field evidence unavailable\./);
       }
     }
   }

@@ -10,7 +10,7 @@ import {
   rename,
   rm,
 } from "node:fs/promises";
-import { join, posix, win32 } from "node:path";
+import { join, posix, resolve, win32 } from "node:path";
 import { nodeEventFiles } from "./session-events.ts";
 
 export type BeltOrigin = "saved" | "imported";
@@ -27,6 +27,21 @@ export type LibraryEntry = {
   name: string;
   version: string;
   text: string;
+};
+export type LibraryReadProblem = {
+  field?: string;
+  line?: number;
+  message?: string;
+  fix?: string;
+};
+export type DetailedLibraryListing = {
+  entries: Omit<LibraryEntry, "text">[];
+  unreadable: { file: string; origin?: BeltOrigin }[];
+  rejected: {
+    file: string;
+    origin: BeltOrigin;
+    problems: LibraryReadProblem[];
+  }[];
 };
 export type PutResult =
   | { status: "stored"; entry: LibraryEntry }
@@ -68,6 +83,7 @@ const defaultFs: LibraryFs = {
   rm,
 };
 const validId = /^[a-f0-9]{64}$/;
+const LIST_READ_CONCURRENCY = 8;
 
 export function libraryRoot(
   platform: string,
@@ -106,30 +122,50 @@ function validOrigin(value: unknown): value is BeltOrigin {
   return value === "saved" || value === "imported";
 }
 
+class UnreadableLibraryEntryError extends Error {
+  constructor(cause?: unknown) {
+    super("Existing library entry is unreadable", { cause });
+  }
+}
+
+/** A create-only put found an existing destination but could not read it. */
+export class LibraryClaimReadError extends Error {
+  readonly code?: string;
+
+  constructor(cause?: unknown) {
+    super(
+      cause instanceof Error
+        ? cause.message
+        : "Existing library entry is unreadable",
+      { cause },
+    );
+    // Preserve the filesystem diagnostics for callers of put.
+    if (
+      cause instanceof Error &&
+      "code" in cause &&
+      typeof cause.code === "string"
+    ) {
+      this.code = cause.code;
+    }
+  }
+}
+
 export function openBeltLibrary(o: {
   root: string;
   read: ReadLibraryBelt;
   now: () => Date;
   fs?: Partial<LibraryFs>;
 }) {
+  const root = resolve(o.root);
+  const { read, now } = o;
   const fs: LibraryFs = { ...defaultFs, ...o.fs };
-  const filePath = (id: string) => join(o.root, `${id}.json`);
+  const filePath = (id: string) => join(root, `${id}.json`);
 
-  async function readEntry(id: string): Promise<LibraryEntry | undefined> {
-    if (!validId.test(id)) return undefined;
-    const path = filePath(id);
-    let content: string;
-    try {
-      const info = await fs.lstat(path);
-      if (!info.isFile() || info.isSymbolicLink()) return undefined;
-      content = await fs.readFile(path, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw error;
-    }
+  function parseEntry(id: string, content: string): LibraryEntry {
     try {
       const raw: unknown = JSON.parse(content);
-      if (!raw || typeof raw !== "object") return undefined;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw))
+        throw new UnreadableLibraryEntryError();
       const record = raw as Record<string, unknown>;
       if (
         record.format !== 1 ||
@@ -139,15 +175,15 @@ export function openBeltLibrary(o: {
         new Date(record.storedAt).toISOString() !== record.storedAt ||
         typeof record.text !== "string"
       )
-        return undefined;
-      const parsed = o.read(record.text, record.origin);
+        throw new UnreadableLibraryEntryError();
+      const parsed = read(record.text, record.origin);
       if (
         !parsed.ok ||
         typeof parsed.belt.name !== "string" ||
         typeof parsed.belt.version !== "string" ||
         beltId(record.origin, parsed.belt.name) !== id
       )
-        return undefined;
+        throw new UnreadableLibraryEntryError();
       return {
         id,
         origin: record.origin,
@@ -156,14 +192,69 @@ export function openBeltLibrary(o: {
         version: parsed.belt.version,
         text: record.text,
       };
-    } catch {
-      return undefined;
+    } catch (error) {
+      throw new UnreadableLibraryEntryError(error);
+    }
+  }
+
+  async function readEntryOrThrow(
+    id: string,
+  ): Promise<LibraryEntry | undefined> {
+    if (!validId.test(id)) return undefined;
+    const path = filePath(id);
+    let content: string;
+    try {
+      const info = await fs.lstat(path);
+      if (!info.isFile() || info.isSymbolicLink())
+        throw new UnreadableLibraryEntryError();
+      content = await fs.readFile(path, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    return parseEntry(id, content);
+  }
+
+  async function readEntry(id: string): Promise<LibraryEntry | undefined> {
+    try {
+      return await readEntryOrThrow(id);
+    } catch (error) {
+      if (error instanceof UnreadableLibraryEntryError) return undefined;
+      throw error;
     }
   }
 
   async function ensureRoot() {
-    await fs.mkdir(o.root, { recursive: true, mode: 0o700 });
-    await fs.chmod(o.root, 0o700);
+    await fs.mkdir(root, { recursive: true, mode: 0o700 });
+    await fs.chmod(root, 0o700);
+  }
+
+  async function readListedFiles(
+    names: string[],
+  ): Promise<{ name: string; id: string; content?: string }[]> {
+    const files: { name: string; id: string; content?: string }[] = names
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => ({ name, id: name.slice(0, -5) }));
+    let nextIndex = 0;
+    async function worker() {
+      while (nextIndex < files.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        const file = files[index];
+        if (!file || !validId.test(file.id)) continue;
+        try {
+          const path = filePath(file.id);
+          const info = await fs.lstat(path);
+          if (!info.isFile() || info.isSymbolicLink()) continue;
+          file.content = await fs.readFile(path, "utf8");
+        } catch {
+          // Each broken entry is reported by the listing API that consumes it.
+        }
+      }
+    }
+    const workerCount = Math.min(LIST_READ_CONCURRENCY, files.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    return files;
   }
 
   async function writeEntry(
@@ -178,12 +269,12 @@ export function openBeltLibrary(o: {
     const entry: LibraryEntry = {
       id,
       origin,
-      storedAt: o.now().toISOString(),
+      storedAt: now().toISOString(),
       name,
       version,
       text,
     };
-    const temp = join(o.root, `.belt-${randomBytes(16).toString("hex")}.tmp`);
+    const temp = join(root, `.belt-${randomBytes(16).toString("hex")}.tmp`);
     await ensureRoot();
     let handle: FileHandle | undefined;
     try {
@@ -203,8 +294,13 @@ export function openBeltLibrary(o: {
         return { status: "stored", entry };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        const existing = await readEntry(id);
-        if (!existing) throw new Error("Existing library entry is unreadable");
+        let existing: LibraryEntry | undefined;
+        try {
+          existing = await readEntryOrThrow(id);
+        } catch (cause) {
+          throw new LibraryClaimReadError(cause);
+        }
+        if (!existing) throw new LibraryClaimReadError();
         return { status: "exists", entry: existing };
       }
     } finally {
@@ -219,7 +315,7 @@ export function openBeltLibrary(o: {
     putOptions: { replace?: boolean } = {},
   ): Promise<PutResult> {
     if (!validOrigin(origin)) throw new Error("Invalid belt origin");
-    const parsed = o.read(text, origin);
+    const parsed = read(text, origin);
     if (!parsed.ok) return { status: "invalid", problems: parsed.problems };
     const { name, version } = parsed.belt;
     if (typeof name !== "string" || typeof version !== "string")
@@ -241,7 +337,7 @@ export function openBeltLibrary(o: {
   ): Promise<ReplaceIfUnchangedResult> {
     if (!validId.test(id)) return { status: "changed" };
     if (!validOrigin(origin)) throw new Error("Invalid belt origin");
-    const next = o.read(text, origin);
+    const next = read(text, origin);
     if (!next.ok || beltId(origin, next.belt.name) !== id) {
       return next.ok
         ? { status: "changed" }
@@ -274,23 +370,25 @@ export function openBeltLibrary(o: {
   }> {
     let names: string[];
     try {
-      names = await fs.readdir(o.root);
+      names = await fs.readdir(root);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT")
         return { entries: [], unreadable: [] };
       throw error;
     }
+    const files = await readListedFiles(names);
     const entries: LibraryEntry[] = [];
     const unreadable: string[] = [];
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue;
-      const id = name.slice(0, -5);
-      let entry: LibraryEntry | undefined;
-      try {
-        entry = await readEntry(id);
-      } catch {
+    for (const { name, id, content } of files) {
+      if (!validId.test(id) || content === undefined) {
         unreadable.push(name);
         continue;
+      }
+      let entry: LibraryEntry | undefined;
+      try {
+        entry = parseEntry(id, content);
+      } catch {
+        entry = undefined;
       }
       if (entry) entries.push(entry);
       else unreadable.push(name);
@@ -310,5 +408,117 @@ export function openBeltLibrary(o: {
     return { entries, unreadable };
   }
 
-  return { put, list, get: readEntry, replaceIfUnchanged };
+  async function listDetailed(): Promise<DetailedLibraryListing> {
+    let names: string[];
+    try {
+      names = await fs.readdir(root);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        return { entries: [], unreadable: [], rejected: [] };
+      throw error;
+    }
+    const entries: DetailedLibraryListing["entries"] = [];
+    const unreadable: DetailedLibraryListing["unreadable"] = [];
+    const rejected: DetailedLibraryListing["rejected"] = [];
+    const files = await readListedFiles(names);
+    for (const { name, id, content } of files) {
+      if (!validId.test(id)) {
+        unreadable.push({ file: name });
+        continue;
+      }
+      if (content === undefined) {
+        unreadable.push({ file: name });
+        continue;
+      }
+      let record: Record<string, unknown>;
+      try {
+        const raw: unknown = JSON.parse(content);
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+          unreadable.push({ file: name });
+          continue;
+        }
+        record = raw as Record<string, unknown>;
+      } catch {
+        unreadable.push({ file: name });
+        continue;
+      }
+
+      const origin = validOrigin(record.origin) ? record.origin : undefined;
+      if (
+        record.format !== 1 ||
+        !origin ||
+        typeof record.storedAt !== "string" ||
+        !Number.isFinite(Date.parse(record.storedAt)) ||
+        new Date(record.storedAt).toISOString() !== record.storedAt ||
+        typeof record.text !== "string"
+      ) {
+        unreadable.push({ file: name, ...(origin ? { origin } : {}) });
+        continue;
+      }
+
+      let parsed: ReturnType<ReadLibraryBelt>;
+      try {
+        parsed = read(record.text, origin);
+      } catch {
+        unreadable.push({ file: name, origin });
+        continue;
+      }
+      if (!parsed.ok) {
+        const problems = parsed.problems.map((problem): LibraryReadProblem => {
+          if (!problem || typeof problem !== "object") return {};
+          const value = problem as Record<string, unknown>;
+          return {
+            ...(typeof value.field === "string" ? { field: value.field } : {}),
+            ...(typeof value.line === "number" && Number.isFinite(value.line)
+              ? { line: value.line }
+              : {}),
+            ...(typeof value.message === "string"
+              ? { message: value.message }
+              : {}),
+            ...(typeof value.fix === "string" ? { fix: value.fix } : {}),
+          };
+        });
+        rejected.push({ file: name, origin, problems });
+        continue;
+      }
+      if (
+        typeof parsed.belt.name !== "string" ||
+        typeof parsed.belt.version !== "string" ||
+        beltId(origin, parsed.belt.name) !== id
+      ) {
+        unreadable.push({ file: name, origin });
+        continue;
+      }
+      entries.push({
+        id,
+        origin,
+        storedAt: record.storedAt,
+        name: parsed.belt.name,
+        version: parsed.belt.version,
+      });
+    }
+    entries.sort((a, b) =>
+      a.name < b.name
+        ? -1
+        : a.name > b.name
+          ? 1
+          : a.id < b.id
+            ? -1
+            : a.id > b.id
+              ? 1
+              : 0,
+    );
+    unreadable.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    rejected.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    return { entries, unreadable, rejected };
+  }
+
+  return {
+    put,
+    list,
+    listDetailed,
+    get: readEntry,
+    readOrThrow: readEntryOrThrow,
+    replaceIfUnchanged,
+  };
 }

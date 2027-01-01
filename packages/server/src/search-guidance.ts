@@ -10,21 +10,38 @@ export const loadDescription: string =
 export const projectHint =
   "When you lack a tool or know-how for a job, search the ct-toolbelts MCP server first.";
 
+function lastLineEnding(text: string): "\r\n" | "\n" | "\r" {
+  for (let i = text.length - 1; i >= 0; i -= 1) {
+    const ch = text[i];
+    if (ch === "\n") {
+      return i > 0 && text[i - 1] === "\r" ? "\r\n" : "\n";
+    }
+    if (ch === "\r") {
+      return "\r";
+    }
+  }
+  return "\n";
+}
+
 export function planProjectHint(
   current: string | null,
 ): { status: "present" } | { status: "offer"; line: string; result: string } {
-  if (
-    current !== null &&
-    current.split(/\r?\n/).some((line) => line.trim() === projectHint)
-  ) {
-    return { status: "present" };
+  if (current !== null) {
+    const withoutBom = current.startsWith("\uFEFF")
+      ? current.slice(1)
+      : current;
+    if (
+      withoutBom.split(/\r\n|\r|\n/).some((line) => line.trim() === projectHint)
+    ) {
+      return { status: "present" };
+    }
   }
 
-  const newline = current !== null && current.includes("\r\n") ? "\r\n" : "\n";
+  const newline = current === null ? "\n" : lastLineEnding(current);
   let result: string;
   if (current === null || current === "") {
     result = `${current ?? ""}${projectHint}${newline}`;
-  } else if (current.endsWith("\n")) {
+  } else if (current.endsWith("\n") || current.endsWith("\r")) {
     result = `${current}${projectHint}${newline}`;
   } else {
     result = `${current}${newline}${projectHint}${newline}`;

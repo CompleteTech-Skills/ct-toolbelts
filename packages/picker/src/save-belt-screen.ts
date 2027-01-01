@@ -6,7 +6,10 @@ import {
   type SaveQuestion,
 } from "../../core/src/save-question.ts";
 import type { PutResult } from "../../core/src/belt-library.ts";
+import { mergeBeltItems } from "../../core/src/merge-belt-items.ts";
+import type { BeltItem, ToolServerItem } from "../../core/src/belt-reader.ts";
 import type { ItemRef } from "../../core/src/session-events.ts";
+import { saveQuestionSiteAttributionView } from "./save-question-site-attribution.ts";
 import {
   actionForm,
   el,
@@ -37,6 +40,29 @@ function one(values: ActionValues, key: string): string | null {
   return entries?.length === 1 ? (entries[0] ?? null) : null;
 }
 
+function decodeSelectedIndexes(
+  question: SaveQuestion,
+  entries: readonly string[],
+): { selected: ItemRef[]; hasInvalid: boolean } {
+  const selected: ItemRef[] = [];
+  let hasInvalid = false;
+  for (const entry of entries) {
+    if (!/^(0|[1-9][0-9]*)$/.test(entry)) {
+      hasInvalid = true;
+      continue;
+    }
+    const item = question.items[Number(entry)];
+    if (item === undefined) {
+      hasInvalid = true;
+      continue;
+    }
+    // Keep the shown row's own reference through answerDraft. Equal IDs
+    // can belong to different checkboxes in a version review.
+    selected.push(item.ref);
+  }
+  return { selected, hasInvalid };
+}
+
 /** Translate the visible form indexes back to the question's distinct references. */
 export function saveQuestionAnswer(
   question: SaveQuestion,
@@ -55,20 +81,25 @@ export function saveQuestionAnswer(
     return { choice: "invalid-action" };
   }
 
-  const selected = (values.selected ?? []).flatMap((entry) => {
-    if (!/^(0|[1-9][0-9]*)$/.test(entry)) return [];
-    const item = question.items[Number(entry)];
-    return item === undefined ? [] : [item.ref];
-  });
+  const { selected } = decodeSelectedIndexes(question, values.selected ?? []);
+  const nameEntries = values.name ?? [];
+  const name =
+    nameEntries.length === 0
+      ? question.suggestedName
+      : nameEntries.length === 1
+        ? (nameEntries[0] ?? question.suggestedName)
+        : null;
   return {
     choice,
-    name: one(values, "name") ?? question.suggestedName,
+    name: choice === "save" ? name : (name ?? question.suggestedName),
     selected,
   };
 }
 
+export const NAME_TAKEN_MESSAGE = "That belt name is already taken.";
+
 function messageFor(result: SaveAnswerResult): string {
-  if (result.status === "name-taken") return "That belt name is already taken.";
+  if (result.status === "name-taken") return NAME_TAKEN_MESSAGE;
   if (result.status === "invalid") {
     return (
       result.problems.map(problemText).join(" ") ||
@@ -92,10 +123,157 @@ function problemText(problem: unknown): string {
   return String(problem);
 }
 
+// Like Save, check the candidates for one reference before merging references.
+// A single reference must identify one folder or server with compatible pins.
+// The merger keys skills by folder, so also check the skill name.
+function conflictingRows(items: readonly BeltItem[]): boolean {
+  const first = items[0];
+  if (first.kind === "skill") {
+    return items.some(
+      (item) =>
+        item.kind !== "skill" ||
+        item.name !== first.name ||
+        item.repo !== first.repo ||
+        item.path !== first.path ||
+        item.commit !== first.commit,
+    );
+  }
+  if (items.length === 1 && first.tools.length < 2) return false;
+  const merged = mergeBeltItems([], items);
+  return merged.items.length !== 1 || merged.conflicts.length > 0;
+}
+
+export function saveReferenceGroups(question: SaveQuestion) {
+  const byRef = new Map<string, BeltItem[]>();
+  const indexes = new Map<string, number[]>();
+  // An answer decoded from checkbox indexes retains these exact objects.
+  // If one object is reused, it cannot distinguish the individual rows.
+  const exact = new Map<ItemRef, number | null>();
+  for (const [index, { ref, item }] of question.items.entries()) {
+    const key = refKey(ref);
+    exact.set(ref, exact.has(ref) ? null : index);
+    const group = indexes.get(key) ?? [];
+    group.push(index);
+    indexes.set(key, group);
+    const items = byRef.get(key) ?? [];
+    items.push(item);
+    byRef.set(key, items);
+  }
+  const conflicts = new Set<string>();
+  for (const [key, items] of byRef) {
+    if (conflictingRows(items)) conflicts.add(key);
+  }
+
+  return { byRef, conflicts, indexes, exact };
+}
+
+function serversWithMultipleOrigins(question: SaveQuestion): Set<string> {
+  const firstByServer = new Map<string, ToolServerItem>();
+  const servers = new Set<string>();
+  for (const { item } of question.items) {
+    if (item.kind !== "tool") continue;
+    const first = firstByServer.get(item.server);
+    if (!first) firstByServer.set(item.server, item);
+    else if (first.package !== item.package || first.url !== item.url) {
+      servers.add(item.server);
+    }
+  }
+  return servers;
+}
+
+// The attribution view uses one index per displayed row. Tools contribute
+// independently, but only the first checked skill for a folder survives Save.
+// Give each site in that folder one row, even if several choices share it.
+function saveAttribution(question: SaveQuestion, checked: readonly boolean[]) {
+  const items: SaveQuestion["items"] = [];
+  const visible: ItemRef[] = [];
+  const folders = new Map<
+    string,
+    { id: number; sites: Map<string | undefined, number> }
+  >();
+  const included = new Map<string, string>();
+  const controls = question.items.map((row, position) => {
+    const { item, ref } = row;
+    const add = (item: BeltItem) => {
+      const index = items.length;
+      items.push({
+        ...row,
+        item,
+        ref: { kind: ref.kind, id: String(index) },
+      });
+      return index;
+    };
+    if (item.kind === "tool") {
+      const index = add(item);
+      if (checked[position]) visible.push(items[index].ref);
+      return { indexes: [index] };
+    }
+    const key = JSON.stringify([item.repo, item.path]);
+    const folder = folders.get(key) ?? {
+      id: folders.size,
+      sites: new Map<string | undefined, number>(),
+    };
+    folders.set(key, folder);
+    const indexes = (item.found_on?.length ? item.found_on : [undefined]).map(
+      (site) => {
+        let index = folder.sites.get(site);
+        if (index === undefined) {
+          index = add(
+            site === undefined ? item : { ...item, found_on: [site] },
+          );
+          folder.sites.set(site, index);
+        }
+        return index;
+      },
+    );
+    if (checked[position] && !included.has(key)) {
+      included.set(key, item.name);
+      for (const index of indexes) visible.push(items[index].ref);
+    }
+    return { folder: folder.id, indexes, name: item.name };
+  });
+
+  // A shared site has one list entry. Keep its name independently updatable
+  // when another revision of this folder becomes the first checked skill.
+  function labelSkills(node: ViewNode): ViewNode {
+    if (typeof node === "string") return node;
+    const index = node.attrs["data-save-attribution-item"];
+    const item =
+      typeof index === "string" ? items[Number(index)].item : undefined;
+    if (item?.kind === "skill") {
+      const name =
+        included.get(JSON.stringify([item.repo, item.path])) ?? item.name;
+      return {
+        ...node,
+        children: [
+          el("span", { "data-save-attribution-name": "", dir: "auto" }, name),
+          ...node.children.slice(1),
+        ],
+      };
+    }
+    return { ...node, children: node.children.map(labelSkills) };
+  }
+
+  return {
+    controls,
+    view: labelSkills(
+      saveQuestionSiteAttributionView({ ...question, items }, visible),
+    ),
+  };
+}
+
 /** Render the suggested name and each candidate as a separately labelled checkbox. */
 export function saveQuestionView(
   question: SaveQuestion,
   state: SaveQuestionViewState = {},
+): PickerView {
+  return renderSaveForm(question, state);
+}
+
+function renderSaveForm(
+  question: SaveQuestion,
+  state: SaveQuestionViewState,
+  posted?: ReadonlySet<string>,
 ): PickerView {
   const name = state.name ?? question.suggestedName;
   const selected = new Set(
@@ -104,9 +282,33 @@ export function saveQuestionView(
       question.items.filter((item) => item.checked).map((item) => item.ref)
     ).map(refKey),
   );
+  const { byRef, conflicts, exact } = saveReferenceGroups(question);
+  const linked = new Map<string, string>();
+  for (const [key, items] of byRef) {
+    if (items.length > 1 && !conflicts.has(key))
+      linked.set(key, String(linked.size));
+  }
+  // Save expands compatible references. Conflicting checkboxes remain
+  // individual choices on a rejected submission, just as on a rebase.
+  const selectedRows = new Set(state.selected);
+  const checkedRows = question.items.map(({ ref, checked }, index) => {
+    const key = refKey(ref);
+    if (!conflicts.has(key) || byRef.get(key)?.length === 1)
+      return selected.has(key);
+    if (posted) return posted.has(String(index));
+    if (!state.selected) return checked;
+    return exact.get(ref) === index && selectedRows.has(ref);
+  });
+  const attribution = saveAttribution(question, checkedRows);
+  const multipleOrigins = serversWithMultipleOrigins(question);
   const children: ViewNode[] = [el("h2", {}, "Save a belt?")];
   if (state.message !== undefined && state.message.length > 0) {
     children.push(el("p", { class: "error", role: "status" }, state.message));
+  }
+  if (multipleOrigins.size > 0) {
+    children.push(
+      el("p", {}, "For each server, select tools from only one origin."),
+    );
   }
   children.push(
     el(
@@ -125,9 +327,14 @@ export function saveQuestionView(
       "fieldset",
       {},
       el("legend", {}, "Items to include"),
-      ...question.items.map((item, index) => {
+      ...question.items.map(({ item, label, ref, checked }, index) => {
+        const displayLabel =
+          item.kind === "tool" && multipleOrigins.has(item.server)
+            ? `${label} — ${item.package ?? item.url ?? "Local only"}`
+            : label;
+        const link = linked.get(refKey(ref));
         const statusId = `save-item-status-${index}`;
-        const originalStatus = item.checked
+        const originalStatus = checked
           ? "Used in this session"
           : "Unused in this session";
         return el(
@@ -140,17 +347,26 @@ export function saveQuestionView(
               type: "checkbox",
               name: "selected",
               value: String(index),
-              ...(selected.has(refKey(item.ref)) ? { checked: true } : {}),
+              ...(checkedRows[index] ? { checked: true } : {}),
               "aria-describedby": statusId,
+              ...(link === undefined ? {} : { "data-save-linked": link }),
             }),
-            item.label,
-            el("small", {}, ` (${item.ref.kind}: ${item.ref.id})`),
+            displayLabel,
+            el("small", {}, ` (${ref.kind}: ${ref.id})`),
           ),
           " ",
-          el("small", { id: statusId }, originalStatus),
+          el(
+            "small",
+            { id: statusId },
+            link === undefined
+              ? originalStatus
+              : originalStatus +
+                  ". Items with this reference are selected and saved together.",
+          ),
         );
       }),
     ),
+    attribution.view,
     el("button", { type: "submit", name: "choice", value: "save" }, "Save"),
     el(
       "button",
@@ -174,15 +390,27 @@ export function saveQuestionView(
     ),
   );
 
+  const form = actionForm(SAVE_QUESTION_ACTION, {}, ...children);
   return {
     title: "Save a belt",
-    body: [actionForm(SAVE_QUESTION_ACTION, {}, ...children)],
+    body: [
+      {
+        ...form,
+        attrs: {
+          ...form.attrs,
+          "data-save-attribution": JSON.stringify(attribution.controls),
+        },
+      },
+    ],
     announcement: state.message ?? null,
   };
 }
 
 const SAVE_WRITE_FAILURE_MESSAGE =
   "The belt could not be saved because writing to the library failed. Nothing was saved. Please try again.";
+export const MULTIPLE_NAMES_MESSAGE = "Only one belt name may be submitted.";
+export const INVALID_SELECTION_MESSAGE =
+  "One or more selected items were invalid or unavailable, so nothing was saved. Review your selection and try again.";
 
 /** Submit a picker action through the existing core answer handler. */
 export async function submitSaveQuestion(
@@ -190,30 +418,71 @@ export async function submitSaveQuestion(
   values: ActionValues,
   put: (text: string, origin: "saved") => Promise<PutResult>,
 ): Promise<SaveQuestionSubmission> {
-  const answer = saveQuestionAnswer(question, values);
-  let result: SaveAnswerResult;
-  try {
-    result = await answerSaveQuestion(question, answer, put);
-  } catch {
-    result = {
-      status: "invalid",
-      problems: [SAVE_WRITE_FAILURE_MESSAGE],
-    };
-  }
+  // The request may yield while the live candidate list changes. Keep both the
+  // answer and its retry form bound to the rows that were on screen at submit.
+  const shownQuestion = structuredClone(question);
+  const action = [...(values.action ?? [])];
   const choice = one(values, "choice");
+  const nameEntries = [...(values.name ?? [])];
+  const isValidAction = one({ action }, "action") === SAVE_QUESTION_ACTION;
+  const hasMultipleNames =
+    isValidAction && choice === "save" && nameEntries.length > 1;
+  const submittedName =
+    nameEntries.length === 1 ? (nameEntries[0] ?? null) : null;
+  const name = hasMultipleNames
+    ? ""
+    : (submittedName ?? question.suggestedName);
+  const selectedEntries = [...(values.selected ?? [])];
+  const { selected, hasInvalid: hasInvalidSelection } = decodeSelectedIndexes(
+    shownQuestion,
+    selectedEntries,
+  );
+  const rejectInvalidSelection =
+    isValidAction && choice === "save" && hasInvalidSelection;
+  const answer = saveQuestionAnswer(shownQuestion, {
+    action,
+    choice: choice === null ? [] : [choice],
+    name: nameEntries,
+    selected: selectedEntries,
+  });
+  let result: SaveAnswerResult;
+  if (rejectInvalidSelection) {
+    const problems = hasMultipleNames
+      ? [MULTIPLE_NAMES_MESSAGE, INVALID_SELECTION_MESSAGE]
+      : [INVALID_SELECTION_MESSAGE];
+    result = { status: "invalid", problems };
+  } else {
+    try {
+      result = await answerSaveQuestion(shownQuestion, answer, put);
+    } catch {
+      result = {
+        status: "invalid",
+        problems: [SAVE_WRITE_FAILURE_MESSAGE],
+      };
+    }
+    if (hasMultipleNames && result.status === "invalid") {
+      result = {
+        status: "invalid",
+        problems: [
+          MULTIPLE_NAMES_MESSAGE,
+          ...result.problems.filter(
+            (problem) => problem !== "Invalid belt name.",
+          ),
+        ],
+      };
+    }
+  }
   const shouldKeepForm = choice === "save" && result.status !== "saved";
   return {
     result,
-    view: saveQuestionView(question, {
-      name: one(values, "name") ?? question.suggestedName,
-      selected: shouldKeepForm
-        ? (values.selected ?? []).flatMap((entry) => {
-            if (!/^(0|[1-9][0-9]*)$/.test(entry)) return [];
-            const item = question.items[Number(entry)];
-            return item === undefined ? [] : [item.ref];
-          })
-        : undefined,
-      message: messageFor(result),
-    }),
+    view: renderSaveForm(
+      shownQuestion,
+      {
+        name,
+        selected: shouldKeepForm ? selected : undefined,
+        message: messageFor(result),
+      },
+      shouldKeepForm ? new Set(selectedEntries) : undefined,
+    ),
   };
 }

@@ -1,0 +1,28 @@
+import type { CommitMembershipCheck } from "./belt-commit-evidence.ts";
+import type { Belt } from "./belt-reader.ts";
+import { checkBeltHealth, type BeltHealth } from "./broken-belts.ts";
+import type { CommitMembership } from "./commit-membership.ts";
+
+export async function checkBeltHealthBatch(
+  belts: readonly Belt[],
+  check: CommitMembershipCheck,
+): Promise<BeltHealth[]> {
+  const observations = new Map<string, Promise<CommitMembership>>();
+
+  const checkOnce: CommitMembershipCheck = (repo, commit) => {
+    const key = JSON.stringify([repo, commit]);
+    let observation = observations.get(key);
+    if (!observation) {
+      // Share failures too, including a throw before the checker returns a promise.
+      observation = Promise.resolve().then(() => check(repo, commit));
+      observations.set(key, observation);
+    }
+    return observation;
+  };
+
+  const health: BeltHealth[] = [];
+  for (const belt of belts) {
+    health.push(await checkBeltHealth(belt, checkOnce));
+  }
+  return health;
+}

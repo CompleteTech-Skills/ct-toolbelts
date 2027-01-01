@@ -1,6 +1,11 @@
 import type { Belt } from "../../core/src/belt-reader.ts";
 import type { ChangedItem } from "../../core/src/update-notice.ts";
-import { beltApprovalView, sortForApproval } from "./belt-approval.ts";
+import {
+  beltApprovalView,
+  providerDisplayLabels,
+  providerGroupKey,
+  sortForApproval,
+} from "./belt-approval.ts";
 import type { ApprovalItem, ApprovalRequest } from "./belt-approval.ts";
 import { beltReviewRequest } from "./belt-review-rows.ts";
 import type { BeltReviewFact } from "./belt-review-rows.ts";
@@ -48,10 +53,6 @@ function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function providerLabel(provider: string | null): string {
-  return provider ?? UNKNOWN_PROVIDER_LABEL;
-}
-
 function countPhrase(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }
@@ -83,6 +84,7 @@ export function summarizeBeltReviewRequest(
   request: ApprovalRequest,
 ): BeltReviewProgress {
   const { ask, covered, blocked } = sortForApproval(request.items);
+  const labels = providerDisplayLabels(request.items);
   const byProvider = new Map<
     string,
     {
@@ -96,12 +98,12 @@ export function summarizeBeltReviewRequest(
   >();
 
   function groupFor(provider: string | null) {
-    const key = provider === null ? "\0unknown" : `p:${provider}`;
+    const key = providerGroupKey(provider);
     let group = byProvider.get(key);
     if (group === undefined) {
       group = {
         provider,
-        label: providerLabel(provider),
+        label: labels.get(key) ?? UNKNOWN_PROVIDER_LABEL,
         needsDecision: 0,
         covered: 0,
         pausedItems: [],
@@ -138,7 +140,7 @@ export function summarizeBeltReviewRequest(
       const leftUnknown = left.provider === null;
       const rightUnknown = right.provider === null;
       if (leftUnknown !== rightUnknown) return leftUnknown ? 1 : -1;
-      return compareCodeUnits(left.label, right.label);
+      return compareCodeUnits(left.provider ?? "", right.provider ?? "");
     })
     .map((group): ProviderReviewProgress => {
       const pausedItems = [...group.pausedItems].sort(

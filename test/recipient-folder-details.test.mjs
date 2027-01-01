@@ -92,7 +92,7 @@ function offeredChoices(html) {
 
 function extractUnavailableItems(html) {
   const sectionMatch = html.match(
-    /<section><h3>Unavailable items \(\d+\)<\/h3><ul>([\s\S]*?)<\/ul><\/section>/,
+    /<section><h3>Unavailable items \([^)]+\)<\/h3><ul>([\s\S]*?)<\/ul><\/section>/,
   );
   assert.ok(sectionMatch, "expected unavailable items section");
   const listHtml = sectionMatch[1];
@@ -178,7 +178,9 @@ test("distinguishes same-name unavailable skills by repository, folder, and comm
   assert.ok(!entries[2].includes("<dt>Commit</dt>"));
 
   // Remainder is shown separately
-  assert.ok(html.includes("Items that remain (2)"));
+  assert.ok(
+    html.includes("Items that remain (1 skill and 1 tool in 1 server group)"),
+  );
   assert.ok(html.includes("release-notes"));
   assert.ok(html.includes("skills/release-notes"));
   assert.ok(html.includes("remote-docs"));
@@ -189,7 +191,7 @@ test("distinguishes same-name unavailable skills by repository, folder, and comm
   assert.equal(update.title, "Check item availability");
   assert.match(
     update.announcement ?? "",
-    /3 unavailable items and 2 remaining/,
+    /Unavailable: 2 skills and 2 tools in 1 server group; remaining: 1 skill and 1 tool in 1 server group/,
   );
 
   // load-rest returns only the available remainder

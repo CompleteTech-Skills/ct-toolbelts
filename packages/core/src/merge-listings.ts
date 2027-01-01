@@ -36,12 +36,10 @@ function listingFields(item: MergeableListing): (string | null)[] {
   ];
 }
 
-function compareFields(
-  left: MergeableListing,
-  right: MergeableListing,
+function compareFieldArrays(
+  a: (string | null)[],
+  b: (string | null)[],
 ): number {
-  const a = listingFields(left);
-  const b = listingFields(right);
   for (let index = 0; index < a.length; index += 1) {
     const x = a[index]!;
     const y = b[index]!;
@@ -132,7 +130,9 @@ export function mergeListings<L extends MergeableListing>(
   listings: readonly L[],
 ): MergedListing<L>[] {
   // Validate even single listings, which may never reach a sort comparator.
-  for (const listing of listings) dataKey(listing);
+  // Reuse these keys for sorting and group tie-breaking within this call only.
+  const dataKeys = listings.map((listing) => dataKey(listing));
+  const fieldsByIndex = listings.map((item) => listingFields(item));
   const parent = listings.map((_, index) => index);
   const find = (index: number): number => {
     let root = index;
@@ -316,12 +316,15 @@ export function mergeListings<L extends MergeableListing>(
   }
 
   const merged = [...groups.values()].map((indices) => {
-    const sortedListings = indices
-      .map((index) => listings[index]!)
+    const sortedIndices = indices
+      .slice()
       .sort(
         (left, right) =>
-          compareFields(left, right) || compare(dataKey(left), dataKey(right)),
+          compareFieldArrays(fieldsByIndex[left]!, fieldsByIndex[right]!) ||
+          compare(dataKeys[left]!, dataKeys[right]!),
       );
+    const sortedListings = sortedIndices.map((index) => listings[index]!);
+    const sortedFields = sortedIndices.map((index) => fieldsByIndex[index]!);
     const known = sortedListings.find((item) => item.repo !== undefined);
     const paths = new Set(
       sortedListings.flatMap((item) =>
@@ -345,10 +348,11 @@ export function mergeListings<L extends MergeableListing>(
       ...new Set(sortedListings.map((item) => item.source)),
     ].sort(compare);
     const name = sortedListings[0]!.name;
-    const signature = JSON.stringify(sortedListings.map(listingFields));
+    const signature = JSON.stringify(sortedFields);
     return {
       signature,
-      data: JSON.stringify(sortedListings.map((item) => dataKey(item))),
+      fields: sortedFields,
+      data: JSON.stringify(sortedIndices.map((index) => dataKeys[index]!)),
       value: {
         id: stableId(signature),
         name,
@@ -359,10 +363,10 @@ export function mergeListings<L extends MergeableListing>(
     };
   });
   merged.sort((left, right) => {
-    const a = left.value.listings;
-    const b = right.value.listings;
+    const a = left.fields;
+    const b = right.fields;
     for (let index = 0; index < Math.min(a.length, b.length); index += 1) {
-      const order = compareFields(a[index]!, b[index]!);
+      const order = compareFieldArrays(a[index]!, b[index]!);
       if (order !== 0) return order;
     }
     return a.length - b.length || compare(left.data, right.data);

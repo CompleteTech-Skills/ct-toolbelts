@@ -10,6 +10,11 @@ export type ApprovalChoice = {
   sentence: string;
 };
 
+export type ApprovalChoiceFieldsOptions = {
+  readonly idPrefix?: string;
+  readonly subjectName?: string;
+};
+
 const validScopes = new Set<string>([
   "skill",
   "belt",
@@ -18,10 +23,60 @@ const validScopes = new Set<string>([
   "organization",
 ]);
 
+const validIdPrefixPattern = /^[A-Za-z0-9][A-Za-z0-9:_-]*$/;
+const unsafeTextPattern =
+  /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+
+function cleanText(value: string): string {
+  return value.replace(unsafeTextPattern, "");
+}
+
 function assertScope(scope: ApprovalScope): void {
   if (typeof scope !== "string" || !validScopes.has(scope)) {
     throw new TypeError(`Unknown approval scope: ${String(scope)}`);
   }
+}
+
+function parseFieldOptions(options: ApprovalChoiceFieldsOptions | undefined): {
+  idPrefix: string | undefined;
+  subjectName: string | undefined;
+} {
+  if (options === undefined) {
+    return { idPrefix: undefined, subjectName: undefined };
+  }
+  if (
+    options === null ||
+    typeof options !== "object" ||
+    Array.isArray(options)
+  ) {
+    throw new TypeError("Approval choice options must be an object");
+  }
+  let idPrefix: string | undefined;
+  if (options.idPrefix !== undefined) {
+    if (
+      typeof options.idPrefix !== "string" ||
+      !validIdPrefixPattern.test(options.idPrefix)
+    ) {
+      throw new TypeError(
+        "Approval choice idPrefix must use only letters, digits, colons, hyphens, or underscores",
+      );
+    }
+    idPrefix = options.idPrefix;
+  }
+  let subjectName: string | undefined;
+  if (options.subjectName !== undefined) {
+    if (typeof options.subjectName !== "string") {
+      throw new TypeError("Approval choice subjectName must be a string");
+    }
+    const cleaned = cleanText(options.subjectName).trim();
+    if (cleaned.length === 0) {
+      throw new TypeError(
+        "Approval choice subjectName must be a non-empty string",
+      );
+    }
+    subjectName = cleaned;
+  }
+  return { idPrefix, subjectName };
 }
 
 export function approvalChoices(scope: ApprovalScope): ApprovalChoice[] {
@@ -64,13 +119,23 @@ export function approvalChoices(scope: ApprovalScope): ApprovalChoice[] {
 export function approvalChoiceFields(
   scope: ApprovalScope,
   current: ApprovalSetting | null,
+  options?: ApprovalChoiceFieldsOptions,
 ): ViewElement {
   const choices = approvalChoices(scope);
+  const { idPrefix, subjectName } = parseFieldOptions(options);
   const selected =
     current === null ? "one-time" : current === "never-ask" ? null : current;
+  const baseId =
+    idPrefix === undefined
+      ? `approval-${scope}`
+      : `approval-${idPrefix}-${scope}`;
+  const legendText =
+    subjectName === undefined
+      ? `Approval for this ${scope}`
+      : `Approval for this ${scope}: ${subjectName}`;
 
   const optionNodes = choices.map((choice) => {
-    const id = `approval-${scope}-${choice.setting}`;
+    const id = `${baseId}-${choice.setting}`;
     const sentenceId = `${id}-note`;
     const attrs: Record<string, string | true> = {
       type: "radio",
@@ -94,7 +159,7 @@ export function approvalChoiceFields(
   });
 
   const children: ViewElement[] = [
-    el("legend", {}, `Approval for this ${scope}`),
+    el("legend", {}, legendText),
     ...(current === "never-ask"
       ? [el("p", {}, "Current choice: Never ask")]
       : []),

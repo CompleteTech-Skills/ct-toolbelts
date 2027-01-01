@@ -313,27 +313,157 @@ function inferCategory(entry: IndexEntry): Category | undefined {
   return winner.category;
 }
 
+const emptyCallPrefixPattern =
+  /(?:^|[^\p{L}\p{N}_$])[\p{L}_$][\p{L}\p{N}_$]*$/u;
+
+function splitTaskSentences(description: string): string[] {
+  const sentences: string[] = [];
+  let current = "";
+  let depth = 0;
+  let unbalanced = false;
+
+  for (let i = 0; i < description.length; i++) {
+    const ch = description[i]!;
+    if (ch === "(") {
+      if (
+        depth === 0 &&
+        !unbalanced &&
+        description[i + 1] === ")" &&
+        emptyCallPrefixPattern.test(current)
+      ) {
+        current += "()";
+        i++;
+        continue;
+      }
+      if (depth === 0) current += " ";
+      depth++;
+      continue;
+    }
+    if (ch === ")") {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0) current += " ";
+      } else {
+        unbalanced = true;
+      }
+      continue;
+    }
+    if (depth > 0) continue;
+
+    if (ch === "." || ch === "!" || ch === "?") {
+      let end = i;
+      while (
+        end + 1 < description.length &&
+        (description[end + 1] === "." ||
+          description[end + 1] === "!" ||
+          description[end + 1] === "?")
+      ) {
+        end++;
+      }
+      const next = description[end + 1];
+      if (next === undefined || /\s/u.test(next)) {
+        if (!unbalanced) {
+          const cleaned = current.replace(/\s+/gu, " ").trim();
+          if (cleaned) sentences.push(cleaned);
+        }
+        current = "";
+        unbalanced = false;
+        i = end;
+        continue;
+      }
+      current += description.slice(i, end + 1);
+      i = end;
+      continue;
+    }
+
+    current += ch;
+  }
+
+  if (depth === 0 && !unbalanced) {
+    const cleaned = current.replace(/\s+/gu, " ").trim();
+    if (cleaned) sentences.push(cleaned);
+  }
+  return sentences;
+}
+
 function inferTasks(description: string | undefined): Task[] | undefined {
   if (!description) return undefined;
   const tasks: Task[] = [];
-  for (const sentence of description.split(/[.!?]+(?=\s|$)/u)) {
-    const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(sentence);
-    if (!match) continue;
-    const word = (match[1] ?? "").toLowerCase();
-    const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
-    const object = (match[2] ?? "").split(/[,;]|\bwhen\b/iu, 1)[0]?.trim();
-    if (!verb || !object) continue;
-    const count = words(object).length;
-    if (count < 1 || count > 8 || object.length > 120) continue;
-    const task = { verb, object };
-    if (
-      !tasks.some(
-        (item) =>
-          item.verb === verb &&
-          item.object.toLowerCase() === object.toLowerCase(),
+  for (const sentence of splitTaskSentences(description)) {
+    const clauses = sentence.split(/\b(?:while|whereas|but)\b/iu);
+    const listingSubject =
+      /(?:^\s*|,\s*)(?:(?:this|the)\s+(?:tool|listing)|it)\s+(?:(?:can|does|will|may|should)\s+)?/iu;
+    const listingClauses = clauses
+      .map((clause) => ({ clause, subject: listingSubject.exec(clause) }))
+      .filter(({ subject }) => subject !== null);
+    const hasComparisonMarker =
+      /\b(?:unlike|whereas|compared\s+(?:with|to))\b/iu.test(sentence) ||
+      (clauses.length > 1 &&
+        /\bwhile\s+(?:(?:this|the)\s+(?:tool|listing))\b/iu.test(sentence));
+    const comparisonCandidates = listingClauses.map(({ clause, subject }) =>
+      clause.slice((subject?.index ?? 0) + (subject?.[0].length ?? 0)),
+    );
+    const candidates =
+      hasComparisonMarker && listingClauses.length
+        ? comparisonCandidates
+        : clauses.slice(0, 1);
+    let foundComparisonTask = false;
+    const addCandidate = (candidate: string): boolean => {
+      const safeCandidate = candidate
+        .replace(/\bUnlike\s+[^,;]+,\s*/iu, "")
+        .trim();
+      const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(safeCandidate);
+      if (!match) return false;
+      const word = (match[1] ?? "").toLowerCase();
+      const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
+      const rawObject = match[2] ?? "";
+      const groupedQuantities = [
+        ...rawObject.matchAll(/\b\d{1,3}(?:,\d{3})+\b/gu),
+      ].map(
+        (quantity) =>
+          [quantity.index, quantity.index + quantity[0].length] as const,
+      );
+      let objectEnd = rawObject.length;
+      for (const separator of rawObject.matchAll(/[,;]|\bwhen\b/giu)) {
+        const index = separator.index;
+        const isGroupedComma =
+          separator[0] === "," &&
+          groupedQuantities.some(
+            ([start, end]) => index >= start && index < end,
+          );
+        if (!isGroupedComma) {
+          objectEnd = index;
+          break;
+        }
+      }
+      const object = rawObject.slice(0, objectEnd).trim();
+      if (!verb || !object) return false;
+      const count = words(object).length;
+      if (count < 1 || count > 8 || object.length > 120) return false;
+      const task = { verb, object };
+      if (
+        !tasks.some(
+          (item) =>
+            item.verb === verb &&
+            item.object.toLowerCase() === object.toLowerCase(),
+        )
       )
+        tasks.push(task);
+      return true;
+    };
+    for (const candidate of candidates) {
+      const foundTask = addCandidate(candidate);
+      if (comparisonCandidates.includes(candidate) && foundTask)
+        foundComparisonTask = true;
+      if (tasks.length === 5) break;
+    }
+    if (
+      hasComparisonMarker &&
+      listingClauses.length &&
+      !foundComparisonTask &&
+      tasks.length < 5
     )
-      tasks.push(task);
+      addCandidate(clauses[0] ?? "");
     if (tasks.length === 5) break;
   }
   return tasks.length ? tasks : undefined;
@@ -341,17 +471,87 @@ function inferTasks(description: string | undefined): Task[] | undefined {
 
 const opaqueTokenPattern = /^(?=.*\d)[0-9a-f]{8,}$/iu;
 const versionTokenPattern = /^v\d+$/iu;
+const leadingArticles = new Set(["a", "an", "the"]);
+const taskNegation =
+  "(?:(?:do|does|did|should|must|can|will|may|would|could|shall)\\s+not|(?:should|must|would|could|shall|do|does|did)n['’]t|shan['’]t|won['’]t|cannot|can['’]t|never)";
+const taskNegationPattern = new RegExp(
+  `\\b${taskNegation}\\s+([\\p{L}]+)\\s+([^.,;!?\\n]*?)(?=\\s+(?:(?:and|or|but|nor)\\s+)?\\b${taskNegation}\\s+[\\p{L}]+\\s+|[.,;!?\\n]|$)`,
+  "giu",
+);
 
-function inferTasksFromName(name: string): Task[] | undefined {
+function stripLeadingArticles(tokens: readonly string[]): string[] {
+  let start = 0;
+  while (start < tokens.length && leadingArticles.has(tokens[start]!)) start++;
+  return tokens.slice(start);
+}
+
+function isTaskNegatedInDescription(
+  task: Task,
+  description: string | undefined,
+): boolean {
+  if (!description) return false;
+  const targetWords = stripLeadingArticles(words(task.object));
+  if (targetWords.length === 0) return false;
+  for (const match of description.matchAll(taskNegationPattern)) {
+    const word = (match[1] ?? "").toLowerCase();
+    const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
+    if (verb !== task.verb) continue;
+    const objectText = (match[2] ?? "").split(/\bwhen\b/iu, 1)[0]?.trim();
+    const objectWords = stripLeadingArticles(words(objectText ?? ""));
+    if (
+      objectWords.length === targetWords.length &&
+      targetWords.every((token, index) => objectWords[index] === token)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function inferTasksFromName(
+  name: string,
+  description?: string,
+): Task[] | undefined {
   const trimmed = name.trim();
-  const match = /^([\p{L}]+)[\s_-]+(.+)$/u.exec(trimmed);
-  if (!match) return undefined;
-  const word = (match[1] ?? "").toLowerCase();
+  const separated = /^([\p{L}]+)[\s_-]+(.+)$/u.exec(trimmed);
+  const camelWords = separated
+    ? undefined
+    : trimmed
+        .replace(/([\p{Ll}\p{N}])([\p{Lu}])/gu, "$1 $2")
+        .replace(/([\p{Lu}])([\p{Lu}][\p{Ll}])/gu, "$1 $2")
+        .split(/\s+/u);
+  if (!separated && (!camelWords || camelWords.length < 2)) return undefined;
+  const word = (
+    separated ? separated[1] : (camelWords?.[0] ?? "")
+  ).toLowerCase();
   const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
   if (!verb) return undefined;
-  const rawObject = (match[2] ?? "").replace(/[\s_-]+$/u, "").trim();
+  if (
+    !separated &&
+    (camelWords ?? [])
+      .slice(1)
+      .some((token) => /\d/u.test(token) && !versionTokenPattern.test(token))
+  )
+    return undefined;
+  const rawObject = separated
+    ? (separated[2] ?? "").replace(/[\s_-]+$/u, "").trim()
+    : (camelWords ?? []).slice(1).join(" ");
   if (!rawObject || /[:/\\@?=#]/u.test(rawObject)) return undefined;
-  const object = rawObject.replace(/[\s_-]+/gu, " ");
+  if (
+    !separated &&
+    opaqueTokenPattern.test((camelWords ?? []).slice(1).join(""))
+  )
+    return undefined;
+  const object = separated
+    ? rawObject.replace(/[\s_-]+/gu, " ")
+    : (camelWords ?? [])
+        .slice(1)
+        .map((token) =>
+          /^[\p{Lu}\d]+$/u.test(token) || /\p{Lu}.+\p{Lu}/u.test(token)
+            ? token
+            : token.toLowerCase(),
+        )
+        .join(" ");
   const objectWords = words(object);
   if (objectWords.length < 1 || objectWords.length > 8 || object.length > 120)
     return undefined;
@@ -367,26 +567,41 @@ function inferTasksFromName(name: string): Task[] | undefined {
     return undefined;
   if (objectWords.some((token) => opaqueTokenPattern.test(token)))
     return undefined;
-  return [{ verb, object }];
+  const task = { verb, object };
+  if (isTaskNegatedInDescription(task, description)) return undefined;
+  return [task];
 }
 
-function inferUseCases(description: string | undefined): string[] | undefined {
+/** Maximum UTF-16 code unit length allowed for an index entry useCase label. */
+export const MAX_USE_CASE_LENGTH = 120;
+
+/** Maximum number of worked-out useCase labels emitted per entry. */
+export const MAX_INFERRED_USE_CASES = 5;
+
+const USE_CASE_PATTERN =
+  /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+([^.!?\n]+)/giu;
+const NEGATION_BEFORE_PATTERN =
+  /\b(?:avoid|(?:(?:do|does|did|should|must|can|will|may|would|could|shall)\s+not)|(?:(?:do|does|did|should|must|would|could|shall)n['’]t)|can['’]t|shan['’]t|won['’]t|cannot|never)\s*$/iu;
+
+/**
+ * Infer complete use case phrases from a description without clipping overlong
+ * matches. Any candidate exceeding MAX_USE_CASE_LENGTH UTF-16 code units is
+ * abstained from while later complete candidates continue to be considered.
+ */
+export function inferUseCasesWithoutCutoff(
+  description: string | undefined,
+): string[] | undefined {
   if (!description) return undefined;
   const result: string[] = [];
-  const pattern = /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+([^.!?\n]+)/giu;
-  for (const match of description.matchAll(pattern)) {
+  for (const match of description.matchAll(USE_CASE_PATTERN)) {
     const before = description.slice(0, match.index).trimEnd();
-    if (
-      /\b(?:(?:do|does|should|must|can|will|may|would|could|shall)\s+not|(?:should|must|would|could|shall)n['’]t|shan['’]t|won['’]t|cannot|can’t|can't|don’t|don't|doesn’t|doesn't|never)\s*$/iu.test(
-        before,
-      )
-    )
-      continue;
-    const value = (match[1] ?? "").trim().slice(0, 120);
-    if (value && !result.includes(value)) result.push(value);
-    if (result.length === 5) break;
+    if (NEGATION_BEFORE_PATTERN.test(before)) continue;
+    const value = (match[1] ?? "").trim();
+    if (!value || value.length > MAX_USE_CASE_LENGTH) continue;
+    if (!result.includes(value)) result.push(value);
+    if (result.length === MAX_INFERRED_USE_CASES) break;
   }
-  return result.length ? result : undefined;
+  return result.length > 0 ? result : undefined;
 }
 
 export function inferFields(entry: IndexEntry): IndexEntry {
@@ -400,17 +615,18 @@ export function inferFields(entry: IndexEntry): IndexEntry {
   }
   if (!result.tasks) {
     const value =
-      inferTasks(entry.description) ?? inferTasksFromName(entry.name);
+      inferTasks(entry.description) ??
+      inferTasksFromName(entry.name, entry.description);
     if (value) result.tasks = { value, origin: "worked-out" };
   }
   if (!result.useCases) {
-    const value = inferUseCases(entry.description);
+    const value = inferUseCasesWithoutCutoff(entry.description);
     if (value) result.useCases = { value, origin: "worked-out" };
   }
   return result;
 }
 
-function sameValue(actual: unknown, expected: unknown): boolean {
+export function sameValue(actual: unknown, expected: unknown): boolean {
   if (Array.isArray(actual) && Array.isArray(expected)) {
     if (actual.length !== expected.length) return false;
     const canonical = (value: unknown): string => {

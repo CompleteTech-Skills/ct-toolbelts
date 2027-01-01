@@ -15,6 +15,19 @@ export type BeltHealth = {
   unchecked: number;
 };
 
+export type PlannedBeltReport = {
+  belt: string;
+  broken: BrokenItem[];
+  unchecked: number;
+  title: string;
+  body: string;
+};
+
+export type BrokenBeltReportPlan = {
+  reports: PlannedBeltReport[];
+  unchecked: Array<{ belt: string; unchecked: number }>;
+};
+
 const API = "https://api.github.com";
 const BOT_LOGIN = "github-actions[bot]";
 const MARKER_LINE = /^<!-- broken-belt:(.+) -->$/;
@@ -108,6 +121,16 @@ function extractExistingBelts(issues: unknown[], target: Set<string>): void {
   }
 }
 
+function brokenItemKey(item: BrokenItem): string {
+  return JSON.stringify([
+    item.name,
+    item.repo,
+    item.path,
+    item.commit,
+    item.reason,
+  ]);
+}
+
 function formatIssueBody(belt: BeltHealth): string {
   const lines = [
     `<!-- broken-belt:${belt.belt} -->`,
@@ -120,11 +143,83 @@ function formatIssueBody(belt: BeltHealth): string {
       `- **${item.name}** (\`${item.repo}\`, path \`${item.path}\`, commit \`${item.commit}\`): \`${item.reason}\``,
     );
   }
+  if (belt.unchecked > 0) {
+    lines.push("");
+    lines.push(
+      `Additionally, ${belt.unchecked} skill item(s) were unchecked and are not counted as broken.`,
+    );
+  }
   lines.push("");
   lines.push(
     "Update the belt or remove the broken skill(s) in a pull request.",
   );
   return lines.join("\n");
+}
+
+export function planBrokenBeltReports(
+  health: readonly BeltHealth[],
+): BrokenBeltReportPlan {
+  const byBelt = new Map<
+    string,
+    {
+      belt: string;
+      broken: BrokenItem[];
+      seen: Set<string>;
+      unchecked: number;
+    }
+  >();
+
+  for (const entry of health) {
+    let group = byBelt.get(entry.belt);
+    if (!group) {
+      group = {
+        belt: entry.belt,
+        broken: [],
+        seen: new Set<string>(),
+        unchecked: 0,
+      };
+      byBelt.set(entry.belt, group);
+    }
+    group.unchecked += entry.unchecked;
+    for (const item of entry.broken) {
+      const key = brokenItemKey(item);
+      if (group.seen.has(key)) continue;
+      group.seen.add(key);
+      group.broken.push({
+        name: item.name,
+        repo: item.repo,
+        path: item.path,
+        commit: item.commit,
+        reason: item.reason,
+      });
+    }
+  }
+
+  const reports: PlannedBeltReport[] = [];
+  const unchecked: Array<{ belt: string; unchecked: number }> = [];
+
+  for (const group of byBelt.values()) {
+    if (group.broken.length === 0) {
+      if (group.unchecked > 0) {
+        unchecked.push({ belt: group.belt, unchecked: group.unchecked });
+      }
+      continue;
+    }
+    const consolidated: BeltHealth = {
+      belt: group.belt,
+      broken: group.broken,
+      unchecked: group.unchecked,
+    };
+    reports.push({
+      belt: consolidated.belt,
+      broken: consolidated.broken,
+      unchecked: consolidated.unchecked,
+      title: `Broken belt: ${consolidated.belt}`,
+      body: formatIssueBody(consolidated),
+    });
+  }
+
+  return { reports, unchecked };
 }
 
 export async function checkBeltHealth(
@@ -179,8 +274,8 @@ export async function openBrokenBeltIssues(o: {
   token: string;
 }): Promise<{ opened: string[]; existing: string[] }> {
   const repository = parseRepository(o.repository);
-  const toReport = o.health.filter((entry) => entry.broken.length > 0);
-  if (toReport.length === 0) return { opened: [], existing: [] };
+  const plan = planBrokenBeltReports(o.health);
+  if (plan.reports.length === 0) return { opened: [], existing: [] };
 
   const existingBelts = new Set<string>();
   const seenUrls = new Set<string>();
@@ -224,14 +319,11 @@ export async function openBrokenBeltIssues(o: {
 
   const opened: string[] = [];
   const existing: string[] = [];
-  const handled = new Set<string>();
   const createUrl = `${API}/repos/${repository}/issues`;
 
-  for (const entry of toReport) {
-    if (handled.has(entry.belt)) continue;
-    handled.add(entry.belt);
-    if (existingBelts.has(entry.belt)) {
-      existing.push(entry.belt);
+  for (const report of plan.reports) {
+    if (existingBelts.has(report.belt)) {
+      existing.push(report.belt);
       continue;
     }
 
@@ -244,25 +336,25 @@ export async function openBrokenBeltIssues(o: {
         }),
         redirect: "manual",
         body: JSON.stringify({
-          title: `Broken belt: ${entry.belt}`,
-          body: formatIssueBody(entry),
+          title: report.title,
+          body: report.body,
         }),
       });
     } catch {
-      throw new Error(`Failed to open issue for belt ${entry.belt}`);
+      throw new Error(`Failed to open issue for belt ${report.belt}`);
     }
     if (response.status >= 300 && response.status < 400) {
       throw new Error(
-        `Refusing redirect while opening issue for belt ${entry.belt}`,
+        `Refusing redirect while opening issue for belt ${report.belt}`,
       );
     }
     if (!response.ok) {
       throw new Error(
-        `Failed to open issue for belt ${entry.belt} (HTTP ${response.status})`,
+        `Failed to open issue for belt ${report.belt} (HTTP ${response.status})`,
       );
     }
-    existingBelts.add(entry.belt);
-    opened.push(entry.belt);
+    existingBelts.add(report.belt);
+    opened.push(report.belt);
   }
 
   return { opened, existing };

@@ -87,6 +87,34 @@ function retainedBadgeElement(index: number, item: RetainedItem): ViewElement {
   };
 }
 
+function describeRetainedCheckbox(
+  node: ViewNode,
+  checkboxId: string,
+  badgeId: string,
+): ViewNode {
+  if (!isViewElement(node)) return node;
+
+  if (node.tag === "input" && node.attrs.id === checkboxId) {
+    const existing = node.attrs["aria-describedby"];
+    const references =
+      typeof existing === "string"
+        ? existing.trim().split(/\s+/).filter(Boolean)
+        : [];
+    if (!references.includes(badgeId)) references.push(badgeId);
+    return {
+      ...node,
+      attrs: { ...node.attrs, "aria-describedby": references.join(" ") },
+    };
+  }
+
+  return {
+    ...node,
+    children: node.children.map((child) =>
+      describeRetainedCheckbox(child, checkboxId, badgeId),
+    ),
+  };
+}
+
 function decorateSearchResultsList(
   node: ViewNode,
   badgesByIndex: ReadonlyMap<number, RetainedSearchBadge>,
@@ -101,7 +129,13 @@ function decorateSearchResultsList(
         return {
           ...child,
           children: [
-            ...child.children,
+            ...child.children.map((rowChild) =>
+              describeRetainedCheckbox(
+                rowChild,
+                `result-item-${index}`,
+                `result-retained-${index}`,
+              ),
+            ),
             retainedBadgeElement(index, badge.item),
           ],
         };
@@ -146,8 +180,9 @@ export function matchRetainedSearchRows(
 }
 
 /**
- * Compose the existing search view with inline markers for exact retained
- * matches and a single new-session offer using the current support state.
+ * Mark each matching row on the current results or offline page. The section
+ * and announcement list each matched usage identity once, even for aliases.
+ * Pages with no matches omit the section and its new-session offer or guidance.
  * Never starts a session or hides non-matching search results.
  */
 export function composeRetainedSearchView(

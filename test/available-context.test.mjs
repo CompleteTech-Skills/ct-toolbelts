@@ -158,28 +158,30 @@ test("expansion preserves retained resident text through later measurements", ()
   );
   assert.equal(calculateLoadScore(toLoadScoreInput(unloaded)).display, "23");
 
-  for (const [incoming, expected] of [
-    [tool("a", 400), 900],
-    [{ ...tool("a", 1_000), definitionInContext: false }, 1_000],
+  for (const incoming of [
+    tool("a", 400),
+    { ...tool("a", 1_000), definitionInContext: false },
   ]) {
     const expanded = changeContext(
       unloaded,
       { type: "expand", items: [incoming] },
       atStart,
     );
+    assert.deepEqual(expanded.items, [tool("a", 900)]);
     assert.equal(
       calculateLoadScore(toLoadScoreInput(expanded)).tokensUsed,
-      expected,
+      900,
     );
     const later = changeContext(
       expanded,
       { type: "load", items: [tool("new", 200)] },
       mid,
     );
-    assert.equal(toLoadScoreInput(later).items[0].residentTokens, expected);
-    assert.equal(later.available.tokens, 9_100 + expected);
+    assert.equal(toLoadScoreInput(later).items[0].residentTokens, 900);
+    assert.equal(later.available.tokens, 10_000);
     const score = calculateLoadScore(toLoadScoreInput(later));
-    assert.equal(score.tokensUsed, expected + 200);
+    assert.equal(score.contextCapacity, 10_000);
+    assert.equal(score.tokensUsed, 1_100);
     assert.equal(score.itemCount, 2);
   }
   assert.deepEqual(unloaded.items, [tool("a", 900)]);

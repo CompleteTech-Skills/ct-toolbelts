@@ -1,0 +1,206 @@
+import {
+  calculateLoadScore,
+  type LoadItem,
+  type LoadScore,
+  type LoadScoreInput,
+  type LoadScoreLevel,
+} from "./load-score.ts";
+
+export type FirstDefinitionCostComponent = {
+  name: "item-count" | "tokens";
+  /** Change in counted items or counted tokens for this step. */
+  delta: number;
+  /** Raw score change for this step, or null when context capacity is unavailable. */
+  scoreDelta: number | null;
+  fromScore: number | null;
+  toScore: number | null;
+};
+
+export type FirstDefinitionCost = {
+  before: LoadScore;
+  after: LoadScore;
+  /** True when the tool was not yet counted before this disclosure. */
+  firstDisclosure: boolean;
+  itemCountDelta: number;
+  tokenDelta: number;
+  rawScoreDelta: number | null;
+  /** Score impact of adding the item count before applying the token change. */
+  countChange: FirstDefinitionCostComponent;
+  /** Score impact of applying the visible token change after the count change. */
+  tokenChange: FirstDefinitionCostComponent;
+  /** Warning levels crossed between the before and after displayed scores. */
+  crossedLevels: LoadScoreLevel[];
+};
+
+const LEVEL_ORDER: readonly LoadScoreLevel[] = [
+  "good",
+  "warning",
+  "slow-down",
+  "strong-warning",
+];
+
+type Fraction = { num: bigint; den: bigint };
+
+function decimalFraction(value: number): Fraction {
+  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
+  const [whole, decimal = ""] = mantissa.split(".");
+  const exponent = Number(exponentText ?? 0) - decimal.length;
+  const digits = BigInt(whole + decimal);
+  return exponent >= 0
+    ? { num: digits * 10n ** BigInt(exponent), den: 1n }
+    : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function subtractFraction(a: Fraction, b: Fraction): Fraction {
+  // Decimal denominators are powers of ten, so the larger is a common denominator.
+  const den = a.den > b.den ? a.den : b.den;
+  return { num: a.num * (den / a.den) - b.num * (den / b.den), den };
+}
+
+function fractionToNumber(fraction: Fraction): number {
+  const negative = fraction.num < 0n;
+  const absNum = negative ? -fraction.num : fraction.num;
+  const whole = absNum / fraction.den;
+  const remainder = absNum % fraction.den;
+  if (remainder === 0n) return negative ? -Number(whole) : Number(whole);
+  const scale = fraction.den.toString().length - 1;
+  const value = Number(`${whole}.${remainder.toString().padStart(scale, "0")}`);
+  return negative ? -value : value;
+}
+
+function isItemCounted(item: LoadItem): boolean {
+  if (item.inContext !== undefined || item.residentTokens !== undefined) {
+    return (
+      item.inContext !== false &&
+      Boolean(item.loaded || item.resident || item.inContext) &&
+      !(item.kind === "tool" && item.definitionInContext === false)
+    );
+  }
+  return (
+    Boolean(item.loaded || item.resident) &&
+    !(item.kind === "tool" && item.definitionInContext === false)
+  );
+}
+
+function crossedLevels(before: LoadScore, after: LoadScore): LoadScoreLevel[] {
+  if (before.level === null || after.level === null) return [];
+  const start = LEVEL_ORDER.indexOf(before.level);
+  const end = LEVEL_ORDER.indexOf(after.level);
+  if (start === end) return [];
+  return start < end
+    ? LEVEL_ORDER.slice(start + 1, end + 1)
+    : LEVEL_ORDER.slice(end, start).reverse();
+}
+
+function scoreDiff(
+  fromScore: number | null,
+  toScore: number | null,
+): number | null {
+  return fromScore === null || toScore === null ? null : toScore - fromScore;
+}
+
+/**
+ * Calculate the load score cost of showing a code-mode tool definition for the
+ * first time (or re-showing/replacing an already visible definition).
+ *
+ * Uses `calculateLoadScore` for the before, count-only, and after snapshots
+ * while keeping the original `freeContext` measurement and resident token
+ * contributions fixed.
+ */
+export function calculateFirstDefinitionCost(
+  input: LoadScoreInput,
+  itemIndex: number,
+  visibleTokens: number,
+): FirstDefinitionCost {
+  if (
+    !Number.isInteger(itemIndex) ||
+    itemIndex < 0 ||
+    itemIndex >= input.items.length
+  ) {
+    throw new RangeError("itemIndex must be a valid index into input.items");
+  }
+  if (!Number.isFinite(visibleTokens) || visibleTokens < 0) {
+    throw new RangeError("visibleTokens must be a finite non-negative number");
+  }
+
+  const target = input.items[itemIndex];
+  if (target.kind !== "tool") {
+    throw new RangeError("Target item must be a tool");
+  }
+  if (target.inContext === false) {
+    throw new RangeError("Target tool must not be excluded from context");
+  }
+  if (!target.loaded && !target.resident && !target.inContext) {
+    throw new RangeError(
+      "Target tool must be loaded, resident, or retained in context",
+    );
+  }
+
+  const before = calculateLoadScore(input);
+  const wasPresent = isItemCounted(target);
+
+  // Pin residentTokens so disclosing or resizing a resident tool never changes
+  // the capacity measured when freeContext was taken.
+  const residentPin =
+    target.resident && target.residentTokens === undefined
+      ? { residentTokens: wasPresent ? target.tokens : 0 }
+      : {};
+
+  const afterCountOnlyItem: LoadItem = {
+    ...target,
+    tokens: wasPresent ? target.tokens : 0,
+    definitionInContext: true,
+    ...residentPin,
+  };
+  const afterItem: LoadItem = {
+    ...target,
+    tokens: visibleTokens,
+    definitionInContext: true,
+    ...residentPin,
+  };
+
+  const afterCountOnly = calculateLoadScore({
+    ...input,
+    items: input.items.map((item, index) =>
+      index === itemIndex ? afterCountOnlyItem : item,
+    ),
+  });
+  const after = calculateLoadScore({
+    ...input,
+    items: input.items.map((item, index) =>
+      index === itemIndex ? afterItem : item,
+    ),
+  });
+
+  const itemCountDelta = after.itemCount - before.itemCount;
+  const tokenDelta = fractionToNumber(
+    subtractFraction(
+      decimalFraction(visibleTokens),
+      decimalFraction(wasPresent ? target.tokens : 0),
+    ),
+  );
+
+  return {
+    before,
+    after,
+    firstDisclosure: !wasPresent,
+    itemCountDelta,
+    tokenDelta,
+    rawScoreDelta: scoreDiff(before.rawScore, after.rawScore),
+    countChange: {
+      name: "item-count",
+      delta: itemCountDelta,
+      scoreDelta: scoreDiff(before.rawScore, afterCountOnly.rawScore),
+      fromScore: before.rawScore,
+      toScore: afterCountOnly.rawScore,
+    },
+    tokenChange: {
+      name: "tokens",
+      delta: tokenDelta,
+      scoreDelta: scoreDiff(afterCountOnly.rawScore, after.rawScore),
+      fromScore: afterCountOnly.rawScore,
+      toScore: after.rawScore,
+    },
+    crossedLevels: crossedLevels(before, after),
+  };
+}

@@ -177,6 +177,12 @@ export function openPinStore(file: CacheFile): PinStore {
     return run;
   }
 
+  async function readState(): Promise<PinFileState> {
+    const pendingEdits = queue;
+    await pendingEdits;
+    return parseState(await file.read());
+  }
+
   return {
     async pin(o) {
       if (!isPlainObject(o)) {
@@ -241,14 +247,14 @@ export function openPinStore(file: CacheFile): PinStore {
     },
 
     async list() {
-      const state = parseState(await file.read());
+      const state = await readState();
       return state.pins.map((item) => ({ ...item }));
     },
 
     async forSession(agent, project) {
       assertAgent(agent);
       const normalizedProject = normalizeProject(project);
-      const state = parseState(await file.read());
+      const state = await readState();
       const seen = new Set<string>();
       const result: string[] = [];
       for (const item of state.pins) {

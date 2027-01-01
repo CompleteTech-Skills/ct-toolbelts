@@ -111,11 +111,19 @@ export function plainTextSearch(
   };
 }
 
-function validateJobs(jobs: readonly SampleJob[]): void {
+type JobSnapshot = {
+  id: string;
+  query: string;
+  rightIds: Set<string>;
+  wording: "same" | "different";
+};
+
+function snapshotAndValidateJobs(jobs: readonly SampleJob[]): JobSnapshot[] {
   if (jobs.length === 0) {
     throw new Error("jobs must not be empty");
   }
   const seenIds = new Set<string>();
+  const snapshots: JobSnapshot[] = [];
   for (const job of jobs) {
     if (job.id.trim().length === 0) {
       throw new Error("job id must not be blank");
@@ -134,7 +142,27 @@ function validateJobs(jobs: readonly SampleJob[]): void {
     if (job.wording !== "same" && job.wording !== "different") {
       throw new Error(`invalid wording for job: ${job.id}`);
     }
+
+    snapshots.push({
+      id: job.id,
+      query: job.query,
+      rightIds: new Set(job.rightIds),
+      wording: job.wording,
+    });
   }
+  return snapshots;
+}
+
+function captureAnswer(
+  answer: SearchAnswer,
+  rightIds: ReadonlySet<string>,
+): { hit: boolean; tokens: number } {
+  const topIds = answer.ids.slice(0, MAX_RESULTS);
+  const text = answer.text;
+  return {
+    hit: topIds.some((id) => rightIds.has(id)),
+    tokens: estimateItemSize(text),
+  };
 }
 
 export async function compareSearches(
@@ -142,7 +170,7 @@ export async function compareSearches(
   index: SearchUnderTest,
   plain: SearchUnderTest,
 ): Promise<Comparison> {
-  validateJobs(jobs);
+  const snapshots = snapshotAndValidateJobs(jobs);
 
   const results: JobResult[] = [];
   let indexHits = 0;
@@ -150,34 +178,25 @@ export async function compareSearches(
   let indexTokens = 0;
   let plainTokens = 0;
 
-  for (const job of jobs) {
-    const indexAnswer = await index(job.query);
-    const plainAnswer = await plain(job.query);
-
-    const rightIdSet = new Set(job.rightIds);
-    const indexHit = indexAnswer.ids
-      .slice(0, MAX_RESULTS)
-      .some((id) => rightIdSet.has(id));
-    const plainHit = plainAnswer.ids
-      .slice(0, MAX_RESULTS)
-      .some((id) => rightIdSet.has(id));
-    const jobIndexTokens = estimateItemSize(indexAnswer.text);
-    const jobPlainTokens = estimateItemSize(plainAnswer.text);
+  for (const job of snapshots) {
+    const indexResult = captureAnswer(await index(job.query), job.rightIds);
+    const plainResult = captureAnswer(await plain(job.query), job.rightIds);
 
     const worse =
-      (plainHit && !indexHit) ||
-      (plainHit === indexHit && jobIndexTokens > jobPlainTokens);
+      (plainResult.hit && !indexResult.hit) ||
+      (plainResult.hit === indexResult.hit &&
+        indexResult.tokens > plainResult.tokens);
 
-    if (indexHit) indexHits += 1;
-    if (plainHit) plainHits += 1;
-    indexTokens += jobIndexTokens;
-    plainTokens += jobPlainTokens;
+    if (indexResult.hit) indexHits += 1;
+    if (plainResult.hit) plainHits += 1;
+    indexTokens += indexResult.tokens;
+    plainTokens += plainResult.tokens;
 
     results.push({
       id: job.id,
       wording: job.wording,
-      index: { hit: indexHit, tokens: jobIndexTokens },
-      plain: { hit: plainHit, tokens: jobPlainTokens },
+      index: indexResult,
+      plain: plainResult,
       worse,
     });
   }

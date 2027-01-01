@@ -353,6 +353,19 @@ test("distinguishes total offline outage from empty successes and mixed failures
           } else {
             assert.doesNotMatch(html, /No results/);
           }
+        } else if (kind === "mixed-timeout-and-offline") {
+          // With no successful response, the view names the complete outage.
+          assert.equal(state.state, "results");
+          assert.equal(state.allSourcesFailed, true);
+          assert.match(html, /<h2>All sources failed<\/h2>/);
+          assert.match(
+            html,
+            hasSavedRows
+              ? /Every attempted source failed\. Showing available local results\./
+              : /Every attempted source failed\. No sources responded\./,
+          );
+          assert.doesNotMatch(html, /<h2>Partial results<\/h2>/);
+          assert.equal(view.announcement, `All sources failed. ${countPart}`);
         } else {
           // Mixed outage or one empty success among failures must never show the offline label.
           assert.equal(state.state, "results");

@@ -49,6 +49,11 @@ export async function markOrganization(
     return { status: "refused", reason: "The organization login is invalid." };
   }
 
+  const initialOrganizations = list.map((organization) => ({
+    login: organization.login,
+    membership: organization.membership,
+  }));
+
   let membership: Membership;
   try {
     const answer: unknown = await checkMembership(normalized);
@@ -73,10 +78,11 @@ export async function markOrganization(
     };
   }
 
-  const existingIndex = list.findIndex(
+  const existingIndex = initialOrganizations.findIndex(
     (organization) => organization.login.toLowerCase() === normalized,
   );
-  const existing = existingIndex < 0 ? undefined : list[existingIndex];
+  const existing =
+    existingIndex < 0 ? undefined : initialOrganizations[existingIndex];
   const state =
     membership === "member" || existing?.membership === "confirmed"
       ? "confirmed"
@@ -84,9 +90,9 @@ export async function markOrganization(
   const entry = Object.freeze({ login: normalized, membership: state });
   const organizations =
     existingIndex < 0
-      ? [...list, entry]
+      ? [...initialOrganizations, entry]
       : [
-          ...list.filter(
+          ...initialOrganizations.filter(
             (organization) => organization.login.toLowerCase() !== normalized,
           ),
           entry,
@@ -165,7 +171,6 @@ export function decideForOwnOrganization(
     scope: "organization",
     scopeId: normalizedOwner,
     setting: item.setting,
-    tableRowDisclosed: true,
     evidence: item.evidence,
     itemId: item.itemId,
     currentVersion: item.version,

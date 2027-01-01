@@ -100,7 +100,7 @@ export function checkSearchInput(input: SearchInput): SearchInput {
     !Number.isInteger(limit) ||
     limit < 1 ||
     limit > 50 ||
-    !Number.isInteger(page) ||
+    !Number.isSafeInteger(page) ||
     page < 1
   ) {
     throw new RangeError("Invalid search input.");
@@ -116,7 +116,12 @@ export function checkSearchInput(input: SearchInput): SearchInput {
 function cleanString(value: unknown, maxLength?: number): string | undefined {
   if (typeof value !== "string") return undefined;
   const clean = stripUnsafe(value).trim();
-  return maxLength === undefined ? clean : clean.slice(0, maxLength);
+  if (maxLength === undefined || clean.length <= maxLength) return clean;
+  const prefix = clean.slice(0, maxLength);
+  const clipped = /[\uD800-\uDBFF]$/.test(prefix)
+    ? prefix.slice(0, -1)
+    : prefix;
+  return clipped.trimEnd();
 }
 
 export function checkListing(value: unknown): SourceListing | null {
@@ -249,15 +254,12 @@ export async function requestJson(
       message: "The source could not be reached.",
     };
   }
-  let raw: string;
+  let raw = "";
+  let bodyReadFailed = false;
   try {
     raw = await response.text();
   } catch {
-    return {
-      ok: false,
-      kind: "offline",
-      message: "The source could not be reached.",
-    };
+    bodyReadFailed = true;
   }
   const oversized = new TextEncoder().encode(raw).byteLength > 2 * 1024 * 1024;
   let body: unknown;
@@ -302,6 +304,12 @@ export async function requestJson(
       message: "The source requires sign-in.",
     };
   if (response.status >= 500)
+    return {
+      ok: false,
+      kind: "offline",
+      message: "The source could not be reached.",
+    };
+  if (bodyReadFailed)
     return {
       ok: false,
       kind: "offline",

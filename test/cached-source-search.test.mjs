@@ -66,6 +66,42 @@ test("caches by source and full input, expires, and keeps live pagination", asyn
   assert.equal(calls.beta.length, 4);
 });
 
+test("keeps inherited and non-enumerable filters in cache keys", async () => {
+  const cache = createSearchCache({ file: memoryFile(), now: () => 1000 });
+  const calls = [];
+  const source = createCachedSourceSearch(
+    {
+      source: "filtered",
+      async search(input) {
+        calls.push(input);
+        return {
+          ok: true,
+          results: [listing("filtered", input.owner ?? "unfiltered")],
+          more: false,
+          dropped: 0,
+        };
+      },
+    },
+    cache,
+    { saveToDisk: false, keepMs: 1000 },
+  );
+  const inheritedOwner = Object.defineProperty(
+    Object.create({
+      get owner() {
+        return "north";
+      },
+    }),
+    "text",
+    { value: "draft", enumerable: false },
+  );
+  const filtered = await source.search(inheritedOwner);
+  const unfiltered = await source.search({ text: "draft" });
+
+  assert.equal(filtered.results[0].name, "north");
+  assert.equal(unfiltered.results[0].name, "unfiltered");
+  assert.equal(calls.length, 2);
+});
+
 test("passes cancellation to connector queries and reports one exhausted source", async () => {
   const cache = createSearchCache({ file: memoryFile(), now: () => 1000 });
   let alphaCalls = 0;

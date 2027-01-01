@@ -14,7 +14,9 @@ const schema = JSON.parse(
     "utf8",
   ),
 );
-const example = JSON.parse(docs.match(/```json\r?\n([\s\S]*?)\r?\n```/)?.[1]);
+const example = [...docs.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/g)]
+  .map((match) => JSON.parse(match[1]))
+  .find((value) => value.format_version === 1);
 const validYaml = `format_version: 1\nname: launch-website\nversion: 1.0.0\nitems:\n  - kind: skill\n    name: site-review\n    repo: github.com/example-org/skills\n    path: skills/site-review\n    commit: "0123456789abcdef0123456789abcdef01234567"\n`;
 
 test("reads the documented JSON and README YAML safely", () => {

@@ -106,7 +106,7 @@ test("same-version approval and score waits stay independent through review and 
   );
   assert.match(
     agentWaitingMessage(approval),
-    /Helper Belt is waiting for the user/,
+    /Helper Belt \(version .*\) is waiting for the user/,
   );
   assert.match(agentWaitingMessage(approval), /It was not loaded/);
 
@@ -128,7 +128,7 @@ test("same-version approval and score waits stay independent through review and 
   );
   assert.match(
     agentWaitingMessage(score),
-    /Helper Belt is waiting for the user/,
+    /Helper Belt \(version .*\) is waiting for the user/,
   );
   assert.match(agentWaitingMessage(score), /It was not loaded/);
 

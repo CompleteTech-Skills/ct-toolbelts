@@ -176,6 +176,7 @@ export function sourceChangeView(input: SourceChangeViewInput): PickerView {
   );
 
   const updateFailures: SourceNotice[] = [];
+  const saveFailures: SourceNotice[] = [];
   const removedNotices: SourceNotice[] = [];
   const newNoticesById = new Map<string, SourceNotice>();
   const changedNoticesById = new Map<string, SourceNotice>();
@@ -186,6 +187,9 @@ export function sourceChangeView(input: SourceChangeViewInput): PickerView {
     switch (notice.kind) {
       case "update-failed":
         updateFailures.push(notice);
+        break;
+      case "save-failed":
+        saveFailures.push(notice);
         break;
       case "removed":
         removedNotices.push(notice);
@@ -239,6 +243,7 @@ export function sourceChangeView(input: SourceChangeViewInput): PickerView {
 
   if (
     updateFailures.length === 0 &&
+    saveFailures.length === 0 &&
     newItems.length === 0 &&
     changedItems.length === 0 &&
     removedNotices.length === 0
@@ -270,6 +275,26 @@ export function sourceChangeView(input: SourceChangeViewInput): PickerView {
           "ul",
           {},
           ...updateFailures.map((notice) => el("li", {}, notice.message)),
+        ),
+      ),
+    );
+  }
+
+  if (saveFailures.length > 0) {
+    body.push(
+      el(
+        "section",
+        {},
+        el("h2", {}, "Could not save source list"),
+        el(
+          "p",
+          {},
+          "The updated source list was not saved to storage. The current in-memory list and any pending changes remain usable for this session only.",
+        ),
+        el(
+          "ul",
+          {},
+          ...saveFailures.map((notice) => el("li", {}, notice.message)),
         ),
       ),
     );
@@ -316,6 +341,11 @@ export function sourceChangeView(input: SourceChangeViewInput): PickerView {
   if (updateFailures.length > 0) {
     parts.push(
       countPhrase(updateFailures.length, "update failed", "update failures"),
+    );
+  }
+  if (saveFailures.length > 0) {
+    parts.push(
+      countPhrase(saveFailures.length, "save failed", "save failures"),
     );
   }
   if (newItems.length > 0) {

@@ -18,6 +18,7 @@ export type ScreenView = {
   notices: readonly string[];
   rows: readonly ScreenRow[];
   actions: readonly ScreenAction[];
+  focusRowId?: string;
 };
 
 export type ScreenEvent =
@@ -231,6 +232,7 @@ function copyView(view: ScreenView): ScreenView {
     notices: [...view.notices],
     rows: view.rows.map((row) => ({ ...row })),
     actions: view.actions.map((action) => ({ ...action })),
+    ...(view.focusRowId === undefined ? {} : { focusRowId: view.focusRowId }),
   };
 }
 
@@ -240,13 +242,22 @@ function nextPart(part: ScreenPart, delta: 1 | -1): ScreenPart {
   return order[(index + delta + order.length) % order.length] ?? "query";
 }
 
-function dropLastCodePoint(text: string): string {
-  const points = Array.from(text);
-  if (points.length === 0) {
-    return "";
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
+function graphemes(text: string): string[] {
+  return Array.from(graphemeSegmenter.segment(text), (part) => part.segment);
+}
+
+function cursorAtOrAfterOffset(text: string, offset: number): number {
+  let consumed = 0;
+  const parts = graphemes(text);
+  for (let index = 0; index < parts.length; index += 1) {
+    consumed += parts[index]?.length ?? 0;
+    if (consumed >= offset) return index + 1;
   }
-  points.pop();
-  return points.join("");
+  return parts.length;
 }
 
 export function createScreen(
@@ -256,9 +267,12 @@ export function createScreen(
   render(width: number): string[];
   handleInput(data: string): void;
   update(view: ScreenView): void;
+  query(): string;
+  focusQuery(): void;
 } {
   let currentView = copyView(view);
   let queryText = currentView.query;
+  let queryCursor = graphemes(queryText).length;
   let part: ScreenPart = "query";
   let focusedRowId: string | null = currentView.rows[0]?.id ?? null;
   let actionIndex = 0;
@@ -321,7 +335,13 @@ export function createScreen(
     }
 
     const queryMarker = part === "query" ? ">" : " ";
-    logicalLines.push(`${queryMarker} Query: ${sanitizeQueryInput(queryText)}`);
+    const queryParts = graphemes(sanitizeQueryInput(queryText));
+    const cursor = part === "query" ? "│" : "";
+    const queryWithCursor =
+      queryParts.slice(0, queryCursor).join("") +
+      cursor +
+      queryParts.slice(queryCursor).join("");
+    logicalLines.push(`${queryMarker} Query: ${queryWithCursor}`);
 
     if (currentView.rows.length === 0) {
       logicalLines.push("  (no items)");
@@ -402,6 +422,41 @@ export function createScreen(
       return;
     }
 
+    if (part === "query") {
+      if (data === "\x1b[D" || data === "\x1bOD") {
+        cancelConfirm();
+        queryCursor = Math.max(0, queryCursor - 1);
+        return;
+      }
+      if (data === "\x1b[C" || data === "\x1bOC") {
+        cancelConfirm();
+        queryCursor = Math.min(graphemes(queryText).length, queryCursor + 1);
+        return;
+      }
+      if (data === "\x1b[H" || data === "\x1b[1~" || data === "\x1bOH") {
+        cancelConfirm();
+        queryCursor = 0;
+        return;
+      }
+      if (data === "\x1b[F" || data === "\x1b[4~" || data === "\x1bOF") {
+        cancelConfirm();
+        queryCursor = graphemes(queryText).length;
+        return;
+      }
+      if (data === "\x1b[3~") {
+        cancelConfirm();
+        const parts = graphemes(queryText);
+        const beforeCursor = parts.slice(0, queryCursor).join("");
+        parts.splice(queryCursor, 1);
+        queryText = parts.join("");
+        queryCursor = Math.min(
+          graphemes(beforeCursor).length,
+          graphemes(queryText).length,
+        );
+        return;
+      }
+    }
+
     if (data === "\x1b") {
       if (pendingConfirmActionId !== null) {
         cancelConfirm();
@@ -453,7 +508,14 @@ export function createScreen(
         return;
       }
       if (part === "query") {
-        queryText += " ";
+        const parts = graphemes(queryText);
+        const beforeCursor = parts.slice(0, queryCursor).join("");
+        parts.splice(queryCursor, 0, " ");
+        queryText = parts.join("");
+        queryCursor = Math.min(
+          graphemes(beforeCursor + " ").length,
+          graphemes(queryText).length,
+        );
       }
       return;
     }
@@ -461,7 +523,16 @@ export function createScreen(
     if (data === "\x7f" || data === "\b") {
       cancelConfirm();
       if (part === "query") {
-        queryText = dropLastCodePoint(queryText);
+        const parts = graphemes(queryText);
+        if (queryCursor > 0) {
+          const beforeCursor = parts.slice(0, queryCursor - 1).join("");
+          parts.splice(queryCursor - 1, 1);
+          queryText = parts.join("");
+          queryCursor = Math.min(
+            graphemes(beforeCursor).length,
+            graphemes(queryText).length,
+          );
+        }
       }
       return;
     }
@@ -475,15 +546,31 @@ export function createScreen(
       if (data.startsWith("\x1b") || /[\x9b]/.test(data)) {
         return;
       }
-      queryText += sanitizeQueryInput(data);
+      const insertion = graphemes(sanitizeQueryInput(data));
+      const parts = graphemes(queryText);
+      const beforeCursor = parts.slice(0, queryCursor).join("");
+      parts.splice(queryCursor, 0, ...insertion);
+      queryText = parts.join("");
+      queryCursor = cursorAtOrAfterOffset(
+        queryText,
+        beforeCursor.length + insertion.join("").length,
+      );
     }
   }
 
   function update(nextView: ScreenView): void {
     const previousHostQuery = currentView.query;
     currentView = copyView(nextView);
+    if (nextView.focusRowId !== undefined) {
+      focusedRowId =
+        findRowIndex(nextView.focusRowId) === -1
+          ? (currentView.rows[0]?.id ?? null)
+          : nextView.focusRowId;
+      part = "actions";
+    }
     if (currentView.query !== previousHostQuery) {
       queryText = currentView.query;
+      queryCursor = graphemes(queryText).length;
     }
     pendingConfirmActionId = null;
 
@@ -498,5 +585,13 @@ export function createScreen(
     }
   }
 
-  return { render, handleInput, update };
+  return {
+    render,
+    handleInput,
+    query: () => queryText,
+    update,
+    focusQuery: () => {
+      part = "query";
+    },
+  };
 }
