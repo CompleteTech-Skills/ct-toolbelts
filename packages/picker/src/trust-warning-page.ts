@@ -162,7 +162,15 @@ export function submitTrustWarningPage(
     }
   }
 
-  if (listings !== undefined) {
+  const action =
+    Array.isArray(values.action) && values.action.length === 1
+      ? values.action[0]
+      : undefined;
+  if (
+    listings !== undefined &&
+    state.handoff.stage === "review" &&
+    action === TRUST_SCOPE_REVIEW_ACTION
+  ) {
     const selected = readTrustScopeSelection(values, state.target);
     if (selected.status === "proposed") {
       const inspection = createTrustWarningInspection(
