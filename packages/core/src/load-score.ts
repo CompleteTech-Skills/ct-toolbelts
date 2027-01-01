@@ -77,7 +77,16 @@ function add(a: Fraction, b: Fraction): Fraction {
   return { num: a.num * (den / a.den) + b.num * (den / b.den), den };
 }
 
-function measuredResidentTokens(input: LoadScoreInput): Fraction {
+type MeasuredLoad = {
+  itemCount: bigint;
+  tokens: Fraction;
+  residentTokens: Fraction;
+};
+
+function measureLoad(
+  input: LoadScoreInput,
+  requireSafeResidentCount = true,
+): MeasuredLoad {
   if (
     (input.residentTokens === undefined) !==
     (input.residentCount === undefined)
@@ -86,44 +95,79 @@ function measuredResidentTokens(input: LoadScoreInput): Fraction {
       "residentTokens and residentCount must be given together",
     );
   }
-  const unlisted =
+  const unlistedTokens =
     input.residentTokens === undefined
       ? 0
       : nonNegativeFinite("residentTokens", input.residentTokens);
   const unlistedCount = input.residentCount ?? 0;
-  if (!Number.isInteger(unlistedCount) || unlistedCount < 0) {
+  if (requireSafeResidentCount) {
+    nonNegativeFinite("residentCount", unlistedCount);
+    if (!Number.isInteger(unlistedCount)) {
+      throw new RangeError("residentCount must be an integer");
+    }
+    if (!Number.isSafeInteger(unlistedCount)) {
+      throw new RangeError("residentCount must be a safe integer");
+    }
+  } else if (!Number.isInteger(unlistedCount) || unlistedCount < 0) {
     throw new RangeError("residentCount must be a non-negative integer");
   }
-  if (unlistedCount === 0 && unlisted > 0) {
+  if (unlistedCount === 0 && unlistedTokens > 0) {
     throw new RangeError(
       "residentTokens must be zero when residentCount is zero",
     );
   }
 
-  let total = decimalFraction(unlisted);
+  let itemCount = BigInt(unlistedCount);
+  let tokens = decimalFraction(unlistedTokens);
+  let residentTokens = tokens;
   for (const item of input.items) {
-    const tokens = nonNegativeFinite("item tokens", item.tokens);
+    const itemTokens = nonNegativeFinite("item tokens", item.tokens);
     const present =
       item.inContext !== false &&
       (item.loaded || item.resident || item.inContext) &&
       !(item.kind === "tool" && item.definitionInContext === false);
+    if (present) {
+      itemCount += 1n;
+      tokens = add(tokens, decimalFraction(itemTokens));
+    }
     if (item.resident && (present || item.residentTokens !== undefined)) {
-      total = add(
-        total,
+      residentTokens = add(
+        residentTokens,
         decimalFraction(
-          nonNegativeFinite("resident tokens", item.residentTokens ?? tokens),
+          nonNegativeFinite(
+            "resident tokens",
+            item.residentTokens ?? itemTokens,
+          ),
         ),
       );
     }
   }
-  return total;
+  return { itemCount, tokens, residentTokens };
+}
+
+function measureCapacityFraction(
+  input: LoadScoreInput,
+  residentTokens: Fraction,
+): Fraction | null {
+  if (input.freeContext !== undefined) {
+    return add(
+      decimalFraction(nonNegativeFinite("freeContext", input.freeContext)),
+      residentTokens,
+    );
+  }
+  if (input.totalContext !== undefined) {
+    return decimalFraction(
+      nonNegativeFinite("totalContext", input.totalContext),
+    );
+  }
+  return null;
 }
 
 /** Returns the resident tokens included in the score's available capacity. */
 export function calculateResidentTokenTotal(input: LoadScoreInput): number {
   return finiteFractionToNumber(
     "residentTokens",
-    measuredResidentTokens(input),
+    measureLoad(input, false).residentTokens,
   );
 }
 
@@ -180,7 +224,7 @@ export function addDecimalNumbers(a: number, b: number): number {
 }
 
 function exactScoreFractions(
-  count: number,
+  count: bigint,
   tokens: Fraction,
   capacity: Fraction,
   multiplier: number,
@@ -193,7 +237,7 @@ function exactScoreFractions(
   // score = (count + multiplier * tokens / capacity * 100) / 2
   const scale = factor.den * tokens.den * capacity.num;
   const rawScore: Fraction = {
-    num: BigInt(count) * scale + 100n * factor.num * tokens.num * capacity.den,
+    num: count * scale + 100n * factor.num * tokens.num * capacity.den,
     den: 2n * scale,
   };
   return { percent, rawScore };
@@ -216,90 +260,16 @@ export function exactLoadScoreRaw(
   input: LoadScoreInput,
 ): ExactLoadScoreRaw | null {
   const multiplier = nonNegativeFinite("multiplier", input.multiplier ?? 5);
-  if (
-    (input.residentTokens === undefined) !==
-    (input.residentCount === undefined)
-  ) {
-    throw new RangeError(
-      "residentTokens and residentCount must be given together",
-    );
-  }
-  const unlistedTokens =
-    input.residentTokens === undefined
-      ? 0
-      : nonNegativeFinite("residentTokens", input.residentTokens);
-  const unlistedCount =
-    input.residentCount === undefined
-      ? 0
-      : nonNegativeFinite("residentCount", input.residentCount);
-  if (
-    !Number.isInteger(unlistedCount) ||
-    !Number.isSafeInteger(unlistedCount)
-  ) {
-    throw new RangeError("residentCount must be a safe integer");
-  }
-  if (unlistedCount === 0 && unlistedTokens > 0) {
-    throw new RangeError(
-      "residentTokens must be zero when residentCount is zero",
-    );
-  }
-
-  let itemCount = BigInt(unlistedCount);
-  let tokens = decimalFraction(unlistedTokens);
-  let residentTokens = tokens;
-  for (const item of input.items) {
-    const itemTokens = nonNegativeFinite("item tokens", item.tokens);
-    if (item.inContext !== undefined || item.residentTokens !== undefined) {
-      const present =
-        item.inContext !== false &&
-        (item.loaded || item.resident || item.inContext) &&
-        !(item.kind === "tool" && item.definitionInContext === false);
-      if (present) {
-        itemCount += 1n;
-        tokens = add(tokens, decimalFraction(itemTokens));
-      }
-      if (item.resident && (present || item.residentTokens !== undefined)) {
-        residentTokens = add(
-          residentTokens,
-          decimalFraction(
-            nonNegativeFinite(
-              "resident tokens",
-              item.residentTokens ?? itemTokens,
-            ),
-          ),
-        );
-      }
-      continue;
-    }
-    if (
-      (!item.loaded && !item.resident) ||
-      (item.kind === "tool" && item.definitionInContext === false)
-    )
-      continue;
-    itemCount += 1n;
-    tokens = add(tokens, decimalFraction(itemTokens));
-    if (item.resident)
-      residentTokens = add(residentTokens, decimalFraction(itemTokens));
-  }
-
-  let capacity: Fraction | null = null;
-  if (input.freeContext !== undefined) {
-    capacity = add(
-      decimalFraction(nonNegativeFinite("freeContext", input.freeContext)),
-      residentTokens,
-    );
-  } else if (input.totalContext !== undefined) {
-    capacity = decimalFraction(
-      nonNegativeFinite("totalContext", input.totalContext),
-    );
-  }
+  const { itemCount, tokens, residentTokens } = measureLoad(input);
+  const capacity = measureCapacityFraction(input, residentTokens);
   if (capacity === null || capacity.num === 0n) return null;
-  const factor = decimalFraction(multiplier);
-  const numerator =
-    itemCount * factor.den * tokens.den * capacity.num +
-    100n * factor.num * tokens.num * capacity.den;
-  const denominator = 2n * factor.den * tokens.den * capacity.num;
-  return { numerator, denominator };
+  const { rawScore } = exactScoreFractions(
+    itemCount,
+    tokens,
+    capacity,
+    multiplier,
+  );
+  return { numerator: rawScore.num, denominator: rawScore.den };
 }
 
 export function calculateLoadScore(
@@ -307,58 +277,7 @@ export function calculateLoadScore(
   itemCountAdjustment: -1 | 0 = 0,
 ): LoadScore {
   const multiplier = nonNegativeFinite("multiplier", input.multiplier ?? 5);
-  if (
-    (input.residentTokens === undefined) !==
-    (input.residentCount === undefined)
-  ) {
-    throw new RangeError(
-      "residentTokens and residentCount must be given together",
-    );
-  }
-  const unlistedResidentTokens =
-    input.residentTokens === undefined
-      ? 0
-      : nonNegativeFinite("residentTokens", input.residentTokens);
-  const unlistedResidentCount =
-    input.residentCount === undefined
-      ? 0
-      : nonNegativeFinite("residentCount", input.residentCount);
-  if (!Number.isInteger(unlistedResidentCount)) {
-    throw new RangeError("residentCount must be an integer");
-  }
-  if (!Number.isSafeInteger(unlistedResidentCount)) {
-    throw new RangeError("residentCount must be a safe integer");
-  }
-  if (unlistedResidentCount === 0 && unlistedResidentTokens > 0) {
-    throw new RangeError(
-      "residentTokens must be zero when residentCount is zero",
-    );
-  }
-  let itemCount = BigInt(unlistedResidentCount);
-  let exactTokens: Fraction = decimalFraction(unlistedResidentTokens);
-  const residentTokens = measuredResidentTokens(input);
-
-  for (const item of input.items) {
-    const tokens = nonNegativeFinite("item tokens", item.tokens);
-    if (item.inContext !== undefined || item.residentTokens !== undefined) {
-      const present =
-        item.inContext !== false &&
-        (item.loaded || item.resident || item.inContext) &&
-        !(item.kind === "tool" && item.definitionInContext === false);
-      if (present) {
-        itemCount += 1n;
-        exactTokens = add(exactTokens, decimalFraction(tokens));
-      }
-      continue;
-    }
-    if (
-      (!item.loaded && !item.resident) ||
-      (item.kind === "tool" && item.definitionInContext === false)
-    )
-      continue;
-    itemCount += 1n;
-    exactTokens = add(exactTokens, decimalFraction(tokens));
-  }
+  const { itemCount, tokens: exactTokens, residentTokens } = measureLoad(input);
 
   let contextCapacity: number | null = null;
   let capacityFraction: Fraction | null = null;
@@ -398,7 +317,7 @@ export function calculateLoadScore(
 
   const { percent: percentFraction, rawScore: rawScoreFraction } =
     exactScoreFractions(
-      scoredItemCount,
+      exactItemCount,
       exactTokens,
       capacityFraction,
       multiplier,
