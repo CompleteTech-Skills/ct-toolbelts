@@ -21,6 +21,12 @@ export type CategoryReviewReasonDisagreement = {
   reasonCount: 0 | 1 | 2;
 };
 
+type ChangedListing = {
+  id: string;
+  reviewer1Index: number;
+  reviewer2Index: number;
+};
+
 export type CategoryReviewReasonCoverageReport = {
   agreement: {
     pairedCount: number;
@@ -32,6 +38,8 @@ export type CategoryReviewReasonCoverageReport = {
     agreementRate: number | null;
   };
   disagreements: CategoryReviewReasonDisagreement[];
+  /** Unique IDs with different visible text, with zero-based positions in the returned sheets. */
+  needsFreshReview: ChangedListing[];
   reasonCoverage: {
     withTwoReasons: number;
     withOneReason: number;
@@ -148,7 +156,19 @@ function worksheetItems(
   return { byId, duplicates };
 }
 
-/** Joins blind category worksheets by stable item ID and reports explanations for category conflicts. */
+function sameVisibleListing(
+  first: CategoryReviewItem,
+  second: CategoryReviewItem,
+): boolean {
+  return (
+    first.name === second.name &&
+    Object.hasOwn(first, "description") ===
+      Object.hasOwn(second, "description") &&
+    first.description === second.description
+  );
+}
+
+/** Scores only unique ID pairs for which both reviewers saw the same listing text. */
 export function reportCategoryReviewReasonCoverage(
   worksheets: CategoryReviewWorksheetPair,
 ): CategoryReviewReasonCoverageReport {
@@ -175,6 +195,7 @@ export function reportCategoryReviewReasonCoverage(
   const repeatedByReviewer2 = [...reviewer2.duplicates].sort(compareCodeUnits);
   const ambiguous = new Set([...reviewer1.duplicates, ...reviewer2.duplicates]);
   const disagreements: CategoryReviewReasonDisagreement[] = [];
+  const needsFreshReview: ChangedListing[] = [];
   let pairedCount = 0;
   let agreedCount = 0;
   let disputedCount = 0;
@@ -190,6 +211,14 @@ export function reportCategoryReviewReasonCoverage(
     const second = reviewer2.byId.get(id);
     if (first === undefined || second === undefined || ambiguous.has(id))
       continue;
+    if (!sameVisibleListing(first.item, second.item)) {
+      needsFreshReview.push({
+        id,
+        reviewer1Index: first.index,
+        reviewer2Index: second.index,
+      });
+      continue;
+    }
     const category1 = first.item.category;
     const category2 = second.item.category;
     if (category1 === "" || category2 === "") {
@@ -239,6 +268,7 @@ export function reportCategoryReviewReasonCoverage(
       agreementRate: pairedCount === 0 ? null : agreedCount / pairedCount,
     },
     disagreements,
+    needsFreshReview,
     reasonCoverage: { withTwoReasons, withOneReason, withNoReasons },
     identities: {
       missingFromReviewer1: allIds.filter(
