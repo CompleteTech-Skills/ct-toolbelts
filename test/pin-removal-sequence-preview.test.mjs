@@ -141,3 +141,152 @@ test("final preview coverage matches direct forSession results", async () => {
     pin("pi", alpha),
   ]);
 });
+
+test("sequence preview replays project aliases against reopened memory stores", async () => {
+  const alias = `${alpha}/../alpha/.`;
+  const sharedProject = pin("codex", alpha);
+  const sharedEverySession = pin("codex", null);
+  const controlBelt = { belt: "control", agent: "codex", project: alpha };
+  const controlAgent = { belt: "shared", agent: "pi", project: alpha };
+  const initialPins = [
+    sharedProject,
+    sharedEverySession,
+    controlBelt,
+    controlAgent,
+  ];
+  const source = memoryStore(initialPins);
+  let replayContents = JSON.stringify({ format: 1, pins: initialPins });
+  const reopenReplayStore = () =>
+    openPinStore({
+      async read() {
+        return replayContents;
+      },
+      async replace(next) {
+        replayContents = next;
+      },
+    });
+  const agents = ["codex", "pi"];
+  const projects = [alpha, beta];
+  const removals = [
+    { belt: "shared", agent: "codex", project: alias },
+    sharedProject,
+    sharedEverySession,
+  ];
+  const preview = await previewPinRemovalSequence({
+    store: source,
+    belt: "shared",
+    agents,
+    projects,
+    removals,
+  });
+
+  assert.deepEqual(await source.list(), initialPins);
+  assert.deepEqual(
+    preview.steps.map(({ removed, redundant }) => ({ removed, redundant })),
+    [
+      { removed: true, redundant: true },
+      { removed: false, redundant: true },
+      { removed: true, redundant: false },
+    ],
+  );
+
+  const replaySessions = [
+    { agent: "codex", project: null },
+    { agent: "codex", project: alpha },
+    { agent: "codex", project: beta },
+    { agent: "pi", project: null },
+    { agent: "pi", project: alpha },
+    { agent: "pi", project: beta },
+  ];
+  let replayStore = reopenReplayStore();
+  const firstMissing = new Map();
+  const wasAvailable = new Map();
+  for (const session of replaySessions) {
+    const key = JSON.stringify(session);
+    wasAvailable.set(
+      key,
+      (await replayStore.forSession(session.agent, session.project)).includes(
+        "shared",
+      ),
+    );
+    firstMissing.set(key, null);
+  }
+  for (const [index, removal] of removals.entries()) {
+    const removed = await replayStore.unpin(removal);
+    replayStore = reopenReplayStore();
+    const replayCoverage = await Promise.all(
+      replaySessions.map(async ({ agent, project }) => ({
+        agent,
+        project,
+        belts: await replayStore.forSession(agent, project),
+      })),
+    );
+    const previewStep = index + 1;
+    for (const [sessionIndex, replay] of replayCoverage.entries()) {
+      const previewSession = preview.sessions[sessionIndex];
+      const previewAtStep = previewSession.steps[previewStep];
+      const available = replay.belts.includes("shared");
+      assert.equal(previewAtStep.available, available);
+      assert.deepEqual(
+        previewAtStep.suppliedBy,
+        (await replayStore.list()).filter(
+          (saved) =>
+            saved.belt === "shared" &&
+            saved.agent === replay.agent &&
+            (saved.project === null || saved.project === replay.project),
+        ),
+      );
+      const key = JSON.stringify({
+        agent: replay.agent,
+        project: replay.project,
+      });
+      if (
+        wasAvailable.get(key) &&
+        !available &&
+        firstMissing.get(key) === null
+      ) {
+        firstMissing.set(key, previewStep);
+      }
+      wasAvailable.set(key, available);
+    }
+    assert.equal(preview.steps[index].removed, removed);
+    assert.deepEqual(
+      preview.steps[index].lostSessions,
+      replayCoverage
+        .filter(({ agent, project, belts }) => {
+          const wasAvailable = preview.sessions.find(
+            (session) => session.agent === agent && session.project === project,
+          )?.steps[previewStep - 1].available;
+          return wasAvailable && !belts.includes("shared");
+        })
+        .map(({ agent, project }) => ({ agent, project })),
+    );
+  }
+
+  assert.deepEqual(
+    preview.sessions.map(({ agent, project, firstMissingStep }) => ({
+      agent,
+      project,
+      firstMissingStep,
+    })),
+    replaySessions.map(({ agent, project }) => ({
+      agent,
+      project,
+      firstMissingStep: firstMissing.get(JSON.stringify({ agent, project })),
+    })),
+  );
+  assert.deepEqual(
+    preview.finalCoverage.map(({ agent, project, belts }) => ({
+      agent,
+      project,
+      belts,
+    })),
+    await Promise.all(
+      replaySessions.map(async ({ agent, project }) => ({
+        agent,
+        project,
+        belts: await replayStore.forSession(agent, project),
+      })),
+    ),
+  );
+});
