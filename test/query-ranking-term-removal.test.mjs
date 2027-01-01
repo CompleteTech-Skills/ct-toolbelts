@@ -196,6 +196,34 @@ test("treats empty filter objects and empty filter text as no eligible search", 
   }
 });
 
+test("only reports IDs that matched before a query word was removed", () => {
+  const entries = [
+    entry({ id: "skill:a", name: "alpha" }),
+    entry({ id: "skill:z", name: "gamma" }),
+    entry({ id: "skill:b", name: "beta" }),
+  ];
+
+  const noEligibleSearch = compareRankingTermRemoval(
+    entries,
+    { text: "alpha" },
+    "skill:a",
+    "skill:z",
+  );
+  assert.deepEqual(noEligibleSearch.removals[0].lostIds, ["skill:a"]);
+  assert.equal(noEligibleSearch.removals[0].effect, "lost-match");
+
+  const neverMatched = compareRankingTermRemoval(
+    entries,
+    { text: "alpha beta" },
+    "skill:a",
+    "skill:z",
+  );
+  assert.deepEqual(neverMatched.removals[0].lostIds, ["skill:a"]);
+  assert.equal(neverMatched.removals[0].effect, "lost-match");
+  assert.deepEqual(neverMatched.removals[1].lostIds, []);
+  assert.equal(neverMatched.removals[1].effect, "unchanged-order");
+});
+
 test("matches fresh full searches when input entries are reordered and IDs are off page", () => {
   const entries = Array.from({ length: 7 }, (_, index) =>
     entry({

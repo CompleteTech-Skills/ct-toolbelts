@@ -59,12 +59,15 @@ export function compareRankingTermRemoval(
           : "no-eligible-search";
 
     if (remainder === "no-eligible-search") {
+      const lostIds = [firstId, secondId].filter(
+        (id) => explainRankingOrder(entries, query, id, id) !== undefined,
+      );
       return {
         word,
         remainingText,
         remainder,
-        effect: "lost-match",
-        lostIds: [firstId, secondId],
+        effect: lostIds.length > 0 ? "lost-match" : "unchanged-order",
+        lostIds,
       };
     }
 
@@ -80,14 +83,16 @@ export function compareRankingTermRemoval(
       secondId,
     );
     const lostIds = [firstId, secondId].filter(
-      (id) => explainRankingOrder(entries, omittedQuery, id, id) === undefined,
+      (id) =>
+        explainRankingOrder(entries, query, id, id) !== undefined &&
+        explainRankingOrder(entries, omittedQuery, id, id) === undefined,
     );
     if (comparison === undefined) {
       return {
         word,
         remainingText,
         remainder,
-        effect: "lost-match",
+        effect: lostIds.length > 0 ? "lost-match" : "unchanged-order",
         lostIds,
       };
     }
