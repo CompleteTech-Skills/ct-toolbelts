@@ -201,7 +201,6 @@ test("independent workers publish complete scope replacements and retain a disjo
 
   replaceWorker.worker.postMessage("go");
   addWorker.worker.postMessage("go");
-  const observations = [];
   const sample = async () => {
     const reader = await openLocalIndex(nodeIndexFile(filename));
     const pair = [
@@ -218,21 +217,12 @@ test("independent workers publish complete scope replacements and retain a disjo
       false,
       "private search results never appear in shareable snapshots",
     );
-    observations.push({
-      pair,
-      contributed: reader.get(contributed.id)?.version,
-    });
   };
   await sample();
   await replaceWorker.waitFor("publication");
   await sample();
   replaceWorker.worker.postMessage("continue");
-  const workersDone = Promise.all([
-    replaceWorker.waitFor("done"),
-    addWorker.waitFor("done"),
-  ]);
-  while (!replaceWorker.completed || !addWorker.completed) await sample();
-  await workersDone;
+  await Promise.all([replaceWorker.waitFor("done"), addWorker.waitFor("done")]);
   await sample();
 
   const reopened = await openLocalIndex(nodeIndexFile(filename));
