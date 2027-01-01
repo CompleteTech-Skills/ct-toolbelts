@@ -128,7 +128,7 @@ async function replaceUseHistory(
   return catchUpSessionEvents({ events, checkpoint });
 }
 
-test("checkpoint rebuild retries only an undisplayed save question with refreshed history", async (t) => {
+test("checkpoint rebuild retries only an undisplayed save question", async (t) => {
   await t.test(
     "not displayed retries once for the rebuilt eligible set",
     async (t) => {
@@ -136,7 +136,9 @@ test("checkpoint rebuild retries only an undisplayed save question with refreshe
       const sessionId = "not-displayed";
       const events = await fx.openEvents(sessionId);
       const presentations = [];
+      const questions = [];
       const coordinator = fx.makeCoordinator(events, (question, eligible) => {
+        questions.push(question);
         presentations.push({
           eligible: eligible.map(({ id }) => id),
           checked: question.items
@@ -185,6 +187,9 @@ test("checkpoint rebuild retries only an undisplayed save question with refreshe
         items: [alpha, beta],
         optedOut: false,
       });
+      // Retry deliberately reuses the original question and its alpha tick,
+      // even though the rebuilt history now records beta as used.
+      assert.equal(questions[0], questions[1]);
       assert.deepEqual(presentations, [
         { eligible: [alpha.id, beta.id], checked: [alpha.id] },
         { eligible: [alpha.id, beta.id], checked: [alpha.id] },
