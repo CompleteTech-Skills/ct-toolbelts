@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import {
   cacheSkillFolder,
   type CachedSkillFolder,
@@ -30,12 +31,14 @@ export async function cacheSkillFolderBatch(
   requests: readonly FolderBatchRequest[],
   options: FolderBatchOptions,
 ): Promise<FolderBatch> {
-  const { cacheRoot, readSnapshot } = options;
+  const cacheRoot = resolve(options.cacheRoot);
+  const { readSnapshot } = options;
   const identities = requests.map((request) => ({
     repository: request.repository,
     folder: request.folder,
     commit: request.commit,
   }));
+  const completed = new Array<boolean>(identities.length).fill(false);
   const outcomes: FolderBatchOutcome[] = identities.map((identity) => ({
     status: "failed",
     identity: { ...identity },
@@ -56,12 +59,18 @@ export async function cacheSkillFolderBatch(
           cacheRoot,
           readSnapshot,
         });
+        completed[position] = true;
         outcomes[position] = {
           status: "cached",
           identity: { ...identity },
-          value,
+          value: {
+            path: value.path,
+            files: [...value.files],
+            identity: { ...value.identity },
+          },
         };
       } catch (error) {
+        completed[position] = false;
         outcomes[position] = {
           status: "failed",
           identity: { ...identity },
@@ -92,10 +101,7 @@ export async function cacheSkillFolderBatch(
       }
       await Promise.all(
         [...selected]
-          .filter(
-            (position) =>
-              pending.has(position) || outcomes[position]!.status === "failed",
-          )
+          .filter((position) => pending.has(position) || !completed[position])
           .map(load),
       );
       return outcomes;
