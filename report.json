@@ -1,0 +1,19 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Cancelled explanations showed the saved score even when the combined draft score differed at the same crossing.",
+      "done": "The cancelled branch now names the saved and combined rounded scores separately; the regression test checks saved 26 and combined 28 in the explanation."
+    },
+    {
+      "i": 1,
+      "point": "The open score explanation review thread describes the same wrong score in the cancelled explanation.",
+      "done": "The cancelled explanation now includes the combined score, and the same regression assertion verifies it; unchanged explanations already show each scenario's score."
+    }
+  ],
+  "tests": "In repo/ on Node v24.24.0, npm run format:check passed, npm run typecheck passed, and node --experimental-strip-types --test --test-concurrency=1 test/settings-threshold-step-causes.test.mjs passed (13 tests). Prettier write completed on the changed source, test, and report files. The first test invocation failed because Node was not on that shell's PATH; rerunning with the required tool path passed. The existing combined interaction tests cover multiplier-only and limit-only isolated changes whose combined crossings differ. Node 22.19 and macOS/Windows CI were not run locally.",
+  "left": [
+    "Node 22.19 and macOS/Windows CI remain for CI; only Linux Node 24.24.0 was available locally.",
+    "Live picker integration remains deferred pending owner decision on #99, as described by the pull request."
+  ]
+}

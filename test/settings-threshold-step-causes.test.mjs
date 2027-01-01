@@ -152,7 +152,12 @@ test("detects cancelling edits when both single edits move the crossing but comb
   assert.equal(warning.limitMoved, true);
   assert.equal(warning.combinedMoved, false);
   assert.equal(warning.cause, "cancelled");
-  assert.match(warning.explanation, /cancel/i);
+  assert.equal(warning.saved.score.display, "26");
+  assert.equal(warning.combined.score.display, "28");
+  assert.match(
+    warning.explanation,
+    /cancel and keep it at group 2 \(saved 26, combined 28\)/i,
+  );
 });
 
 test("identifies limit-only and both causes accurately", () => {
