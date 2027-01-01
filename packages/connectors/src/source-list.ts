@@ -408,6 +408,9 @@ export async function loadSources(options: {
   readSaved(): Promise<string | undefined>;
   save(text: string): Promise<void>;
   fetchText?: (url: string) => Promise<string>;
+  // Callers sharing a store can use the same serializer to reread and reconcile
+  // only after the preceding store update has finished.
+  serialize?: <T>(operation: () => Promise<T>) => Promise<T>;
   // Supply only IDs the user explicitly opted into after registration is explained.
   lobehubOptIns?: ReadonlySet<string>;
 }): Promise<{ state: SourceState; notices: SourceNotice[] }> {
@@ -428,39 +431,11 @@ export async function loadSources(options: {
         .map((source) => [source.id, true]),
     ),
   });
-  let state: SourceState;
-  let damagedSavedState = false;
-  let readFailed = false;
   const notices: SourceNotice[] = [];
-  let saved: string | undefined;
-  try {
-    saved = await options.readSaved();
-  } catch {
-    readFailed = true;
-    notices.push({
-      kind: "update-failed",
-      message:
-        "Saved sources could not be read; the built-in list is in use for this session.",
-    });
-  }
-  try {
-    state = saved === undefined ? freshState() : parseSavedState(saved);
-  } catch {
-    damagedSavedState = true;
-    state = freshState();
-  }
-  const optIns = options.lobehubOptIns ?? new Set<string>();
-  state = withOptIns(state, optIns);
-  const beforeUpdates = structuredClone(state);
-  const builtInResult = applySourceUpdate(state, builtInUpdate, optIns);
-  state = builtInResult.state;
-  notices.push(...builtInResult.notices);
+  let fetched: SourceList | undefined;
   if (options.fetchText) {
     try {
-      const fetched = parseSourceList(await options.fetchText(SOURCE_LIST_URL));
-      const result = applySourceUpdate(state, fetched, optIns);
-      state = result.state;
-      notices.push(...result.notices);
+      fetched = parseSourceList(await options.fetchText(SOURCE_LIST_URL));
     } catch {
       notices.push({
         kind: "update-failed",
@@ -469,17 +444,54 @@ export async function loadSources(options: {
       });
     }
   }
-  if (!readFailed && (damagedSavedState || !equalState(beforeUpdates, state))) {
+  const reconcile = async () => {
+    let state: SourceState;
+    let damagedSavedState = false;
+    let readFailed = false;
+    let saved: string | undefined;
     try {
-      await options.save(JSON.stringify(state));
+      saved = await options.readSaved();
     } catch {
+      readFailed = true;
       notices.push({
-        kind: "save-failed",
-        message: damagedSavedState
-          ? "Saved sources could not be repaired; the in-memory list and any pending changes are in use for this session only and were not saved."
-          : "The updated source list could not be saved; the in-memory list and any pending changes are in use for this session only and were not saved.",
+        kind: "update-failed",
+        message:
+          "Saved sources could not be read; the built-in list is in use for this session.",
       });
     }
-  }
-  return { state, notices };
+    try {
+      state = saved === undefined ? freshState() : parseSavedState(saved);
+    } catch {
+      damagedSavedState = true;
+      state = freshState();
+    }
+    const optIns = options.lobehubOptIns ?? new Set<string>();
+    state = withOptIns(state, optIns);
+    const beforeUpdates = structuredClone(state);
+    const builtInResult = applySourceUpdate(state, builtInUpdate, optIns);
+    state = builtInResult.state;
+    notices.push(...builtInResult.notices);
+    if (fetched) {
+      const result = applySourceUpdate(state, fetched, optIns);
+      state = result.state;
+      notices.push(...result.notices);
+    }
+    if (
+      !readFailed &&
+      (damagedSavedState || !equalState(beforeUpdates, state))
+    ) {
+      try {
+        await options.save(JSON.stringify(state));
+      } catch {
+        notices.push({
+          kind: "save-failed",
+          message: damagedSavedState
+            ? "Saved sources could not be repaired; the in-memory list and any pending changes are in use for this session only and were not saved."
+            : "The updated source list could not be saved; the in-memory list and any pending changes are in use for this session only and were not saved.",
+        });
+      }
+    }
+    return { state, notices };
+  };
+  return options.serialize ? options.serialize(reconcile) : reconcile();
 }
