@@ -272,9 +272,11 @@ function computeCommonFiles(
 export async function summarizeOfflineFolderStorage(
   options: SummarizeOfflineFolderStorageOptions,
 ): Promise<OfflineFolderStorageSummary> {
+  const { readFile, requests } = options;
+  const requestedPinCount = requests.length;
   const groupMap = new Map<string, GroupAccumulator>();
 
-  for (const request of options.requests) {
+  for (const request of requests) {
     const identity = normalizedIdentity(request.identity);
     const groupKey = JSON.stringify([identity.repository, identity.folder]);
     let group = groupMap.get(groupKey);
@@ -354,10 +356,7 @@ export async function summarizeOfflineFolderStorage(
       }
 
       try {
-        const files = await readFolderFiles(
-          revision.state.folder,
-          options.readFile,
-        );
+        const files = await readFolderFiles(revision.state.folder, readFile);
         let logicalBytes = 0;
         for (const bytes of files.values()) {
           logicalBytes += bytes.byteLength;
@@ -421,7 +420,7 @@ export async function summarizeOfflineFolderStorage(
     groups,
     totals: {
       groupCount: groups.length,
-      requestedPinCount: options.requests.length,
+      requestedPinCount,
       uniqueRevisionCount,
       availableRevisionCount: totalAvailableRevisionCount,
       emptyRevisionCount: totalEmptyRevisionCount,
