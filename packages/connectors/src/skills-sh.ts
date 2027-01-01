@@ -212,7 +212,7 @@ export function createSkillsShConnector(options: {
           !name ||
           !rawSource ||
           typeof installs !== "number" ||
-          !Number.isFinite(installs) ||
+          !Number.isSafeInteger(installs) ||
           installs < 0
         ) {
           dropped += 1;
