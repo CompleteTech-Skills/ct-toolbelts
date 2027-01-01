@@ -13,7 +13,7 @@ export type ReplayRequestResynchronizationDifference = {
     | "inserted-retry";
   leftPosition: number;
   rightPosition: number;
-  fields: ("route" | "query" | "owner" | "limit" | "page")[];
+  fields: ("route" | "query" | "owner" | "limit" | "page" | "other")[];
 };
 
 export type ReplayRequestResynchronization =
@@ -36,40 +36,55 @@ type RequestShape = {
   owner: string[];
   limit: string[];
   page: string[];
+  other: string;
 };
 
 function shape(request: { url: string }): RequestShape {
   const url = new URL(request.url);
+  const remaining = new URLSearchParams(url.searchParams);
   const values = (names: readonly string[], fallback: string): string[] => {
     for (const name of names) {
       const found = url.searchParams.getAll(name);
-      if (found.length > 0) return found;
+      if (found.length > 0) {
+        remaining.delete(name);
+        return found;
+      }
     }
     return [fallback];
   };
   const namedValues = (names: readonly string[]): string[] => {
     for (const name of names) {
       const found = url.searchParams.getAll(name);
-      if (found.length > 0) return [name, ...found];
+      if (found.length > 0) {
+        remaining.delete(name);
+        return [name, ...found];
+      }
     }
     return [];
   };
-  return {
+  const result = {
     route: `${url.origin}${url.pathname}`,
     query: (() => {
       for (const name of ["q", "query", "text"]) {
         const found = url.searchParams.getAll(name);
-        if (found.length > 0) return found;
+        if (found.length > 0) {
+          remaining.delete(name);
+          return found;
+        }
       }
       return undefined;
     })(),
     owner: namedValues(["owner", "creator"]),
     limit: values(["limit", "per_page"], "10"),
     page: values(["page"], "1"),
+    other: "",
   };
+  remaining.sort();
+  result.other = remaining.toString();
+  return result;
 }
 
-const fields = ["route", "query", "owner", "limit", "page"] as const;
+const fields = ["route", "query", "owner", "limit", "page", "other"] as const;
 
 function differingFields(left: RequestShape, right: RequestShape) {
   return fields.filter((field) => {

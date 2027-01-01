@@ -226,3 +226,45 @@ test("compares explicit query values against absence in both directions", () => 
     }
   }
 });
+
+test("compares remaining parameters for changes, alignment, and retries", () => {
+  const url = (params) => `https://catalog.example.test/search?${params}`;
+  for (const [left, right] of [
+    ["cursor=a", "cursor=b"],
+    ["sortBy=stars", "sortBy=recent"],
+    ["recursive=1", ""],
+    ["tag=a&tag=b", "tag=b&tag=a"],
+    ["q=x&query=one", "q=x&query=two"],
+  ]) {
+    const report = diagnoseReplayRequestResynchronization(
+      trace([url(left)]),
+      trace([url(right)]),
+    );
+    assert.deepEqual(report.difference.fields, ["other"]);
+    assert.equal(report.resynchronizedAt, null);
+  }
+  const a = url("cursor=a");
+  const b = url("cursor=b");
+  const c = url("cursor=c");
+  const changed = diagnoseReplayRequestResynchronization(
+    trace([a, b, c]),
+    trace([a, a, c]),
+  );
+  assert.deepEqual(changed.difference.fields, ["other"]);
+  assert.deepEqual(changed.resynchronizedAt, {
+    leftPosition: 3,
+    rightPosition: 3,
+  });
+  const inserted = diagnoseReplayRequestResynchronization(
+    trace([a, c]),
+    trace([a, b, c]),
+  );
+  assert.equal(inserted.difference.kind, "inserted-request");
+  assert.equal(
+    diagnoseReplayRequestResynchronization(
+      trace([url("z=1&a=2&z=3")]),
+      trace([url("z=1&z=3&a=2")]),
+    ).difference,
+    null,
+  );
+});
