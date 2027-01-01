@@ -256,6 +256,7 @@ export function createContextPromptFlow(
     async handle(values: ActionValues): Promise<ContextPromptState> {
       const { request, saved } = requireCurrent();
       const owner = activeId;
+      const firstQuestion = !editing && saved.state === "unasked";
       const displayed =
         editing ||
         shouldAskContextSize(
@@ -291,7 +292,19 @@ export function createContextPromptFlow(
 
       if (action === "skip-context-size") {
         try {
-          await store.skip(request.key);
+          if (firstQuestion) {
+            const applied = await store.skipIfUnasked(request.key);
+            if (!applied) {
+              const latest = await store.get(request.key);
+              if (activeId === owner) {
+                currentSaved = latest;
+                editing = false;
+              }
+              return buildState(request, latest, false, null);
+            }
+          } else {
+            await store.skip(request.key);
+          }
         } catch {
           return buildState(request, saved, true, saveError());
         }
@@ -313,7 +326,19 @@ export function createContextPromptFlow(
       }
 
       try {
-        await store.set(request.key, checked.tokens);
+        if (firstQuestion) {
+          const applied = await store.setIfUnasked(request.key, checked.tokens);
+          if (!applied) {
+            const latest = await store.get(request.key);
+            if (activeId === owner) {
+              currentSaved = latest;
+              editing = false;
+            }
+            return buildState(request, latest, false, null);
+          }
+        } else {
+          await store.set(request.key, checked.tokens);
+        }
       } catch {
         return buildState(request, saved, true, saveError(attempted), {
           value: attempted,
