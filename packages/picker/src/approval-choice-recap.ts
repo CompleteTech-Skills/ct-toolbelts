@@ -16,8 +16,14 @@ export type ApprovalChoiceRecapEntry = {
   readonly setting: ApprovalSetting | string | null;
 };
 
+export type ApprovalChoiceRecapOptions = {
+  readonly idPrefix?: string;
+  readonly heading?: string;
+};
+
 const unsafeTextPattern =
   /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+const validIdPrefixPattern = /^[A-Za-z0-9][A-Za-z0-9:_-]*$/;
 
 function cleanText(value: string): string {
   return value.replace(unsafeTextPattern, "");
@@ -69,18 +75,43 @@ function recapEntry(entry: ApprovalChoiceRecapEntry): ViewElement {
 /** Render a plain-language recap without controls or any selection behavior. */
 export function approvalChoiceRecapSection(
   entries: readonly ApprovalChoiceRecapEntry[],
+  options?: ApprovalChoiceRecapOptions,
 ): ViewElement {
   if (!Array.isArray(entries)) {
     throw new TypeError("Approval recap entries must be an array");
   }
+  if (
+    options !== undefined &&
+    (options === null || typeof options !== "object" || Array.isArray(options))
+  ) {
+    throw new TypeError("Approval recap options must be an object");
+  }
+  let idPrefix: string | undefined;
+  if (options?.idPrefix !== undefined) {
+    if (
+      typeof options.idPrefix !== "string" ||
+      !validIdPrefixPattern.test(options.idPrefix)
+    ) {
+      throw new TypeError(
+        "Approval recap idPrefix must use only letters, digits, colons, hyphens, or underscores",
+      );
+    }
+    idPrefix = options.idPrefix;
+  }
+  const heading = options?.heading ?? "Review proposed choices";
+  assertText(heading, "heading");
+  const cleanHeading = cleanText(heading.trim());
+  if (cleanHeading.length === 0) {
+    throw new TypeError("Approval recap heading must be a non-empty string");
+  }
+  const headingId =
+    idPrefix === undefined
+      ? "approval-choice-recap-heading"
+      : `approval-choice-recap-${idPrefix}-heading`;
   return el(
     "section",
-    { "aria-labelledby": "approval-choice-recap-heading" },
-    el(
-      "h2",
-      { id: "approval-choice-recap-heading" },
-      "Review proposed choices",
-    ),
+    { "aria-labelledby": headingId },
+    el("h2", { id: headingId }, cleanHeading),
     el("ul", {}, ...entries.map((entry) => recapEntry(entry))),
   );
 }
