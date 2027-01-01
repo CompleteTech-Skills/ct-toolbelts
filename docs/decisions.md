@@ -10,7 +10,7 @@ The product spec left these points open, said two different things, or did not c
 | How pinned belts avoid leaking between Codex and Antigravity | Pins are reloaded through the server. | [#56](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/56) |
 | Which items count towards the load score | Only items Tool Belts loaded count. | [#57](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/57) |
 | How the load score is rounded | One decimal, and the level follows the number shown. | [#58](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/58) |
-| Whether a permanent override survives a new version | An override lasts while the flagged content is the same. | [#59](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/59) |
+| Whether a permanent override survives a new version | An override lasts while the flagged content is the same. For prompt injection, it covers every such finding in that skill. | [#59](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/59) |
 | What a belt search returns for someone with no saved belts | The starter belts, as normal public belts. | [#50](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/50) |
 | The product name | "Tool Belts" in text, `ct-toolbelts` for identifiers. | [#52](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/52) |
 | Who runs the security scans | The user chooses, and can run several at once. | [#51](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/51) |
@@ -96,9 +96,9 @@ Work: [Show the four levels and their messages](https://github.com/CompleteTech-
 
 ## Overrides and New Versions
 
-A malware finding is identified by four things: the skill's repo and path, the scan rule and its scanner, the file, and a SHA-256 of the exact content that matched. Line numbers don't count. If all four are the same in a new version, the override still applies. If any one changes, it is a new finding and the skill pauses.
+Every finding is allowed one by one, except for prompt injection. A finding is identified by four things: the skill's repo and path, the scan rule and its scanner, the file, and a SHA-256 of the exact content that matched. Line numbers don't count. If all four are the same in a new version, the override still applies. If any one changes, it is a new finding and the skill pauses.
 
-For other flag types, the override covers that scan type on that skill and lasts across versions. Data theft is treated like malware here, so each finding is allowed one by one.
+Prompt injection is the only exception. That override covers every prompt-injection finding in that skill, and it lasts across versions. Data theft is allowed one by one, like malware.
 
 **Why:** Moving or renaming a file pauses the skill again. That is one extra question in exchange for never hiding a new finding.
 

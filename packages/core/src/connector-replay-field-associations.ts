@@ -376,15 +376,18 @@ export function compareConnectorReplayFieldAssociations(
   for (const bucket of sortedBuckets) {
     const actualByKey = new Map<
       string,
-      { index: number; key: string; row: SourceListing }[]
+      {
+        entries: { index: number; key: string; row: SourceListing }[];
+        nextIndex: number;
+      }
     >();
     for (const entry of bucket.actual) {
       let queue = actualByKey.get(entry.key);
       if (!queue) {
-        queue = [];
+        queue = { entries: [], nextIndex: 0 };
         actualByKey.set(entry.key, queue);
       }
-      queue.push(entry);
+      queue.entries.push(entry);
     }
 
     const exactMatches: ExactListingMatch[] = [];
@@ -393,7 +396,10 @@ export function compareConnectorReplayFieldAssociations(
 
     for (const entry of bucket.expected) {
       const queue = actualByKey.get(entry.key);
-      const match = queue?.shift();
+      const match =
+        queue && queue.nextIndex < queue.entries.length
+          ? queue.entries[queue.nextIndex++]
+          : undefined;
       if (match) {
         matchedActualIndices.add(match.index);
         exactMatches.push({
