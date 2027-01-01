@@ -31,8 +31,14 @@ declare const process: {
     randomUUID(): string;
     hash(algorithm: "sha256", text: string, encoding: "hex"): string;
   };
+  getBuiltinModule(name: "node:url"): {
+    URLSearchParams: new (fields: Record<string, string>) => {
+      toString(): string;
+    };
+  };
 };
 const { randomUUID, hash } = process.getBuiltinModule("node:crypto");
+const { URLSearchParams } = process.getBuiltinModule("node:url");
 
 // The queue calls newId only when inserting a question and persists that ID
 // in its snapshot. Reserve this namespace for IDs issued by this callback.
@@ -130,6 +136,16 @@ function identifierJson(value: string, asciiOnly = false): string {
     : json.replace(/[^\x00-\x7f]/gu, escapeCodeUnits);
 }
 
+function isUnanswered(request: WaitingRequest): boolean {
+  return request.status === "waiting" && request.answeredAt === null;
+}
+
+function waitingSnapshot(
+  queue: WaitingRequestReader,
+): readonly WaitingRequest[] {
+  return listPendingRequests(queue).filter(isUnanswered);
+}
+
 function requestKey(
   request: WaitingRequest | PendingRequestKindCrosswalkEntry,
 ): string {
@@ -200,7 +216,8 @@ export function buildPendingRequestKindCrosswalk(
   current: WaitingRequest,
   queue: WaitingRequestReader,
 ): PendingRequestKindCrosswalk | null {
-  const waiting = listPendingRequests(queue);
+  if (!isUnanswered(current)) return null;
+  const waiting = waitingSnapshot(queue);
   const match = waiting.find((entry) => entry.id === current.id);
   if (!match || requestKey(match) !== requestKey(current)) return null;
   return buildCrosswalkFromWaiting(match, waiting);
@@ -266,6 +283,29 @@ function requestIdField(id: string): Record<string, string> {
     : { requestId: id };
 }
 
+function requestFields(
+  entry: PendingRequestKindCrosswalkEntry | WaitingRequest,
+): Record<string, string> {
+  const key = requestKey(entry);
+  const fields = { ...requestIdField(entry.id), requestKey: key };
+  // Match the picker's POST, including the action and any JSON or percent
+  // escapes. URLSearchParams emits ASCII, so its length is the byte count.
+  const body = new URLSearchParams({
+    action: OPEN_PENDING_REQUEST_ACTION,
+    ...fields,
+  });
+  return body.toString().length <= 64 * 1024 ? fields : { requestRef: key };
+}
+
+function singleValue(values: ActionValues, name: string): string | undefined {
+  const field = Object.hasOwn(values, name) ? values[name] : undefined;
+  return Array.isArray(field) &&
+    field.length === 1 &&
+    typeof field[0] === "string"
+    ? field[0]
+    : undefined;
+}
+
 function decodeSelection(values: ActionValues): ActionValues {
   if (
     values == null ||
@@ -275,17 +315,12 @@ function decodeSelection(values: ActionValues): ActionValues {
     return values;
   }
 
-  const encoded = values.requestIdJson;
+  const encoded = singleValue(values, "requestIdJson");
   // Leave the ID empty for the shared selector to reject ambiguous or malformed input.
   const requestId: string[] = [];
-  if (
-    !Object.hasOwn(values, "requestId") &&
-    Array.isArray(encoded) &&
-    encoded.length === 1 &&
-    typeof encoded[0] === "string"
-  ) {
+  if (!Object.hasOwn(values, "requestId") && encoded !== undefined) {
     try {
-      const id: unknown = JSON.parse(encoded[0]);
+      const id: unknown = JSON.parse(encoded);
       if (typeof id === "string") requestId.push(id);
     } catch {
       // Invalid JSON is an invalid selection.
@@ -341,7 +376,7 @@ function renderWaitingEntry(
     ),
     actionForm(
       OPEN_PENDING_REQUEST_ACTION,
-      { ...requestIdField(entry.id), requestKey: requestKey(entry) },
+      requestFields(entry),
       el(
         "button",
         { type: "submit" },
@@ -408,7 +443,9 @@ export function pendingRequestDetailWithCrosswalkView(
   notice?: string | null,
 ): PickerView {
   return readPendingRequestCrosswalkSelection(
-    { requestId: [current.id], requestKey: [requestKey(current)] },
+    isUnanswered(current)
+      ? { requestId: [current.id], requestKey: [requestKey(current)] }
+      : {},
     queue,
     notice,
   ).view;
@@ -479,8 +516,32 @@ function renderCrosswalkDetail(
 
 function selectRequest(
   values: ActionValues,
-  snapshot: WaitingRequestReader,
+  waiting: readonly WaitingRequest[],
 ): PendingRequestSelection {
+  const snapshot = { list: () => waiting };
+  if (values != null && Object.hasOwn(values, "requestRef")) {
+    const ref = singleValue(values, "requestRef");
+    if (
+      Array.isArray(values) ||
+      !Object.hasOwn(values, "action") ||
+      Object.hasOwn(values, "requestId") ||
+      Object.hasOwn(values, "requestIdJson") ||
+      Object.hasOwn(values, "requestKey") ||
+      !ref
+    ) {
+      return readPendingRequestSelection({}, snapshot);
+    }
+    // Resolve only a unique reference, then apply the same action, ID and
+    // identity checks as for a full form against this same snapshot.
+    const matches = waiting.filter((entry) => requestKey(entry) === ref);
+    if (matches.length !== 1) return changedSelection(snapshot);
+    values = {
+      action: values.action,
+      requestId: [matches[0].id],
+      requestKey: [ref],
+    };
+  }
+
   const selection = readPendingRequestSelection(
     decodeSelection(values),
     snapshot,
@@ -488,14 +549,19 @@ function selectRequest(
   if (selection.status !== "open") return selection;
 
   // Only a fresh, actionless ID lookup has no prior request to check.
-  const hasKey = Object.hasOwn(values, "requestKey");
-  if (!hasKey && !Object.hasOwn(values, "action")) return selection;
-  const key = hasKey ? values.requestKey : undefined;
-  if (!Array.isArray(key) || key.length !== 1 || typeof key[0] !== "string") {
+  if (!Object.hasOwn(values, "requestKey") && !Object.hasOwn(values, "action"))
+    return selection;
+  const key = singleValue(values, "requestKey");
+  if (key === undefined) {
     return readPendingRequestSelection({}, snapshot);
   }
-  if (key[0] === requestKey(selection.request)) return selection;
+  if (key === requestKey(selection.request)) return selection;
+  return changedSelection(snapshot);
+}
 
+function changedSelection(
+  snapshot: WaitingRequestReader,
+): PendingRequestSelection {
   const message = "That request has changed. The list has been refreshed.";
   return {
     status: "refreshed",
@@ -515,10 +581,8 @@ export function readPendingRequestCrosswalkSelection(
   notice?: string | null,
 ): PendingRequestCrosswalkSelectionResult {
   // A reader can return a new queue state on each call. Refresh once per selection.
-  const requests = queue.list();
-  const snapshot = { list: () => requests };
-  const selection = selectRequest(values, snapshot);
-  const waiting = listPendingRequests(snapshot);
+  const waiting = waitingSnapshot(queue);
+  const selection = selectRequest(values, waiting);
   if (selection.status !== "open") {
     if (waiting.length === 0) return selection;
     // The shared list uses raw IDs. Render its rows with the same lossless

@@ -695,6 +695,8 @@ function formsFromHtml(markup) {
       );
     }
     const body = new URLSearchParams(data).toString();
+    const bytes = Buffer.byteLength(body);
+    assert.ok(bytes <= 64 * 1024, `Picker form used ${bytes} bytes`);
     const values = Object.create(null);
     for (const [key, value] of new URLSearchParams(body)) {
       (values[key] ??= []).push(value);
@@ -822,6 +824,65 @@ test("saved requests and both buttons reject a reissued load score even when the
   checkReusedScoreId({ reason: "Review score 95" });
 });
 
+test("an answered row from list() cannot reopen an identical legacy reissue", () => {
+  for (const answer of ["no", "yes"]) {
+    const {
+      queue,
+      created: [score],
+    } = makeScorePair(counterIds());
+    queue.answer(score.id, answer, "person");
+    const [answered] = queue.list();
+    assert.equal(answered.status, answer === "no" ? "refused" : "approved");
+    assert.ok(answered.answeredAt);
+
+    const {
+      queue: reissued,
+      created: [replacement],
+    } = makeQueue([scoreInput], {
+      saved: queue.snapshot(),
+      newId: counterIds(),
+    });
+    assert.deepEqual(replacement, score);
+    const { queue: reopened } = makeQueue([], { saved: reissued.snapshot() });
+
+    for (const reader of [reissued, reopened]) {
+      for (const saved of [
+        answered,
+        { ...answered, status: "waiting" },
+        { ...answered, answeredAt: null },
+      ]) {
+        assert.equal(buildPendingRequestKindCrosswalk(saved, reader), null);
+        const view = pendingRequestDetailWithCrosswalkView(saved, reader);
+        assert.equal(view.title, "Pending requests");
+        assert.match(view.announcement, /2 unanswered requests waiting/i);
+        const [fresh] = submittedForms(...view.body);
+        const result = readPendingRequestCrosswalkSelection(fresh, reader);
+        assert.equal(result.status, "open");
+        assert.deepEqual(result.crosswalk.current, replacement);
+      }
+    }
+  }
+});
+
+test("a waiting label cannot override an answer timestamp in the current snapshot", () => {
+  const {
+    created: [score, download],
+  } = makeScorePair(newPendingRequestId);
+  const { reader } = makeSnapshotReader([
+    { ...score, answeredAt: score.askedAt },
+    download,
+  ]);
+  assert.equal(buildPendingRequestKindCrosswalk(score, reader), null);
+  assert.equal(
+    buildPendingRequestKindCrosswalk(download, reader).siblings.length,
+    0,
+  );
+  const view = pendingRequestDetailWithCrosswalkView(score, reader);
+  assert.equal(view.title, "Pending requests");
+  assert.match(view.announcement, /1 unanswered request waiting/i);
+  assert.ok(!renderNodes(view.body).includes(score.id));
+});
+
 test("legacy Inspect and list keys fit the picker form limit and distinguish the full original text", () => {
   const {
     created: [download, load],
@@ -834,7 +895,6 @@ test("legacy Inspect and list keys fit the picker form limit and distinguish the
   );
   const [, open] = listForms(reader);
   for (const form of [inspect, open]) {
-    assert.ok(new URLSearchParams(form).toString().length <= 64 * 1024);
     assert.equal(
       readPendingRequestCrosswalkSelection(form, reader).status,
       "open",
@@ -967,6 +1027,74 @@ function reopenWithSimilarIds(approvalId = "req\r\n2", scoreId = "req\n2") {
     },
   });
 }
+
+test("Inspect and Open review fit the picker limit and reopen long IDs from one snapshot", () => {
+  for (const id of [
+    "a".repeat(65_450),
+    "é".repeat(10_907),
+    "score" + "\r".repeat(16_360),
+  ]) {
+    const queue = reopenWithSimilarIds("approval", id);
+    const before = queue.snapshot();
+    const [download, , score] = before.requests;
+    const detail = pendingRequestDetailWithCrosswalkView(download, queue);
+    const list = readPendingRequestCrosswalkSelection({}, queue).view;
+    const [, inspect] = formsFromHtml(renderPage(detail));
+    const [, , open] = formsFromHtml(renderUpdate(list).main);
+    for (const form of [inspect, open]) {
+      assert.deepEqual(form.action, [OPEN_PENDING_REQUEST_ACTION]);
+      let reads = 0;
+      const result = readPendingRequestCrosswalkSelection(form, {
+        list: () => (++reads === 1 ? queue.list() : []),
+      });
+      assert.equal(reads, 1);
+      assert.equal(result.status, "open");
+      assert.deepEqual(result.crosswalk.current, score);
+      assert.equal(result.crosswalk.totalForItemVersion, 3);
+    }
+    assert.deepEqual(queue.snapshot(), before);
+  }
+});
+
+test("a compact selection refreshes for missing, changed or duplicate waiting matches", () => {
+  const queue = reopenWithSimilarIds("approval", "a".repeat(65_450));
+  const [download, , score] = queue.list();
+  const [, , form] = listForms(queue);
+  queue.answer(score.id, "no", "person");
+  for (const snapshot of [
+    queue.list(),
+    [download, { ...score, reason: "Changed score" }],
+    [download, score, { ...score }],
+  ]) {
+    let reads = 0;
+    const result = readPendingRequestCrosswalkSelection(form, {
+      list: () => (++reads === 1 ? snapshot : [score]),
+    });
+    assert.equal(reads, 1);
+    assert.equal(result.status, "refreshed");
+    assert.equal(result.reason, "stale-or-missing");
+    assert.ok(renderNodes(result.view.body).includes(download.id));
+  }
+});
+
+test("compact forms reject repeated references and mixed identity fields", () => {
+  const queue = reopenWithSimilarIds("approval", "a".repeat(65_450));
+  const [ordinary, , compact] = listForms(queue);
+  const { requestRef } = compact;
+  for (const values of [
+    { ...compact, requestRef: [...requestRef, ...requestRef] },
+    { ...compact, requestId: ordinary.requestId },
+    { ...compact, requestIdJson: [JSON.stringify(ordinary.requestId[0])] },
+    { ...compact, requestKey: ordinary.requestKey },
+    { ...compact, ...ordinary },
+    { ...compact, action: ["approve-now"] },
+    { requestRef },
+  ]) {
+    const result = readPendingRequestCrosswalkSelection(values, queue);
+    assert.equal(result.status, "refreshed");
+    assert.equal(result.reason, "invalid-selection");
+  }
+});
 
 test("Inspect opens the exact CRLF or LF sibling after rendering and snapshot reopen", () => {
   const reopened = reopenWithSimilarIds();
