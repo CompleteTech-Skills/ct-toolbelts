@@ -162,6 +162,30 @@ export function calculateResidentTokenTotal(
   );
 }
 
+/** Returns whether two load-score inputs have the same exact decimal resident token total. */
+export function hasSameResidentTokenTotal(
+  left: LoadScoreInput,
+  right: LoadScoreInput,
+): boolean {
+  validateCombinedCount(
+    safeResidentCount(left.residentCount ?? 0),
+    left.items.reduce(
+      (count, item) => count + (itemIsPresent(item) ? 1n : 0n),
+      0n,
+    ),
+  );
+  validateCombinedCount(
+    safeResidentCount(right.residentCount ?? 0),
+    right.items.reduce(
+      (count, item) => count + (itemIsPresent(item) ? 1n : 0n),
+      0n,
+    ),
+  );
+  const leftTotal = measuredResidentTokens(left);
+  const rightTotal = measuredResidentTokens(right);
+  return leftTotal.num * rightTotal.den === rightTotal.num * leftTotal.den;
+}
+
 const MIN_NORMAL_NUMBER = 2 ** -1022;
 
 function fractionToNumber(fraction: Fraction): number {

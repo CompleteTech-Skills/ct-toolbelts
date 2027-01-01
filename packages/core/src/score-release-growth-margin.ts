@@ -1,6 +1,6 @@
 import {
   calculateLoadScore,
-  calculateResidentTokenTotal,
+  hasSameResidentTokenTotal,
   type LoadScore,
   type LoadScoreInput,
 } from "./load-score.ts";
@@ -74,9 +74,7 @@ function assertSameMeasurementContext(
         "remainingInput must keep the original freeContext measurement",
       );
     }
-    const baselineResident = calculateResidentTokenTotal(baselineInput);
-    const remainingResident = calculateResidentTokenTotal(remainingInput);
-    if (remainingResident !== baselineResident) {
+    if (!hasSameResidentTokenTotal(baselineInput, remainingInput)) {
       throw new RangeError(
         "remainingInput must keep the original resident token contribution",
       );
