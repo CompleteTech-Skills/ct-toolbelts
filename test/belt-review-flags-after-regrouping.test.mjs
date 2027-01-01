@@ -88,6 +88,12 @@ test("successive regrouped reviews keep flags on stable items and questions uniq
       trust: "Verified",
       flags: ["Pinned review"],
     }),
+    item("tool-id", "server-search", null, {
+      kind: "tool",
+      trust: "Community",
+      flags: ["Server notice"],
+      origin: { kind: "tool", server: "search-server" },
+    }),
   ]);
 
   // Input order changes, the unknown item moves to Alpha, the other same-name
@@ -126,6 +132,12 @@ test("successive regrouped reviews keep flags on stable items and questions uniq
         path: "skills/shared-skill",
       },
     }),
+    item("tool-id", "server-search", "Alpha", {
+      kind: "tool",
+      trust: "Community",
+      flags: ["Server notice", "Tool warning"],
+      origin: { kind: "tool", server: "search-server" },
+    }),
   ]);
 
   const reassignment = compareBeltReviewProviders(first, second);
@@ -134,9 +146,13 @@ test("successive regrouped reviews keep flags on stable items and questions uniq
   assert.equal(reassignment.providerOrderChanged, true);
   assert.deepEqual(
     reassignment.unknownToKnown.map(({ id }) => id),
-    ["moving-id"],
+    ["tool-id", "moving-id"],
   );
-  assert.equal(reassignment.currentCounts.ask, 3);
+  assert.deepEqual(
+    reassignment.unknownToKnown.find(({ id }) => id === "tool-id")?.origin,
+    { kind: "tool", server: "search-server" },
+  );
+  assert.equal(reassignment.currentCounts.ask, 4);
   assert.equal(reassignment.currentCounts.covered, 1);
 
   const reassignmentHtml = renderNodes(
@@ -149,6 +165,11 @@ test("successive regrouped reviews keep flags on stable items and questions uniq
   assert.match(reassignmentHtml, /\(moving-id\)[\s\S]*Trust: Unverified/);
   assert.match(reassignmentHtml, /\(moving-id\)[\s\S]*Flags: Initial warning/);
   assert.equal(occurrences(reassignmentHtml, "(moving-id)"), 1);
+  assert.match(
+    reassignmentHtml,
+    /\(tool-id\)[\s\S]*Provider not known → Alpha[\s\S]*Flags: Server notice, Tool warning/,
+  );
+  assert.equal(occurrences(reassignmentHtml, "(tool-id)"), 1);
   assert.doesNotMatch(
     reassignmentHtml,
     /\(staying-id\)[\s\S]*Provider not known/,
@@ -159,7 +180,11 @@ test("successive regrouped reviews keep flags on stable items and questions uniq
   assert.equal(flags.readOnly, true);
   assert.deepEqual(
     flags.flagChanged.map(({ id }) => id),
-    ["staying-id"],
+    ["tool-id", "staying-id"],
+  );
+  assert.deepEqual(
+    flags.flagChanged.find(({ id }) => id === "tool-id")?.origin,
+    { kind: "tool", server: "search-server" },
   );
   assert.deepEqual(
     flags.versionChanged.map(({ id }) => id),
@@ -174,6 +199,10 @@ test("successive regrouped reviews keep flags on stable items and questions uniq
     flagsHtml,
     /\(version-id\)[\s\S]*Trust unchanged: Verified[\s\S]*Version changed: v2\.4\.0 → v2\.4\.1/,
   );
+  assert.match(
+    flagsHtml,
+    /\(tool-id\)[\s\S]*Added flags: Tool warning[\s\S]*Trust unchanged: Community[\s\S]*Version unchanged: v1\.0\.0/,
+  );
   assert.doesNotMatch(
     flagsHtml,
     /\(moving-id\)[\s\S]*Added flags: Beta-only warning/,
@@ -184,8 +213,8 @@ test("successive regrouped reviews keep flags on stable items and questions uniq
       comparisonHtml.indexOf("Items needing approval:"),
     );
     const rows = approvalQuestionRows(comparisonHtml);
-    assert.match(questionSet, /Items needing approval: 3/);
-    assert.equal(rows.length, 3);
+    assert.match(questionSet, /Items needing approval: 4/);
+    assert.equal(rows.length, 4);
     assert.doesNotMatch(questionSet, /covered-skill|Previously checked/);
     assert.deepEqual(
       rows.map(({ provider, html }) => ({
@@ -195,6 +224,12 @@ test("successive regrouped reviews keep flags on stable items and questions uniq
         flags: html.match(/Flags: ([^<]+)/)?.[1],
       })),
       [
+        {
+          provider: "Alpha",
+          name: "server-search",
+          trust: "Community",
+          flags: "Server notice, Tool warning",
+        },
         {
           provider: "Alpha",
           name: "shared-skill",
