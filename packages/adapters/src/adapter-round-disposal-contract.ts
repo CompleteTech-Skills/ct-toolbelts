@@ -21,6 +21,10 @@ export type RoundDisposalContractResult =
 type Phase = "subscribing" | "round-1" | "round-2" | "after-cleanup";
 type ConsumerName = "retiring" | "continuing" | "replacement";
 type Operation = "subscribe" | "end-round" | "cleanup";
+type SessionObservation = {
+  consumer: ConsumerName;
+  sessionId: string;
+};
 
 const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/u;
 const controlCharactersGlobal = /[\u0000-\u001f\u007f-\u009f]/gu;
@@ -88,23 +92,35 @@ function recordSessionProblem(
   phase: Phase,
   event: unknown,
   expectedSessionId: string | undefined,
+  observedByPhase: Partial<Record<Phase, SessionObservation>>,
 ): void {
-  if (
-    !event ||
-    typeof event !== "object" ||
-    !("sessionId" in event) ||
-    !isValidSessionId((event as RoundEnd).sessionId)
-  ) {
+  if (!event || typeof event !== "object" || !("sessionId" in event)) {
     problems.push(
       `${consumer} listener received an invalid sessionId on ${phase}`,
     );
     return;
   }
-  const sessionId = (event as RoundEnd).sessionId;
+  const sessionId: unknown = (event as RoundEnd).sessionId;
+  if (!isValidSessionId(sessionId)) {
+    problems.push(
+      `${consumer} listener received an invalid sessionId on ${phase}`,
+    );
+    return;
+  }
   if (expectedSessionId !== undefined && sessionId !== expectedSessionId) {
     problems.push(
       `${consumer} listener received unexpected sessionId on ${phase}`,
     );
+  }
+  if (phase === "round-1" || phase === "round-2") {
+    const first = observedByPhase[phase];
+    if (!first) {
+      observedByPhase[phase] = { consumer, sessionId };
+    } else if (sessionId !== first.sessionId) {
+      problems.push(
+        `${consumer} listener disagreed with ${first.consumer} listener on sessionId during ${phase}`,
+      );
+    }
   }
 }
 
@@ -170,6 +186,7 @@ export function checkRoundDisposalContract(
   }
 
   const problems: string[] = [];
+  const observedByPhase: Partial<Record<Phase, SessionObservation>> = {};
   const calls: Record<ConsumerName, Record<Phase, number>> = {
     retiring: {
       subscribing: 0,
@@ -242,6 +259,7 @@ export function checkRoundDisposalContract(
         phase,
         event,
         expectedSessionId,
+        observedByPhase,
       );
       if (phase === "round-1" && !retiringSelfUnsubscribed) {
         retiringSelfUnsubscribed = true;
@@ -284,6 +302,7 @@ export function checkRoundDisposalContract(
         phase,
         event,
         expectedSessionId,
+        observedByPhase,
       );
     });
     if (typeof unsubscribeContinuing !== "function") {
@@ -323,6 +342,7 @@ export function checkRoundDisposalContract(
         phase,
         event,
         expectedSessionId,
+        observedByPhase,
       );
     });
     if (typeof unsubscribeReplacement !== "function") {
