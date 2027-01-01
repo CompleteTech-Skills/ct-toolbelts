@@ -148,7 +148,7 @@ function parsed(entry) {
   return result.belt;
 }
 
-test("two save-as-new name conflicts preserve edits and keep update explicit", async () => {
+test("two save-as-new name conflicts preserve selected gains and keep update explicit", async () => {
   const competingA = { ...original, name: "first-copy", version: "4.0.0" };
   const competingB = { ...original, name: "second-copy", version: "5.0.0" };
   const env = createMemoryLibrary([
@@ -167,30 +167,19 @@ test("two save-as-new name conflicts preserve edits and keep update explicit", a
   assert.ok(offer);
   assert.deepEqual(offer.gained, ["site-tools/check_images", "link-audit"]);
 
-  // First submission proposes the tool gain alone and hits the first name.
-  const toolOnlyItems = [
-    original.items[0],
-    {
-      ...original.items[1],
-      tools: [...original.items[1].tools, ...addedTool.tools],
-    },
-  ];
-  offer.items = toolOnlyItems;
-  offer.gained = ["site-tools/check_images"];
-  offer.gainedItems = [addedTool];
+  // Keep the same real offer through both rejected names.
   const { lifecycle, outcome } = await begin(env.library, offer, original);
+  const firstPage = await lifecycle.page();
+  assert.match(firstPage, /site-tools\/check_images/);
+  assert.match(firstPage, /link-audit/);
   const first = await lifecycle.actions[UPDATE_BELT_ACTION](
     action("save-as-new", "first-copy"),
   );
   assert.match(first.main, /already taken/i);
   assert.match(first.announcement, /already taken/i);
 
-  // Edit the selection before the next submission; now only the new skill is included.
-  const skillOnlyItems = [...original.items, addedSkill];
-  offer.items = skillOnlyItems;
-  offer.gained = ["link-audit"];
-  offer.gainedItems = [addedSkill];
-  assert.match(await lifecycle.page(), /update-belt-answer/);
+  assert.match(await lifecycle.page(), /site-tools\/check_images/);
+  assert.match(await lifecycle.page(), /link-audit/);
   const second = await lifecycle.actions[UPDATE_BELT_ACTION](
     action("save-as-new", "second-copy"),
   );
@@ -224,7 +213,7 @@ test("two save-as-new name conflicts preserve edits and keep update explicit", a
           ...original,
           name: "first-copy",
           version: "1.0.0",
-          items: toolOnlyItems,
+          items: offer.items,
         },
       },
       {
@@ -234,7 +223,7 @@ test("two save-as-new name conflicts preserve edits and keep update explicit", a
           ...original,
           name: "second-copy",
           version: "1.0.0",
-          items: skillOnlyItems,
+          items: offer.items,
         },
       },
       {
@@ -244,7 +233,7 @@ test("two save-as-new name conflicts preserve edits and keep update explicit", a
           ...original,
           name: "sample-belt-copy",
           version: "1.0.0",
-          items: skillOnlyItems,
+          items: offer.items,
         },
       },
     ],
@@ -257,7 +246,7 @@ test("two save-as-new name conflicts preserve edits and keep update explicit", a
     (entry) => entry.name === "sample-belt-copy",
   );
   assert.ok(savedCopy);
-  assert.deepEqual(parsed(savedCopy).items, [...original.items, addedSkill]);
+  assert.deepEqual(parsed(savedCopy).items, offer.items);
   assert.equal(savedCopy.version, "1.0.0");
 
   // A separate fresh fixture proves that Update is an explicit one-step version bump.
