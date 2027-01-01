@@ -15,6 +15,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import YAML from "yaml";
 import { supportsNode } from "../packages/core/src/runtime.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -226,6 +227,95 @@ async function checkManifestCoverage(projectRoot, files) {
   };
 }
 
+async function checkToolchainConsistency(projectRoot) {
+  const manifest = JSON.parse(
+    await readFile(join(projectRoot, "package.json"), "utf8"),
+  );
+  const lock = JSON.parse(
+    await readFile(join(projectRoot, "package-lock.json"), "utf8"),
+  );
+  const workflow = YAML.parse(
+    await readFile(join(projectRoot, ".github/workflows/checks.yml"), "utf8"),
+  );
+  const problems = [];
+  const declaredFloor = manifest.engines?.node?.match(
+    /^>=(\d+)\.(\d+)\.(\d+)$/,
+  );
+  if (!declaredFloor) {
+    problems.push(`manifest Node floor is invalid: ${manifest.engines?.node}`);
+  } else {
+    const floor = declaredFloor.slice(1).join(".");
+    const [major, minor, patch] = declaredFloor.slice(1).map(Number);
+    const previous =
+      patch > 0 ? `${major}.${minor}.${patch - 1}` : `${major}.${minor - 1}.99`;
+    if (!supportsNode(floor) || supportsNode(previous)) {
+      problems.push(`runtime predicate does not match manifest floor ${floor}`);
+    }
+    const nodeVersions = workflow.jobs?.check?.strategy?.matrix?.node ?? [];
+    const normalizedVersions = nodeVersions.map((version) => String(version));
+    const lowest = normalizedVersions
+      .map((version) => /^(\d+)\.(?:(\d+)\.(\d+)|x)$/.exec(version))
+      .filter(Boolean)
+      .sort(
+        (a, b) =>
+          Number(a[1]) - Number(b[1]) || Number(a[2] ?? 0) - Number(b[2] ?? 0),
+      )[0];
+    if (
+      !lowest ||
+      `${lowest[1]}.${lowest[2] ?? "0"}.${lowest[3] ?? "0"}` !== floor
+    ) {
+      problems.push(
+        `workflow lowest Node entry does not match manifest floor ${floor}`,
+      );
+    }
+  }
+
+  const requiredOs = ["ubuntu-latest", "macos-latest", "windows-latest"];
+  const requiredNodes = ["22.19.0", "24.x"];
+  const matrix = workflow.jobs?.check?.strategy?.matrix ?? {};
+  const matrixOs = (matrix.os ?? []).map(String);
+  const matrixNodes = (matrix.node ?? []).map(String);
+  for (const os of requiredOs) {
+    for (const node of requiredNodes) {
+      if (!matrixOs.includes(os) || !matrixNodes.includes(node)) {
+        problems.push(`workflow missing pairing ${os} / Node ${node}`);
+      }
+    }
+  }
+  const checkStep = workflow.jobs?.check?.steps?.find(
+    (step) => step.name === "Run checks",
+  );
+  if (checkStep?.run !== "npm run check") {
+    problems.push("workflow is missing the Run checks step (npm run check)");
+  }
+
+  for (const [name, version] of [
+    ["typescript", "5.9.3"],
+    ["prettier", "3.10.3"],
+  ]) {
+    const declared = manifest.devDependencies?.[name];
+    const locked = lock.packages?.[`node_modules/${name}`]?.version;
+    const installedPath = join(
+      projectRoot,
+      "node_modules",
+      name,
+      "package.json",
+    );
+    let installed;
+    try {
+      installed = JSON.parse(await readFile(installedPath, "utf8")).version;
+    } catch {
+      installed = undefined;
+    }
+    if (declared !== version || locked !== version || installed !== version) {
+      problems.push(
+        `${name} pin mismatch (declared ${declared}, lock ${locked}, installed ${installed}; expected ${version})`,
+      );
+    }
+  }
+  return problems;
+}
+
 async function createSyntheticRepo(overrides = {}) {
   const tempDir = await realpath(
     await mkdtemp(join(tmpdir(), "ct-toolbelts-foundation-")),
@@ -249,12 +339,36 @@ async function createSyntheticRepo(overrides = {}) {
   const defaultManifest = {
     name: "synthetic-toolbelts",
     type: "module",
+    engines: { node: ">=22.19.0" },
+    devDependencies: { typescript: "5.9.3", prettier: "3.10.3" },
     scripts: {
       "format:check":
         'prettier --check package.json tsconfig.json ".github/workflows/*.yml" "{packages,experiments}/**/*.ts" "{test,bin}/**/*.mjs"',
       typecheck: "tsc --project tsconfig.json --noEmit",
       test: 'node --experimental-strip-types --test "test/**/*.test.mjs"',
       check: "npm run format:check && npm run typecheck && npm test",
+    },
+  };
+  const defaultWorkflow = {
+    name: "Checks",
+    on: { pull_request: null },
+    jobs: {
+      check: {
+        strategy: {
+          matrix: {
+            os: ["ubuntu-latest", "macos-latest", "windows-latest"],
+            node: ["22.19.0", "24.x"],
+          },
+        },
+        steps: [{ name: "Run checks", run: "npm run check" }],
+      },
+    },
+  };
+  const defaultLock = {
+    packages: {
+      "": { devDependencies: { typescript: "5.9.3", prettier: "3.10.3" } },
+      "node_modules/typescript": { version: "5.9.3" },
+      "node_modules/prettier": { version: "3.10.3" },
     },
   };
   const defaultFiles = {
@@ -268,7 +382,10 @@ async function createSyntheticRepo(overrides = {}) {
       null,
       2,
     ),
-    ".github/workflows/checks.yml": "name: Checks\n",
+    ".github/workflows/checks.yml": YAML.stringify(
+      overrides.workflow ?? defaultWorkflow,
+    ),
+    "package-lock.json": JSON.stringify(overrides.lock ?? defaultLock, null, 2),
     "bin/ct-toolbelts.mjs": "export {};\n",
     "packages/core/src/runtime.ts": "export const ok = true;\n",
     "packages/adapters/claude-code/src/index.ts": "export const cc = true;\n",
@@ -285,6 +402,17 @@ async function createSyntheticRepo(overrides = {}) {
     const fullPath = join(tempDir, relPath);
     await mkdir(dirname(fullPath), { recursive: true });
     await writeFile(fullPath, content, "utf8");
+  }
+  for (const [name, version] of Object.entries(
+    overrides.installed ?? { typescript: "5.9.3", prettier: "3.10.3" },
+  )) {
+    const installedPath = join(tempDir, "node_modules", name);
+    await mkdir(installedPath, { recursive: true });
+    await writeFile(
+      join(installedPath, "package.json"),
+      JSON.stringify({ name, version }),
+      "utf8",
+    );
   }
   return tempDir;
 }
@@ -312,6 +440,118 @@ test("the manifest declares the supported Node.js floor", async () => {
   const manifestText = await readFile(manifestPath, "utf8");
   const manifest = JSON.parse(manifestText);
   assert.equal(manifest.engines.node, ">=22.19.0");
+});
+
+test("toolchain pins and pull request matrix are consistent", async (t) => {
+  const actualProblems = await checkToolchainConsistency(root);
+  assert.deepEqual(actualProblems, [], actualProblems.join("\n"));
+
+  await t.test("reports a missing OS and Node pairing", async () => {
+    const workflow = {
+      name: "Checks",
+      on: { pull_request: null },
+      jobs: {
+        check: {
+          strategy: {
+            matrix: {
+              os: ["ubuntu-latest", "windows-latest"],
+              node: ["22.19.0", "24.x"],
+            },
+          },
+          steps: [{ name: "Run checks", run: "npm run check" }],
+        },
+      },
+    };
+    const dir = await createSyntheticRepo({ workflow });
+    try {
+      const problems = await checkToolchainConsistency(dir);
+      assert.ok(
+        problems.some((problem) =>
+          problem.includes("macos-latest / Node 22.19.0"),
+        ),
+        problems.join("\n"),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("reports a shifted manifest floor", async () => {
+    const dir = await createSyntheticRepo({
+      manifest: {
+        name: "synthetic-toolbelts",
+        type: "module",
+        engines: { node: ">=22.20.0" },
+        devDependencies: { typescript: "5.9.3", prettier: "3.10.3" },
+        scripts: {},
+      },
+    });
+    try {
+      const problems = await checkToolchainConsistency(dir);
+      assert.ok(
+        problems.some((problem) => problem.includes("runtime predicate")),
+        problems.join("\n"),
+      );
+      assert.ok(
+        problems.some((problem) => problem.includes("lowest Node entry")),
+        problems.join("\n"),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("reports an omitted checks workflow step", async () => {
+    const dir = await createSyntheticRepo({
+      workflow: {
+        name: "Checks",
+        on: { pull_request: null },
+        jobs: {
+          check: {
+            strategy: {
+              matrix: {
+                os: ["ubuntu-latest", "macos-latest", "windows-latest"],
+                node: ["22.19.0", "24.x"],
+              },
+            },
+            steps: [{ name: "Install dependencies", run: "npm ci" }],
+          },
+        },
+      },
+    });
+    try {
+      const problems = await checkToolchainConsistency(dir);
+      assert.ok(
+        problems.some((problem) => problem.includes("Run checks step")),
+        problems.join("\n"),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("reports the package with mismatched lock data", async () => {
+    const dir = await createSyntheticRepo({
+      lock: {
+        packages: {
+          "": { devDependencies: { typescript: "5.9.3", prettier: "3.10.3" } },
+          "node_modules/typescript": { version: "5.9.2" },
+          "node_modules/prettier": { version: "3.10.3" },
+        },
+      },
+    });
+    try {
+      const problems = await checkToolchainConsistency(dir);
+      assert.ok(
+        problems.some((problem) =>
+          problem.startsWith("typescript pin mismatch"),
+        ),
+        problems.join("\n"),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 test("the documented repository layout is present", async () => {
