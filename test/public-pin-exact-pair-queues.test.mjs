@@ -123,7 +123,7 @@ function permutations(values) {
   );
 }
 
-test("skill exact pairing agrees with an independent sorted reference for permutations and multiplicities", () => {
+test("skill pairing agrees with an independent sorted reference across permutations and unequal counts", () => {
   const before = [
     { name: "a", path: "skills/a", commit: COMMIT_1 },
     { name: "b", path: "skills/b", commit: COMMIT_1 },
@@ -162,7 +162,7 @@ test("skill exact pairing agrees with an independent sorted reference for permut
   }
 });
 
-test("tool exact queues preserve output for simultaneous origin and fingerprint edits", () => {
+test("tool comparisons preserve simultaneous origin and fingerprint edits", () => {
   const oldPins = [{ name: "alpha", fingerprint: FINGERPRINTS[0] }];
   const newPins = [{ name: "alpha", fingerprint: FINGERPRINTS[2] }];
   const result = inventoryPublicListPinChanges(
@@ -243,4 +243,79 @@ test("metadata-only drift does not become pin drift", () => {
   assert.deepEqual(result.fileOnlyDrift, [
     { file: "belts/meta.yaml", reasons: ["sha256", "metadata"] },
   ]);
+});
+
+test("duplicate identities are rejected before pin comparison", () => {
+  const cases = [
+    {
+      items: [...skill("one", COMMIT_1), ...skill("two", COMMIT_2)],
+      message: "Skill repository and path are repeated.",
+    },
+    {
+      items: [
+        ...tools(1, [{ name: "alpha", fingerprint: FINGERPRINTS[0] }]),
+        ...tools(2, [{ name: "beta", fingerprint: FINGERPRINTS[1] }]),
+      ],
+      message: "Server name is repeated.",
+    },
+    {
+      items: tools(1, [
+        { name: "alpha", fingerprint: FINGERPRINTS[0] },
+        { name: "alpha", fingerprint: FINGERPRINTS[1] },
+      ]),
+      message: "Tool name is repeated on this server.",
+    },
+  ];
+  for (const { items, message } of cases) {
+    const result = buildBeltList([
+      { name: "pins.yaml", text: belt("pins", items) },
+    ]);
+    assert.equal(result.ok, false);
+    assert.match(
+      JSON.stringify(result),
+      new RegExp(message.replaceAll(".", "\\.")),
+    );
+  }
+});
+
+test("valid tool comparison does not serialize per-pin exact-match keys", () => {
+  const previous = built([
+    {
+      name: "tools.yaml",
+      text: belt(
+        "tools",
+        tools(1, [{ name: "alpha", fingerprint: FINGERPRINTS[0] }]),
+      ),
+    },
+  ]);
+  const current = built([
+    {
+      name: "tools.yaml",
+      text: belt(
+        "tools",
+        tools(2, [{ name: "alpha", fingerprint: FINGERPRINTS[1] }]),
+      ),
+    },
+  ]);
+  const stringify = JSON.stringify;
+  let exactKeys = 0;
+  JSON.stringify = function (value, ...args) {
+    if (
+      Array.isArray(value) &&
+      value.length === 3 &&
+      typeof value[0] === "string" &&
+      value[0].startsWith("sha256:")
+    )
+      exactKeys++;
+    return stringify.call(this, value, ...args);
+  };
+  try {
+    const result = inventoryPublicListPinChanges(previous.text, current);
+    assert.equal(result.status, "changed");
+    assert.equal(result.files[0].tools.fingerprintChanged.length, 1);
+    assert.equal(result.files[0].tools.originChanged.length, 1);
+  } finally {
+    JSON.stringify = stringify;
+  }
+  assert.equal(exactKeys, 0);
 });
