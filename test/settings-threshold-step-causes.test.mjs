@@ -383,3 +383,103 @@ test("uses rounded display score consistent with scoreWithSettings", () => {
   assert.equal(warning.combined.status, "never-reached");
   assert.equal(warning.cause, "limit-only");
 });
+
+test("reports the combined result when multiplier and limits interact", () => {
+  const sequence = {
+    initial: { items: [], totalContext: 100_000 },
+    groups: [[tool(12_000)], [tool(4_000)]],
+  };
+  const saved = {
+    warning: 22,
+    slowDown: 47,
+    strongWarning: 57,
+    multiplier: 5.5,
+  };
+  const draft = {
+    warning: 26,
+    slowDown: 36,
+    strongWarning: 46,
+    multiplier: 3,
+  };
+
+  const warning = rowByKey(
+    explainSettingsThresholdStepCauses(saved, draft, sequence),
+    "warning",
+  );
+
+  assert.equal(warning.saved.step, 1);
+  assert.equal(warning.multiplierOnly.step, 2);
+  assert.equal(warning.limitOnly.step, 1);
+  assert.equal(warning.combined.status, "never-reached");
+  assert.equal(warning.cause, "combined");
+  assert.match(warning.explanation, /together they move it to never reached/i);
+});
+
+test("reports combined interaction when the limit edit is the isolated change", () => {
+  const sequence = {
+    initial: { items: [], totalContext: 100_000 },
+    groups: [[tool(8_000)], [tool(1_500)]],
+  };
+  const saved = {
+    warning: 25,
+    slowDown: 50,
+    strongWarning: 75,
+    multiplier: 5,
+  };
+  const draft = {
+    warning: 20,
+    slowDown: 50,
+    strongWarning: 75,
+    multiplier: 4,
+  };
+
+  const warning = rowByKey(
+    explainSettingsThresholdStepCauses(saved, draft, sequence),
+    "warning",
+  );
+
+  assert.equal(warning.saved.status, "never-reached");
+  assert.equal(warning.multiplierOnly.status, "never-reached");
+  assert.equal(warning.limitOnly.step, 1);
+  assert.equal(warning.combined.step, 2);
+  assert.equal(warning.cause, "combined");
+  assert.match(
+    warning.explanation,
+    /limits alone keep it group 1.*together.*group 2/i,
+  );
+});
+
+test("unchanged crossing explanation shows each scenario's own displayed score", () => {
+  const sequence = {
+    initial: { items: [], totalContext: 100_000 },
+    groups: [[tool(9_000)]],
+  };
+  const draft = {
+    warning: 20,
+    slowDown: 50,
+    strongWarning: 75,
+    multiplier: 6,
+  };
+  const saved = {
+    warning: 20,
+    slowDown: 50,
+    strongWarning: 75,
+    multiplier: 5,
+  };
+  const result = explainSettingsThresholdStepCauses(saved, draft, sequence);
+  const warning = rowByKey(result, "warning");
+  const html = renderPage({
+    title: "Threshold causes",
+    body: [settingsThresholdStepCausesSection(saved, draft, sequence)],
+    announcement: null,
+  });
+
+  assert.equal(warning.cause, "unchanged");
+  assert.equal(warning.saved.score.display, "23");
+  assert.equal(warning.combined.score.display, "27.5");
+  assert.match(warning.explanation, /saved 23.*combined 27\.5/);
+  assert.match(
+    html,
+    /Group 1 \(27\.5\).*No change.*Displayed scores: saved 23.*combined 27\.5/,
+  );
+});

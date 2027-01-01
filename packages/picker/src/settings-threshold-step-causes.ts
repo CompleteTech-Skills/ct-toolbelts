@@ -17,6 +17,7 @@ export type ThresholdStepCause =
   | "unchanged"
   | "multiplier-only"
   | "limit-only"
+  | "combined"
   | "both"
   | "combined-only"
   | "cancelled"
@@ -110,6 +111,9 @@ function isDefaultSettings(settings: ScoreSettings): boolean {
 
 function classifyCause(
   points: readonly FirstPoint[],
+  multiplierOnly: FirstPoint,
+  limitOnly: FirstPoint,
+  combined: FirstPoint,
   multiplierMoved: boolean,
   limitMoved: boolean,
   combinedMoved: boolean,
@@ -125,10 +129,12 @@ function classifyCause(
     return "combined-only";
   }
   if (multiplierMoved && !limitMoved) {
-    return "multiplier-only";
+    return pointChanged(multiplierOnly, combined)
+      ? "combined"
+      : "multiplier-only";
   }
   if (!multiplierMoved && limitMoved) {
-    return "limit-only";
+    return pointChanged(limitOnly, combined) ? "combined" : "limit-only";
   }
   return "both";
 }
@@ -143,6 +149,19 @@ function formatPointShort(point: FirstPoint): string {
       return point.score
         ? `group ${point.step} (${point.score.display})`
         : `group ${point.step}`;
+    case "never-reached":
+      return "never reached";
+    case "unknown":
+      return "unknown (capacity unavailable)";
+  }
+}
+
+function formatPointLocation(point: FirstPoint): string {
+  switch (point.status) {
+    case "already-reached":
+      return "already reached at start";
+    case "reached":
+      return `group ${point.step}`;
     case "never-reached":
       return "never reached";
     case "unknown":
@@ -175,6 +194,8 @@ function causeLabel(cause: ThresholdStepCause): string {
       return "Multiplier edit";
     case "limit-only":
       return "Limit edit";
+    case "combined":
+      return "Combined interaction";
     case "both":
       return "Both edits";
     case "combined-only":
@@ -204,7 +225,7 @@ function explainRow(
     case "unknown":
       return "Context capacity is unknown, so the first crossing cannot be compared.";
     case "unchanged":
-      return `First crossing stays ${savedText} under saved settings, each single edit, and the combined draft.`;
+      return `First crossing stays at ${formatPointLocation(saved)} under saved settings, each single edit, and the combined draft. Displayed scores: saved ${saved.score?.display ?? "unavailable"}, multiplier only ${multiplierOnly.score?.display ?? "unavailable"}, limits only ${limitOnly.score?.display ?? "unavailable"}, combined ${combined.score?.display ?? "unavailable"}.`;
     case "combined-only":
       return `Neither the multiplier edit nor the limit edit moves the first crossing on its own (stays ${savedText}), but together they move it to ${combinedText}.`;
     case "cancelled":
@@ -219,6 +240,8 @@ function explainRow(
       return `Multiplier edit alone moves it from ${savedText} to ${multText}; limits alone keep it ${limitText}.`;
     case "limit-only":
       return `Limit edit alone moves it from ${savedText} to ${limitText}; multiplier alone keeps it ${multText}.`;
+    case "combined":
+      return `The multiplier edit alone moves it to ${multText} and limits alone keep it ${limitText}, but together they move it to ${combinedText}.`;
     case "both":
       return `Multiplier alone moves it to ${multText}, limits alone move it to ${limitText}, and together they place it at ${combinedText}.`;
   }
@@ -334,6 +357,9 @@ export function explainSettingsThresholdStepCauses(
 
       const cause = classifyCause(
         [savedPoint, multiplierPoint, limitPoint, combinedPoint],
+        multiplierPoint,
+        limitPoint,
+        combinedPoint,
         multiplierMoved,
         limitMoved,
         combinedMoved,
