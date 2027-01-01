@@ -8,6 +8,8 @@ import {
   type ToolDefinition,
 } from "../../core/src/tool-fingerprint.ts";
 import { connectMcp, type McpConnection } from "./mcp-client.ts";
+import type { ToolServerItem } from "../../core/src/belt-reader.ts";
+import { prepareTools, type PreparedForBelt } from "./belt-item-prepare.ts";
 import type { Backend } from "./mcp-server.ts";
 import { createPassThrough, ToolServerRestartedError } from "./pass-through.ts";
 import {
@@ -21,6 +23,30 @@ import { startServer, type ServerProgram } from "./stdio-server.ts";
 export type ServerEntry =
   | { kind: "program"; program: ServerProgram }
   | { kind: "not-yet"; reason: string };
+
+export type SeenTool =
+  | {
+      outcome: "allowed" | "ask";
+      fingerprint: string;
+      about: string;
+      readOnlyLabel: boolean;
+    }
+  | { outcome: "paused" | "missing"; reason: string };
+
+/** What a belt needs from the tools part. Only a changed tool asks here. */
+export type ToolParts = {
+  /** Looks at the named tools of one of the user's servers. */
+  look(
+    server: string,
+    names: readonly string[],
+  ): Promise<ReadonlyMap<string, SeenTool>>;
+  grantFor(name: string, fingerprint: string): ApprovalEvidence;
+  /** Loads tools with approvals that were given for the whole belt. */
+  prepare(
+    item: ToolServerItem,
+    given: ReadonlyMap<string, ApprovalEvidence>,
+  ): Promise<PreparedForBelt>;
+};
 
 export type ToolBackendDeps = {
   servers: ReadonlyMap<string, ServerEntry>;
@@ -148,6 +174,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
   search(query: string): Promise<{ lines: string[]; missed: string[] }>;
   load: Backend["load"];
   runTool: Backend["runTool"];
+  parts: ToolParts;
   close(): Promise<void>;
 } {
   const connections = new Map<string, McpConnection>();
@@ -183,17 +210,26 @@ export function createToolBackend(deps: ToolBackendDeps): {
     return connection;
   };
 
-  async function review(
-    server: string,
-    tool: ToolDefinition,
-  ): Promise<"load" | "warn" | "hold"> {
-    const name = `${server}/${String(tool.name)}`;
+  /**
+   * Tools that are being prepared for a belt, with what the person allowed for
+   * them so far. It is saved when the belt loads, and forgotten otherwise.
+   */
+  const forBelt = new Map<string, ApprovalEvidence | undefined>();
+
+  const grantFor = (name: string, fingerprint: string): ApprovalEvidence => ({
+    valid: true,
+    scope: "skill",
+    scopeId: `tool:${name}`,
+    setting: "one-time",
+    operations: ["load"],
+    itemId: `tool:${name}`,
+    approvedVersion: fingerprint,
+  });
+
+  async function judge(name: string, tool: ToolDefinition) {
     const id = `tool:${name}`;
     const fingerprint = await toolFingerprint(tool);
     const check = checkToolDefinition(tool);
-    // No connected scanner can read a tool definition, whatever the user chose.
-    // So every tool counts as unscanned, and each exact version asks first.
-    const scan = check.evidence === "failed" ? "failed" : "disabled";
     const decide = (evidence: ApprovalEvidence | undefined) =>
       decideApproval({
         operation: "load",
@@ -203,30 +239,49 @@ export function createToolBackend(deps: ToolBackendDeps): {
         currentVersion: fingerprint,
         isNewItem: evidence === undefined,
         setting: evidence?.setting ?? "one-time",
-        scan,
+        // No connected scanner can read a tool definition, whatever the user
+        // chose. So every tool counts as unscanned, and each exact version asks.
+        scan: check.evidence === "failed" ? "failed" : "disabled",
         ...(evidence ? { evidence } : {}),
       });
-    const saved = await deps.grants.find("skill", id);
-    let decision = decide(saved);
-    if (decision.outcome === "paused") {
+    const saved = forBelt.get(name) ?? (await deps.grants.find("skill", id));
+    return {
+      fingerprint,
+      decide,
+      saved,
+      decision: decide(saved),
+      readOnlyLabel:
+        record(tool.annotations) && tool.annotations.readOnlyHint === true,
       // Only our own names for what was found: the rest can quote the server.
-      const why = new Set(
-        check.findings
-          .filter((f) => f.severity === "high" || f.severity === "critical")
-          .map((f) => f.rule),
-      );
+      why: `its description did not pass the check. It found: ${[
+        ...new Set(
+          check.findings
+            .filter((f) => f.severity === "high" || f.severity === "critical")
+            .map((f) => f.rule),
+        ),
+      ].join(", ")}.`,
+    };
+  }
+
+  async function review(
+    server: string,
+    tool: ToolDefinition,
+  ): Promise<"load" | "warn" | "hold"> {
+    const name = `${server}/${String(tool.name)}`;
+    const seen = await judge(name, tool);
+    const { fingerprint, saved, decide } = seen;
+    let { decision } = seen;
+    if (decision.outcome === "paused") {
       outcome.set(name, {
         waiting: false,
-        message: `${name} is paused, because its description did not pass the check and was not loaded. It found: ${[...why].join(", ")}. Tell the user.`,
+        message: `${name} is paused and was not loaded, because ${seen.why} Tell the user.`,
       });
       return "hold";
     }
     if (decision.outcome === "approval-required") {
-      const readOnly =
-        record(tool.annotations) && tool.annotations.readOnlyHint === true;
       const answer = await deps.ask({
         kind: "tool",
-        message: `${saved ? "This tool changed since you approved it. " : ""}Let the agent use the tool ${String(tool.name)} from your server ${server}? This tool was not scanned. The agent can run it without asking again until its definition changes. A matching definition fingerprint cannot show whether the server changed what the tool does. The server describes it as: "${plainLine(String(tool.description ?? "no description"), 300)}"${readOnly ? " The server says it only reads, which Tool Belts cannot check." : ""}`,
+        message: `${saved ? "This tool changed since you approved it. " : ""}Let the agent use the tool ${String(tool.name)} from your server ${server}? This tool was not scanned. The agent can run it without asking again until its definition changes. A matching definition fingerprint cannot show whether the server changed what the tool does. The server describes it as: "${plainLine(String(tool.description ?? "no description"), 300)}"${seen.readOnlyLabel ? " The server says it only reads, which Tool Belts cannot check." : ""}`,
       });
       if (answer !== "this-version") {
         outcome.set(
@@ -237,18 +292,12 @@ export function createToolBackend(deps: ToolBackendDeps): {
         );
         return "hold";
       }
-      const grant: ApprovalEvidence = {
-        valid: true,
-        scope: "skill",
-        scopeId: id,
-        setting: "one-time",
-        operations: ["load"],
-        itemId: id,
-        approvedVersion: fingerprint,
-      };
+      const grant = grantFor(name, fingerprint);
       decision = decide(grant);
-      if (decision.outcome === "allowed")
-        await deps.grants.save(grant, `Tool ${name}`);
+      if (decision.outcome === "allowed") {
+        if (forBelt.has(name)) forBelt.set(name, grant);
+        else await deps.grants.save(grant, `Tool ${name}`);
+      }
     }
     if (decision.outcome === "allowed") {
       return "load";
@@ -279,6 +328,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
   async function bring(name: string, fingerprint: string) {
     const { server, tool } = split(name);
     outcome.delete(name);
+    forBelt.delete(name);
     const result = await passThrough.load(server, [
       { name: tool, fingerprint },
     ]);
@@ -287,7 +337,111 @@ export function createToolBackend(deps: ToolBackendDeps): {
     return result.items[0];
   }
 
+  const parts: ToolParts = {
+    async look(server, names) {
+      const seen = new Map<string, SeenTool>();
+      let offered: ToolDefinition[] = [];
+      let reason = `your server ${server} does not have it`;
+      try {
+        offered = await connect(server).listTools();
+      } catch (error) {
+        reason = deps.servers.has(server)
+          ? plainLine(error instanceof Error ? error.message : "no answer", 200)
+          : `you have no server named ${server}`;
+      }
+      for (const name of names) {
+        const tool = offered.find((entry) => entry.name === name);
+        if (!tool) {
+          seen.set(name, { outcome: "missing", reason });
+          continue;
+        }
+        const { fingerprint, decision, why, readOnlyLabel } = await judge(
+          `${server}/${name}`,
+          tool,
+        );
+        seen.set(
+          name,
+          decision.outcome === "allowed" ||
+            decision.outcome === "approval-required"
+            ? {
+                outcome: decision.outcome === "allowed" ? "allowed" : "ask",
+                fingerprint,
+                about: plainLine(
+                  String(tool.description ?? "no description"),
+                  300,
+                ),
+                readOnlyLabel,
+              }
+            : {
+                outcome: "paused",
+                reason: decision.outcome === "paused" ? why : decision.reason,
+              },
+        );
+      }
+      return seen;
+    },
+    grantFor,
+    async prepare(item, given) {
+      const names = item.tools.map(({ name }) => `${item.server}/${name}`);
+      for (const name of names) {
+        outcome.delete(name);
+        forBelt.set(name, given.get(`tool:${name}`));
+      }
+      const result = await prepareTools(item, {
+        load: async (server, tools) => {
+          const loaded = await passThrough.load(server, tools);
+          for (const tool of loaded.items)
+            ready.set(
+              tool.name,
+              tools.find(({ name }) => `${server}/${name}` === tool.name)!
+                .fingerprint,
+            );
+          return loaded;
+        },
+        unload(name) {
+          passThrough.unload(name);
+          ready.delete(name);
+        },
+        isLoaded: (name) => ready.has(name),
+        listLoaded: () => [...ready.keys()],
+      });
+      const usable = new Set(
+        result.ready.map((tool) => `${item.server}/${tool.name}`),
+      );
+      for (const name of names) if (!usable.has(name)) forBelt.delete(name);
+      return {
+        ...result,
+        ready: result.ready.map((tool) => ({
+          ...tool,
+          shown: `${tool.shown} (Not scanned.)`,
+        })),
+        failed: result.failed.map((failure) => {
+          const why = outcome.get(failure.label);
+          return why
+            ? {
+                ...failure,
+                status: why.waiting ? "waiting" : "failed",
+                reason: why.message,
+              }
+            : failure;
+        }),
+        async release() {
+          for (const name of names) forBelt.delete(name);
+          await result.release();
+        },
+        async keep(name) {
+          const grant = forBelt.get(name);
+          if (grant) await deps.grants.save(grant, `Tool ${name}`);
+          forBelt.delete(name);
+          await deps.fingerprints.set(name, ready.get(name)!);
+        },
+      };
+    },
+  };
+
   return {
+    parts,
+
     owns(name) {
       const at = name.indexOf("/");
       if (at <= 0) return false;

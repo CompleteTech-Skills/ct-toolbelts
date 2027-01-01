@@ -26,9 +26,11 @@ export type Backend = {
     name: string,
     options?: { cause: "user" | "automatic"; signal?: AbortSignal },
   ): Promise<
-    | { status: "loaded"; items: LoadedItem[] }
+    | { status: "loaded"; items: LoadedItem[]; message?: string }
     | { status: "waiting" | "refused"; message: string }
   >;
+  /** Like load, for a backend that scores what the session already has. */
+  loadInto?(name: string, state: SessionState): ReturnType<Backend["load"]>;
   unload?(items: readonly LoadedItem[]): Promise<void>;
   runTool(
     server: string,
@@ -225,6 +227,13 @@ const keyFor = (item: LoadedItem) =>
 const loadedItems = (state: SessionState) => Object.values(state.loads).flat();
 const loaded = (state: SessionState, kind: "skill", name: string) =>
   loadedItems(state).some((item) => item.kind === kind && item.name === name);
+/** A skill's own name, also when it is called by the name it was loaded with. */
+function resolveSkill(state: SessionState, name: string): string {
+  if (loaded(state, "skill", name)) return name;
+  const items = Object.hasOwn(state.loads, name) ? state.loads[name]! : [];
+  if (items.length === 1 && items[0]!.kind === "skill") return items[0]!.name;
+  throw new Error(`${name} is not loaded`);
+}
 function resolveTool(
   state: SessionState,
   name: string,
@@ -382,7 +391,9 @@ export async function createServer({
     if (name === "load") {
       const a = validate(raw, ["name"]);
       const itemName = nonBlankStr(a, "name")!;
-      const result = await backend.load(itemName);
+      const result = await (backend.loadInto
+        ? backend.loadInto(itemName, state)
+        : backend.load(itemName));
       if (result.status === "loaded") {
         recordLoad(state, itemName, result.items);
         await session.save();
@@ -430,10 +441,8 @@ export async function createServer({
     }
     if (name === "read_skill") {
       const a = validate(raw, ["name"], ["file"]);
-      const itemName = nonBlankStr(a, "name")!;
+      const itemName = resolveSkill(state, nonBlankStr(a, "name")!);
       const file = str(a, "file", true);
-      if (!loaded(state, "skill", itemName))
-        throw new Error(`${itemName} is not loaded`);
       const text = await backend.readSkill(itemName, file);
       const key = keyFor({ kind: "skill", name: itemName, shown: "" });
       state.contextParts ??= {};

@@ -14,6 +14,15 @@ export type Prepared = {
   release(): Promise<void>;
 };
 
+/**
+ * Something prepared for a belt. The person can still refuse the belt, so
+ * nothing is written before "keep" is called for an item that loaded.
+ */
+export type PreparedForBelt = Prepared & {
+  /** Records one loaded item, and saves what the person allowed for it. */
+  keep(label: string): Promise<void>;
+};
+
 type PreparationFailure = Prepared["failed"][number];
 
 function statusFor(decision: ApprovalDecision): "failed" | "waiting" {
