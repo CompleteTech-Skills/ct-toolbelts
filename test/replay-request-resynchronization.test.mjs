@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { diagnoseReplayRequestResynchronization } from "../packages/connectors/src/replay-request-resynchronization.ts";
+
+const request = (page, options = {}) => {
+  const url = new URL("https://catalog.example.test/search");
+  url.searchParams.set("q", options.query ?? "widgets");
+  url.searchParams.set("page", String(page));
+  if (options.owner !== undefined) url.searchParams.set("owner", options.owner);
+  return url.href;
+};
+
+const trace = (requests, options = {}) => ({
+  source: options.source ?? "catalog",
+  query: options.query ?? "widgets",
+  requests: requests.map((url) => ({ url })),
+});
+
+test("finds resynchronization after an inserted retry", () => {
+  const report = diagnoseReplayRequestResynchronization(
+    trace([request(1), request(2), request(3)]),
+    trace([request(1), request(2), request(2), request(3)]),
+  );
+
+  assert.deepEqual(report, {
+    comparable: true,
+    source: "catalog",
+    query: "widgets",
+    difference: {
+      kind: "inserted-retry",
+      leftPosition: 3,
+      rightPosition: 3,
+      fields: [],
+    },
+    resynchronizedAt: { leftPosition: 3, rightPosition: 4 },
+    ambiguous: true,
+  });
+});
+
+test("finds where a skipped page resynchronizes and names changed fields", () => {
+  const skipped = diagnoseReplayRequestResynchronization(
+    trace([request(1), request(2), request(3), request(4)]),
+    trace([request(1), request(3), request(4)]),
+  );
+  assert.equal(skipped.difference.kind, "missing-request");
+  assert.deepEqual(skipped.resynchronizedAt, {
+    leftPosition: 3,
+    rightPosition: 2,
+  });
+
+  const changed = diagnoseReplayRequestResynchronization(
+    trace([request(1), request(2), request(3)]),
+    trace([request(1), request(2, { owner: "other" }), request(3)]),
+  );
+  assert.deepEqual(changed.difference, {
+    kind: "changed-request",
+    leftPosition: 2,
+    rightPosition: 2,
+    fields: ["owner"],
+  });
+  assert.deepEqual(changed.resynchronizedAt, {
+    leftPosition: 3,
+    rightPosition: 3,
+  });
+});
+
+test("marks repeated identical requests as ambiguous", () => {
+  const report = diagnoseReplayRequestResynchronization(
+    trace([request(1), request(1), request(2)]),
+    trace([request(1), request(2)]),
+  );
+  assert.equal(report.ambiguous, true);
+  assert.deepEqual(report.resynchronizedAt, {
+    leftPosition: 3,
+    rightPosition: 2,
+  });
+});
+
+test("keeps source, query, and owner-filter boundaries independent", () => {
+  assert.equal(
+    diagnoseReplayRequestResynchronization(
+      trace([request(1)], { source: "alpha" }),
+      trace([request(1)], { source: "beta" }),
+    ).comparable,
+    false,
+  );
+  assert.equal(
+    diagnoseReplayRequestResynchronization(
+      trace([request(1)], { query: "widgets" }),
+      trace([request(1)], { query: "gadgets" }),
+    ).comparable,
+    false,
+  );
+
+  const ownerRuns = diagnoseReplayRequestResynchronization(
+    trace([request(1, { owner: "one" }), request(2, { owner: "one" })]),
+    trace([request(1, { owner: "two" }), request(2, { owner: "two" })]),
+  );
+  assert.deepEqual(ownerRuns.difference, {
+    kind: "changed-request",
+    leftPosition: 1,
+    rightPosition: 1,
+    fields: ["owner"],
+  });
+  assert.equal(ownerRuns.resynchronizedAt, null);
+});
+
+test("matching traces report no difference", () => {
+  assert.deepEqual(
+    diagnoseReplayRequestResynchronization(
+      trace([request(1), request(2)]),
+      trace([request(1), request(2)]),
+    ),
+    {
+      comparable: true,
+      source: "catalog",
+      query: "widgets",
+      difference: null,
+      resynchronizedAt: null,
+      ambiguous: false,
+    },
+  );
+});
