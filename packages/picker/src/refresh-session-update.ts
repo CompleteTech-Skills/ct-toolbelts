@@ -86,7 +86,7 @@ function additionsSnapshot(
 
 /** Present a session based offer and refresh it before every submitted choice. */
 export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
-  async function readOffer() {
+  async function readOffer(verifyAfterRead = false) {
     try {
       const session = await options.getSession();
       const snapshot = additionsSnapshot(session, options.beltItems);
@@ -98,9 +98,13 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
         candidates: session.candidates,
       });
       if (state.status !== "offered") return state;
+      const currentSession = verifyAfterRead
+        ? await options.getSession()
+        : session;
       return {
         ...state,
         snapshot,
+        snapshotAfterRead: additionsSnapshot(currentSession, options.beltItems),
       };
     } catch {
       return {
@@ -145,7 +149,13 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
           };
         }
 
-        let refreshed = await readOffer();
+        let refreshed = await readOffer(true);
+        while (
+          refreshed.status === "offered" &&
+          refreshed.snapshot !== refreshed.snapshotAfterRead
+        ) {
+          refreshed = await readOffer(true);
+        }
         let failedResult:
           Awaited<ReturnType<typeof submitUpdateBeltChoice>> | undefined;
         if (refreshed.status === "offered" && refreshed.snapshot === snapshot) {
@@ -166,7 +176,7 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
 
           // A failed write can outlive the loaded version or the session gains.
           // Keep the reviewed copy only while this session can still save it.
-          refreshed = await readOffer();
+          refreshed = await readOffer(true);
           if (
             refreshed.status === "offered" &&
             refreshed.snapshot === snapshot

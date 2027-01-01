@@ -203,6 +203,51 @@ test("session changes during the library read refresh the offer before saving", 
   );
 });
 
+test("session changes during the submit-time library read refresh before saving", async () => {
+  const f = fixture();
+  let finishRead;
+  let readStarted;
+  const submitRead = new Promise((resolve) => {
+    finishRead = resolve;
+  });
+  const started = new Promise((resolve) => {
+    readStarted = resolve;
+  });
+  const getEntry = f.library.get.bind(f.library);
+  let reads = 0;
+  f.library.get = (id) => {
+    if (++reads !== 2) return getEntry(id);
+    readStarted();
+    return submitRead;
+  };
+
+  let prompts = 0;
+  const pending = dialogFor(f, (_view, offer) => {
+    prompts++;
+    if (prompts === 1) assert.deepEqual(offer.gained, ["added"]);
+    else assert.deepEqual(offer.gained, ["added", "bee"]);
+    return promptChoice("update");
+  }).present();
+
+  await started;
+  f.session.events.push(itemEvent("load", f.b));
+  f.session.candidates.push({
+    ref: f.b,
+    item: skill("bee", "skills/bee"),
+  });
+  finishRead(await getEntry(f.original.id));
+
+  const result = await pending;
+  assert.equal(result.status, "updated");
+  assert.equal(prompts, 2);
+  const stored = readBelt((await getEntry(f.original.id)).text, "portable");
+  assert.equal(stored.ok, true);
+  assert.deepEqual(
+    stored.belt.items.map((item) => item.name),
+    ["base", "added", "bee"],
+  );
+});
+
 function assertStatusOnly(view) {
   const html = renderPage(view);
   assert.doesNotMatch(
