@@ -132,6 +132,37 @@ async function assertJoinedLimit(failure) {
 
 const limit = { ok: false, kind: "limit-reached", message: "Wait" };
 
+test("each joined caller can use a copied failure detail as a Map key", async () => {
+  const cache = createSearchCache({ file: memoryFile(), now: () => 1 });
+  const item = { page: 2 };
+  const failure = {
+    ...limit,
+    retryAt: 50,
+    item,
+    reasons: new Map([[item, "page limit"]]),
+    diagnostics: { callback() {} },
+  };
+  let calls = 0;
+  const search = () =>
+    cache.search("alpha", input, policy, async () => {
+      calls++;
+      return failure;
+    });
+  const [first, second] = await Promise.all([search(), search()]);
+  assert.equal(calls, 1);
+  for (const answer of [first, second]) {
+    assert.equal(answer.reasons.get(answer.item), "page limit");
+    assert.notEqual(answer.item, item);
+    assert.equal("diagnostics" in answer, false);
+  }
+  first.item.page++;
+  first.reasons.set(first.item, "edited");
+  assert.equal(second.item.page, 2);
+  assert.equal(second.reasons.get(second.item), "page limit");
+  assert.equal(item.page, 2);
+  assert.equal(failure.reasons.get(item), "page limit");
+});
+
 for (const field of ["kind", "message"]) {
   test(`a throwing ${field} rejects both callers but preserves the block across restart`, async () => {
     let now = 1;
@@ -334,6 +365,7 @@ test("joined failures omit shared memory and keep independent private bytes", as
 
 test("the search type preserves success fields and only guarantees the failure contract", () => {
   const caller = `
+    import type { ConnectorResult } from "./packages/connectors/src/connector-contract.ts";
     import type { SearchCache } from "./packages/core/src/search-cache.ts";
     declare const cache: SearchCache;
     declare function ask(): Promise<
@@ -351,6 +383,21 @@ test("the search type preserves success fields and only guarantees the failure c
     } else {
       const retryAt: number = answer.retryAt;
     }
+    if ("more" in answer) answer.results.join();
+
+    class Offline {
+      readonly ok = false;
+      readonly kind = "offline";
+      message = "Down";
+      results = [];
+      get dropped() { return 0; }
+    }
+    async function askConnector(): Promise<ConnectorResult> {
+      return new Offline();
+    }
+    const connector = await cache.search("alpha", { text: "q" }, policy, askConnector);
+    if (connector.ok) connector.dropped.toFixed();
+    if ("results" in connector) connector.dropped.toFixed();
 
     const askInferred = async () => ({
       ok: false, kind: "offline", message: "Down", results: [],
@@ -391,6 +438,8 @@ test("the search type preserves success fields and only guarantees the failure c
     ]),
     [
       [18048, "answer.retryAt"], // Possibly undefined on a connector failure.
+      [18046, "answer.results"], // Success keys can also appear on failures.
+      [18046, "connector.dropped"], // The failure keeps results but loses its getter.
       [18046, "inferred.toJSON"], // Failure extras have unknown values.
       [18046, "inferred.toJSON"], // A failure can also retain results.
     ],

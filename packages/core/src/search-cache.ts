@@ -39,19 +39,24 @@ type CacheMetadata = {
   fromCache?: boolean;
 };
 
-// A copied detail (even "results") can be present on a failure, but cloning
-// may omit the detail or strip methods from its value.
+// A failure can carry keys declared only on other members, even "results".
+type AnswerKeys<A> = A extends unknown ? keyof A : never;
+
+// Cloning may omit a detail or strip methods from its value.
 type FailureDetails<A> = {
-  [K in Exclude<keyof A, keyof SavedFailure | keyof CacheMetadata>]?: unknown;
+  [
+    K in Exclude<AnswerKeys<A>, keyof SavedFailure | keyof CacheMetadata>
+  ]?: unknown;
 };
 
 // A connector deadline can be unreadable even when declared as required.
 type CopiedFailure<A> = A extends SavedFailure
-  ? SavedFailure & Pick<A, "kind" | "message"> & FailureDetails<A>
+  ? SavedFailure & Pick<A, "kind" | "message">
   : never;
 
 // Split a widened boolean before making failure details optional.
-type CopiedAnswer<A> = (A & { ok: true }) | CopiedFailure<A & { ok: false }>;
+type CopiedAnswer<A> =
+  (A & { ok: true }) | (CopiedFailure<A & { ok: false }> & FailureDetails<A>);
 
 export type CachedAnswer<A> = (CopiedAnswer<A> | LimitReached) & CacheMetadata;
 
@@ -147,14 +152,13 @@ function isDataOnly(value: unknown, seen = new Set<object>()): boolean {
   });
 }
 
-function copyFailureDetail(value: unknown): unknown {
+function checkFailureDetail(value: unknown): void {
   const copy = structuredClone(value);
   if (typeof copy === "object" && copy !== null) {
     // structuredClone retains shared bytes. V8's base serializer rejects shared
     // buffers even behind nested views.
     new Serializer().writeValue(copy);
   }
-  return copy;
 }
 
 function readRetryAt(answer: SavedFailure): number | undefined {
@@ -195,15 +199,18 @@ function copyFailure(
     try {
       const field = Object.getOwnPropertyDescriptor(answer, key);
       if (!field || !("value" in field) || !isDataOnly(field.value)) continue;
+      checkFailureDetail(field.value);
       Object.defineProperty(failure, key, {
         enumerable: true,
-        value: copyFailureDetail(field.value),
+        value: field.value,
       });
     } catch {
       // An unreadable or uncloneable detail must not hide the source failure.
     }
   }
-  return failure;
+  // Clone the accepted values together so references across fields, such as
+  // a detail used as a Map key, survive in each caller's copy.
+  return structuredClone(failure);
 }
 
 function parseState(text: string | undefined): State {
