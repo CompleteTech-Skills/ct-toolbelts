@@ -9,6 +9,7 @@ import {
   unlink,
 } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { retryWindowsFileOperation } from "./lock-file.ts";
 
 export type SettingsFiles = {
   read(path: string): Promise<string | null>;
@@ -118,7 +119,21 @@ async function refuseSymlink(path: string): Promise<void> {
   }
 }
 
-export function nodeSettingsFiles(): SettingsFiles {
+export function nodeSettingsFiles(
+  lockOptions: {
+    makeLockDirectory?: (path: string) => Promise<void>;
+    removeLockDirectory?: (path: string) => Promise<void>;
+    platform?: NodeJS.Platform;
+    delay?: (ms: number) => Promise<void>;
+    delayMs?: number;
+    maxTransientAttempts?: number;
+  } = {},
+): SettingsFiles {
+  const makeLockDirectory =
+    lockOptions.makeLockDirectory ?? ((path) => mkdir(path));
+  const removeLockDirectory = lockOptions.removeLockDirectory ?? rmdir;
+  const retryLockOperation = <T>(operation: () => Promise<T>) =>
+    retryWindowsFileOperation(operation, lockOptions);
   return {
     async read(rawPath) {
       const path = requireAbsolutePath(rawPath);
@@ -173,18 +188,34 @@ export function nodeSettingsFiles(): SettingsFiles {
         await mkdir(dirname(path), { recursive: true });
         const lock = `${path}.lock`;
         try {
-          await mkdir(lock);
+          await retryLockOperation(() => makeLockDirectory(lock));
         } catch (error) {
           if (isErrno(error, "EEXIST")) {
             throw new SettingsFileError(`Settings file is locked: ${path}`);
           }
           throw error;
         }
+        let result: unknown;
+        let actionError: unknown;
+        let actionFailed = false;
         try {
-          return await action();
-        } finally {
-          await rmdir(lock).catch(() => undefined);
+          result = await action();
+        } catch (error) {
+          actionFailed = true;
+          actionError = error;
         }
+
+        let cleanupError: unknown;
+        let cleanupFailed = false;
+        try {
+          await retryLockOperation(() => removeLockDirectory(lock));
+        } catch (error) {
+          cleanupFailed = true;
+          cleanupError = error;
+        }
+        if (actionFailed) throw actionError;
+        if (cleanupFailed) throw cleanupError;
+        return result as Awaited<ReturnType<typeof action>>;
       } finally {
         if (localLocks.get(path) === current) localLocks.delete(path);
         release();
