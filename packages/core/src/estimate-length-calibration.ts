@@ -44,33 +44,53 @@ function compareSources(left: string, right: string): number {
   return 0;
 }
 
-function makeIntervals(cutPoints: readonly number[]): EstimateLengthInterval[] {
+function validateAndBuildIntervals(cutPoints: readonly number[]): {
+  cutPoints: number[];
+  intervals: EstimateLengthInterval[];
+} {
   if (!Array.isArray(cutPoints)) {
     throw new TypeError("Cut points must be an array");
   }
 
-  let previous = 0;
-  for (const cutPoint of cutPoints) {
+  const validatedCutPoints: number[] = [];
+  const intervals: EstimateLengthInterval[] = [];
+  let startInclusive = 0;
+
+  for (let i = 0; i < cutPoints.length; i += 1) {
+    const cutPoint = cutPoints[i];
     if (
       typeof cutPoint !== "number" ||
       !Number.isSafeInteger(cutPoint) ||
-      cutPoint <= previous
+      cutPoint <= startInclusive
     ) {
       throw new RangeError(
         "Cut points must be strictly increasing positive safe integers",
       );
     }
-    previous = cutPoint;
+    validatedCutPoints.push(cutPoint);
+    intervals.push({ startInclusive, endExclusive: cutPoint });
+    startInclusive = cutPoint;
   }
 
-  const intervals: EstimateLengthInterval[] = [];
-  let startInclusive = 0;
-  for (const endExclusive of cutPoints) {
-    intervals.push({ startInclusive, endExclusive });
-    startInclusive = endExclusive;
-  }
   intervals.push({ startInclusive, endExclusive: null });
-  return intervals;
+  return { cutPoints: validatedCutPoints, intervals };
+}
+
+function findIntervalIndex(
+  cutPoints: readonly number[],
+  estimatedTokens: number,
+): number {
+  let low = 0;
+  let high = cutPoints.length;
+  while (low < high) {
+    const mid = low + Math.floor((high - low) / 2);
+    if (estimatedTokens >= cutPoints[mid]) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  return low;
 }
 
 /**
@@ -82,7 +102,8 @@ export function reportEstimateLengthCalibration(
   observations: readonly ItemSizeObservation[],
   cutPoints: readonly number[],
 ): EstimateLengthCalibrationReport {
-  const intervals = makeIntervals(cutPoints);
+  const { cutPoints: validatedCutPoints, intervals } =
+    validateAndBuildIntervals(cutPoints);
   const comparison = compareItemEstimates(observations);
   const sourceGroups = new Map<
     string,
@@ -106,13 +127,10 @@ export function reportEstimateLengthCalibration(
       sourceGroups.set(item.source, groups);
     }
 
-    let intervalIndex = 0;
-    while (
-      intervalIndex < cutPoints.length &&
-      item.estimatedTokens >= cutPoints[intervalIndex]
-    ) {
-      intervalIndex += 1;
-    }
+    const intervalIndex = findIntervalIndex(
+      validatedCutPoints,
+      item.estimatedTokens,
+    );
     const group = groups[intervalIndex];
 
     if (item.status === "unknown") {
@@ -159,7 +177,7 @@ export function reportEstimateLengthCalibration(
     }));
 
   return {
-    cutPoints: [...cutPoints],
+    cutPoints: validatedCutPoints,
     intervals,
     sources,
   };
