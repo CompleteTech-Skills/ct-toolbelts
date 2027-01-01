@@ -1,4 +1,8 @@
-import { calculateLoadScore, type LoadScoreInput } from "./load-score.ts";
+import {
+  calculateLoadScore,
+  exactLoadScoreRaw,
+  type LoadScoreInput,
+} from "./load-score.ts";
 import { calculateMinimumReleaseCount } from "./score-minimum-release-count.ts";
 
 export type RemovalSubstitute = {
@@ -34,6 +38,28 @@ export type RemovalSubstitutesResult =
 
 type DecimalFraction = { num: bigint; den: bigint };
 
+function addFractions(a: DecimalFraction, b: DecimalFraction): DecimalFraction {
+  return { num: a.num * b.den + b.num * a.den, den: a.den * b.den };
+}
+
+function multiplyFractions(
+  a: DecimalFraction,
+  b: DecimalFraction,
+): DecimalFraction {
+  return { num: a.num * b.num, den: a.den * b.den };
+}
+
+function subtractFractions(
+  a: DecimalFraction,
+  b: DecimalFraction,
+): DecimalFraction {
+  return { num: a.num * b.den - b.num * a.den, den: a.den * b.den };
+}
+
+function displayTenths(score: DecimalFraction): bigint {
+  return (20n * score.num + score.den) / (2n * score.den);
+}
+
 // Interpret a finite non-negative number using its decimal string, including exponents.
 function decimalFraction(value: number): DecimalFraction {
   const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
@@ -54,24 +80,33 @@ function isDisplayBelowBoundary(
   return tenths * boundary.den < boundary.num * 10n;
 }
 
-function scoreWithRemoved(
-  input: LoadScoreInput,
-  removed: ReadonlySet<number>,
-): string {
-  return calculateLoadScore({
-    ...input,
-    items: input.items.map((item, itemIndex) =>
-      removed.has(itemIndex) ? { ...item, loaded: false } : item,
-    ),
-  }).display;
-}
-
-function isBelowBoundary(
-  input: LoadScoreInput,
-  boundary: DecimalFraction,
-  removed: ReadonlySet<number>,
-): boolean {
-  return isDisplayBelowBoundary(scoreWithRemoved(input, removed), boundary);
+function capacityFraction(input: LoadScoreInput): DecimalFraction | null {
+  if (input.freeContext !== undefined) {
+    let residentTokens = decimalFraction(0);
+    for (const item of input.items) {
+      if (
+        item.resident &&
+        (item.inContext !== false || item.residentTokens !== undefined) &&
+        (item.loaded || item.resident || item.inContext) &&
+        !(item.kind === "tool" && item.definitionInContext === false)
+      ) {
+        residentTokens = addFractions(
+          residentTokens,
+          decimalFraction(item.residentTokens ?? item.tokens),
+        );
+      }
+    }
+    if (input.residentTokens !== undefined) {
+      residentTokens = addFractions(
+        residentTokens,
+        decimalFraction(input.residentTokens),
+      );
+    }
+    return addFractions(decimalFraction(input.freeContext), residentTokens);
+  }
+  return input.totalContext === undefined
+    ? null
+    : decimalFraction(input.totalContext);
 }
 
 function filterEligible(
@@ -204,7 +239,13 @@ export function calculateRemovalSubstitutes(
     );
   }
 
-  const projectedScore = scoreWithRemoved(input, removedSet);
+  const projectedInput = {
+    ...input,
+    items: input.items.map((item, itemIndex) =>
+      removedSet.has(itemIndex) ? { ...item, loaded: false } : item,
+    ),
+  };
+  const projectedScore = calculateLoadScore(projectedInput).display;
   if (!isDisplayBelowBoundary(projectedScore, boundary)) {
     throw new RangeError(
       "removedItemIndexes does not put the displayed score strictly below displayedBoundary",
@@ -217,6 +258,15 @@ export function calculateRemovalSubstitutes(
     .sort((a, b) => input.items[b].tokens - input.items[a].tokens || a - b);
 
   const cachedReplacementsByTokens = new Map<number, number[]>();
+  const baseRawScore = exactLoadScoreRaw(projectedInput);
+  const capacity = capacityFraction(input);
+  if (baseRawScore === null || capacity === null || capacity.num === 0n) {
+    throw new RangeError("a possible removal plan requires a known score");
+  }
+  const baseFraction = {
+    num: baseRawScore.numerator,
+    den: baseRawScore.denominator,
+  };
 
   const substitutes: RemovalSubstitute[] = removedItemIndexes.map(
     (removedIndex) => {
@@ -230,18 +280,30 @@ export function calculateRemovalSubstitutes(
         return { removedIndex, replacementIndexes: cached.slice() };
       }
 
-      // Replacing removedIndex with keptByTokensDesc[j] leaves a remaining
-      // token total that is non-decreasing with j (so the displayed score is
-      // non-decreasing with j). Binary search for the first j that no longer
-      // stays strictly below displayedBoundary.
+      // Each swap changes only the two exchanged token contributions. Reuse
+      // the exact remainder score and adjust it by that token delta.
+      const removedTokensFraction = decimalFraction(removedTokens);
+      const multiplierFraction = decimalFraction(input.multiplier ?? 5);
+      const deltaScale = {
+        num: 50n * multiplierFraction.num * capacity.den,
+        den: multiplierFraction.den * capacity.num,
+      };
       let lo = 0;
       let hi = keptByTokensDesc.length;
       while (lo < hi) {
         const mid = Math.floor((lo + hi) / 2);
-        const swapped = new Set(removedSet);
-        swapped.delete(removedIndex);
-        swapped.add(keptByTokensDesc[mid]);
-        if (isBelowBoundary(input, boundary, swapped)) {
+        const candidateTokensFraction = decimalFraction(
+          input.items[keptByTokensDesc[mid]].tokens,
+        );
+        const tokenDelta = subtractFractions(
+          candidateTokensFraction,
+          removedTokensFraction,
+        );
+        const scoreDelta = multiplyFractions(deltaScale, tokenDelta);
+        const swappedTenths = displayTenths(
+          addFractions(baseFraction, scoreDelta),
+        );
+        if (swappedTenths * boundary.den < boundary.num * 10n) {
           lo = mid + 1;
         } else {
           hi = mid;
