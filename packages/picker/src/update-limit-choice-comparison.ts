@@ -41,6 +41,7 @@ export type UpdateLimitChoiceComparison = {
     readonly available: boolean;
     readonly name: string;
     readonly version: "1.0.0";
+    readonly problem: string | null;
     readonly nameProblem: "invalid-name" | "name-conflict" | null;
     readonly origins: UpdateOfferOriginTrace;
     readonly previewText: string | null;
@@ -80,6 +81,11 @@ export function compareUpdateLimitChoices(options: {
         (options.existingNames ?? []).includes(proposedName)
       ? "name-conflict"
       : null;
+  const saveAsNewProblem = sharedBlocked
+    ? `shared-format-limit:${limits.exceeded.join(",")}`
+    : forkTooLarge
+      ? "shared-format-limit:belt-bytes"
+      : null;
   const updateDestination = updateProblem === null ? updateCandidate : null;
   const forkDestination =
     nameProblem === null && !sharedBlocked && !forkTooLarge
@@ -108,6 +114,7 @@ export function compareUpdateLimitChoices(options: {
       available: forkDestination !== null,
       name: proposedName,
       version: "1.0.0",
+      problem: saveAsNewProblem,
       nameProblem,
       origins: traceUpdateOfferOrigins(offer, candidates, {
         mode: "save-as-new",

@@ -114,6 +114,58 @@ test("shared byte limit blocks oversized update and fork previews", () => {
   assert.equal(result.saveAsNew.available, false);
 });
 
+test("fork-only byte limit reports a save-as-new problem", () => {
+  const original = belt([skill(0)]);
+  const name = "f".repeat(64);
+  const added = Array.from({ length: 23 }, (_, serverIndex) => ({
+    kind: "tool",
+    server: `server-${serverIndex}`,
+    package: `npm:@example/server-${serverIndex}@1.0.0`,
+    tools: Array.from({ length: 50 }, (_, toolIndex) => ({
+      name: `tool-${String(toolIndex).padStart(3, "0")}-${"x".repeat(119)}`,
+      fingerprint: FP("a"),
+    })),
+  }));
+  const entry = entryFor(original);
+  let offer = offerBeltUpdate(entry, original, added);
+  assert.ok(offer);
+  const initialUpdateText = beltUpdateDestination(offer, original).text;
+  const initialBytes = new TextEncoder().encode(initialUpdateText).byteLength;
+  const reduction = initialBytes - (256 * 1024 - 25);
+  assert.ok(reduction > 0 && reduction <= 20 * 119);
+  for (let index = 0; index < 20; index++) {
+    const currentReduction = Math.min(
+      119,
+      Math.max(0, reduction - index * 119),
+    );
+    const toolIndex = 30 + index;
+    added.at(-1).tools[toolIndex].name =
+      `tool-${String(toolIndex).padStart(3, "0")}-${"x".repeat(119 - currentReduction)}`;
+  }
+  offer = offerBeltUpdate(entry, original, added);
+  assert.ok(offer);
+  const updateText = beltUpdateDestination(offer, original).text;
+  const forkText = beltUpdateDestination(offer, original, name).text;
+  const updateBytes = new TextEncoder().encode(updateText).byteLength;
+  const forkBytes = new TextEncoder().encode(forkText).byteLength;
+  assert.ok(updateBytes <= 256 * 1024 && forkBytes > 256 * 1024);
+  const found = { offer, updateText, forkText };
+  assert.equal(readBelt(found.updateText, "portable").ok, true);
+  assert.equal(readBelt(found.forkText, "portable").ok, false);
+  const result = compareUpdateLimitChoices({
+    belt: original,
+    offer: found.offer,
+    candidates: [],
+    proposedName: name,
+  });
+
+  assert.equal(result.update.available, true);
+  assert.equal(result.saveAsNew.available, false);
+  assert.equal(result.saveAsNew.problem, "shared-format-limit:belt-bytes");
+  assert.equal(result.saveAsNew.nameProblem, null);
+  assert.deepEqual(result.shared.exceededLimits, []);
+});
+
 test("valid fork previews the same gains and leaves the original record intact", () => {
   const original = belt([skill(0)]);
   const before = entryFor(original);
