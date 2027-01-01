@@ -143,13 +143,29 @@ export function createCoalescedSnapshotReader(
         folder: identity.folder,
         commit: identity.commit,
       };
-      const read = (async () => cloneSnapshot(await readSnapshot(request)))();
+      let resolveRead!: (snapshot: SkillFolderSnapshot) => void;
+      let rejectRead!: (error: unknown) => void;
+      const read = new Promise<SkillFolderSnapshot>((resolve, reject) => {
+        resolveRead = resolve;
+        rejectRead = reject;
+      });
       pending = read.finally(() => {
         if (inFlight.get(key) === pending) {
           inFlight.delete(key);
         }
       });
       inFlight.set(key, pending);
+
+      // Publish the pending promise before entering injected code. A reader
+      // may synchronously request this same pin while it starts the read.
+      let result: Promise<SkillFolderSnapshot>;
+      try {
+        result = Promise.resolve(readSnapshot(request));
+      } catch (error) {
+        rejectRead(error);
+        result = Promise.reject(error);
+      }
+      void result.then(cloneSnapshot).then(resolveRead, rejectRead);
     }
     if (!signal) return pending.then(cloneSnapshot);
 

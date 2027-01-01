@@ -106,14 +106,17 @@ export function calculateScoreRoundingResiduals(
     };
   }
 
+  const capacity = exactCapacity(input);
+  const multiplier = input.multiplier ?? 5;
+  const residentCount = input.residentCount ?? 0;
   const roundedRows = breakdown.rows.reduce(
     (sum, row) =>
       sum +
       rowTenths(
-        row.position === null ? (input.residentCount ?? 0) : 1,
+        row.position === null ? residentCount : 1,
         row.tokens,
-        input.multiplier ?? 5,
-        exactCapacity(input),
+        multiplier,
+        capacity,
       ),
     0n,
   );
