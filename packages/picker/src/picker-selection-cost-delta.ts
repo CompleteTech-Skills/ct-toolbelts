@@ -6,12 +6,23 @@ import { confirmationInstruction } from "./warning-confirmation-instructions.ts"
 export type PickerSelectionCostDeltaInput = {
   readonly current: ScorePreviewResult;
   readonly projected: ScorePreviewResult;
+  readonly sectionLabel?: string;
+  readonly currentLabel?: string;
+  readonly projectedLabel?: string;
 };
 
-function scoreLine(
-  which: "Current" | "Projected",
-  warning: ScoreWarning,
-): ViewElement {
+function confirmLabel(confirm: ScoreWarning["confirm"]): string {
+  switch (confirm) {
+    case "click":
+      return "click confirmation required";
+    case "waiting":
+      return "waiting for a person to confirm";
+    case "none":
+      return "no confirmation required";
+  }
+}
+
+function scoreLine(which: string, warning: ScoreWarning): ViewElement {
   const value =
     warning.level === null
       ? warning.score
@@ -28,16 +39,28 @@ function scoreLine(
 export function pickerSelectionCostDelta({
   current,
   projected,
+  sectionLabel = "Selection load score",
+  currentLabel = "Current",
+  projectedLabel = "Projected",
 }: PickerSelectionCostDeltaInput): ViewElement {
   const before = describeScore(current.score, current);
   const after = describeScore(projected.score, projected);
   const instruction = confirmationInstruction(after);
+  const confirmationChange =
+    before.confirm !== after.confirm
+      ? el(
+          "p",
+          {},
+          `Confirmation changed from ${confirmLabel(before.confirm)} to ${confirmLabel(after.confirm)}.`,
+        )
+      : null;
   return el(
     "section",
-    { "aria-label": "Selection load score" },
-    scoreLine("Current", before),
-    scoreLine("Projected", after),
+    { "aria-label": sectionLabel },
+    scoreLine(currentLabel, before),
+    scoreLine(projectedLabel, after),
     ...(after.message === null ? [] : [el("p", {}, after.message)]),
+    ...(confirmationChange === null ? [] : [confirmationChange]),
     ...(instruction === null ? [] : [el("p", {}, instruction)]),
   );
 }
