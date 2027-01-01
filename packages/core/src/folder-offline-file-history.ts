@@ -52,22 +52,38 @@ function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
 export async function compareOfflineSkillFileHistory(
   options: CompareOfflineSkillFileHistoryOptions,
 ): Promise<OfflineSkillFileHistory[]> {
+  const cacheRoot = options.cacheRoot;
+  const paths = [...options.paths];
+  const identities: SkillFolderIdentity[] = options.identities.map(
+    (identity) => ({
+      repository: identity.repository,
+      folder: identity.folder,
+      commit: identity.commit,
+    }),
+  );
+  const readSnapshotOnMiss = options.readSnapshotOnMiss;
+
   const copied = await copyOfflineSkillFolderFiles({
-    requests: options.identities.map((identity) => ({
-      ...identity,
-      files: options.paths,
+    requests: identities.map((identity) => ({
+      repository: identity.repository,
+      folder: identity.folder,
+      commit: identity.commit,
+      files: [...paths],
     })),
-    cacheRoot: options.cacheRoot,
-    readSnapshotOnMiss: options.readSnapshotOnMiss,
+    cacheRoot,
+    readSnapshotOnMiss,
   });
   return Promise.all(
-    options.paths.map(async (path, fileIndex) => {
-      const observations = options.identities.map((identity, position) => {
-        const result =
-          copied.results[position * options.paths.length + fileIndex]!;
+    paths.map(async (path, fileIndex) => {
+      const observations = identities.map((identity, position) => {
+        const result = copied.results[position * paths.length + fileIndex]!;
         return {
           position: position + 1,
-          identity: { ...identity },
+          identity: {
+            repository: identity.repository,
+            folder: identity.folder,
+            commit: identity.commit,
+          },
           status: result.status,
           ...(result.status === "read" ? { bytes: result.bytes } : {}),
         } as OfflineSkillFileObservation;
@@ -106,9 +122,17 @@ export async function compareOfflineSkillFileHistory(
         const before = previousRead;
         const byteChanged = !sameBytes(before.bytes!, after.bytes!);
         const diff = await compareCachedSkillFolderRevisions({
-          from: before.identity,
-          to: after.identity,
-          cacheRoot: options.cacheRoot,
+          from: {
+            repository: before.identity.repository,
+            folder: before.identity.folder,
+            commit: before.identity.commit,
+          },
+          to: {
+            repository: after.identity.repository,
+            folder: after.identity.folder,
+            commit: after.identity.commit,
+          },
+          cacheRoot,
         });
         if (!diff.complete)
           throw new Error("Read observations must have complete cached pins");
