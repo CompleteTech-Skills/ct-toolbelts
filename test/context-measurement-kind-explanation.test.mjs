@@ -152,3 +152,43 @@ test("missing next free-space reading stays unknown and rendering does not resco
   assert.match(html, /conversation growth alone/i);
   assert.doesNotMatch(html, /<form\b|<button\b|<input\b/i);
 });
+
+test("missing earlier free-space reading leaves changes unknown instead of showing zero", () => {
+  const initial = startContext({
+    report: { totalWindow: 50_000, freeSpace: null },
+    userSetting: null,
+  });
+  const state = changeContext(
+    initial,
+    { type: "load", items: [{ id: "skill-a", kind: "skill", tokens: 900 }] },
+    {
+      phase: "start",
+      report: { totalWindow: 50_000, freeSpace: null },
+      userSetting: null,
+    },
+  );
+  const drift = explainContextRemeasurementDrift({
+    previous: null,
+    next: { freeSpace: 30_000, totalWindow: null },
+    currentVisibleItems: [{ id: "skill-a", tokens: 900 }],
+  });
+  const explanation = explainContextMeasurementKinds(state, drift);
+  const html = renderNodes(
+    contextMeasurementKindExplanationView(state, drift).body,
+  );
+
+  assert.equal(explanation.changes, null);
+  assert.equal(explanation.netOccupancyChange, null);
+  assert.equal(explanation.drift.status, "missing-prior-measurement");
+  assert.match(
+    explanation.text,
+    /Changes since the last free-space reading are unknown/,
+  );
+  assert.match(html, /No earlier free-space reading is available/);
+  assert.doesNotMatch(
+    html,
+    /Skill additions: 0 tokens|Tool additions: 0 tokens/,
+  );
+  assert.doesNotMatch(html, /Next free-space reading unavailable/);
+  assert.doesNotMatch(html, /Skill additions \/ expansions \/ releases/);
+});

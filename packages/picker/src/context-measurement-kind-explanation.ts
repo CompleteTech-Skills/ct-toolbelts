@@ -17,7 +17,7 @@ export type ContextMeasurementKindExplanation = {
     readonly additions: ContextCapacityKindTotals;
     readonly expansions: ContextCapacityKindTotals;
     readonly released: ContextCapacityKindTotals;
-  };
+  } | null;
   readonly netOccupancyChange: number | null;
   readonly drift: ContextRemeasurementDrift;
   readonly text: string;
@@ -49,29 +49,35 @@ export function explainContextMeasurementKinds(
 ): ContextMeasurementKindExplanation {
   const ledger = breakdownContextCapacity(state);
   const since = ledger.sinceMeasurement;
-  const changes = since ?? {
-    additions: { skill: 0, tool: 0 },
-    expansions: { skill: 0, tool: 0 },
-    released: { skill: 0, tool: 0 },
-  };
   const netOccupancyChange =
     since === null
       ? null
-      : total(changes.additions) +
-        total(changes.expansions) -
-        total(changes.released);
+      : total(since.additions) +
+        total(since.expansions) -
+        total(since.released);
   const estimated = drift.estimated;
   const lines = [
     `Current capacity denominator: ${ledger.availableTokens === null ? "unknown" : `${ledger.availableTokens.toLocaleString("en-US")} tokens`}.`,
-    changesText("additions", "skill", changes.additions.skill, estimated),
-    changesText("additions", "tool", changes.additions.tool, estimated),
-    changesText("expansions", "skill", changes.expansions.skill, estimated),
-    changesText("expansions", "tool", changes.expansions.tool, estimated),
-    changesText("releases", "skill", -changes.released.skill, estimated),
-    changesText("releases", "tool", -changes.released.tool, estimated),
   ];
 
-  if (drift.status !== "measured") {
+  if (since === null) {
+    lines.push("Changes since the last free-space reading are unknown.");
+  } else {
+    lines.push(
+      changesText("additions", "skill", since.additions.skill, estimated),
+      changesText("additions", "tool", since.additions.tool, estimated),
+      changesText("expansions", "skill", since.expansions.skill, estimated),
+      changesText("expansions", "tool", since.expansions.tool, estimated),
+      changesText("releases", "skill", -since.released.skill, estimated),
+      changesText("releases", "tool", -since.released.tool, estimated),
+    );
+  }
+
+  if (drift.status === "missing-prior-measurement") {
+    lines.push(
+      "No earlier free-space reading is available; no drift breakdown is inferred. Conversation growth alone does not change the measured resident contribution.",
+    );
+  } else if (drift.status === "missing-next-measurement") {
     lines.push(
       "Next free-space reading unavailable; no drift breakdown is inferred. Conversation growth alone does not change the measured resident contribution.",
     );
@@ -93,11 +99,14 @@ export function explainContextMeasurementKinds(
       residentTokens: ledger.current.residentTokens,
       byKind: { ...ledger.current.byKind },
     },
-    changes: {
-      additions: { ...changes.additions },
-      expansions: { ...changes.expansions },
-      released: { ...changes.released },
-    },
+    changes:
+      since === null
+        ? null
+        : {
+            additions: { ...since.additions },
+            expansions: { ...since.expansions },
+            released: { ...since.released },
+          },
     netOccupancyChange,
     drift,
     text: lines.join(" "),
@@ -110,19 +119,18 @@ export function contextMeasurementKindExplanationView(
   drift: ContextRemeasurementDrift,
 ): PickerView {
   const explanation = explainContextMeasurementKinds(state, drift);
-  const body: ViewNode[] = [
-    el("p", {}, explanation.text),
+  const details: ViewNode[] = [
+    el("dt", {}, "Capacity denominator"),
     el(
-      "dl",
+      "dd",
       {},
-      el("dt", {}, "Capacity denominator"),
-      el(
-        "dd",
-        {},
-        explanation.capacityTokens === null
-          ? "Unknown"
-          : `${explanation.capacityTokens.toLocaleString("en-US")} tokens`,
-      ),
+      explanation.capacityTokens === null
+        ? "Unknown"
+        : `${explanation.capacityTokens.toLocaleString("en-US")} tokens`,
+    ),
+  ];
+  if (explanation.changes !== null) {
+    details.push(
       el("dt", {}, "Skill additions / expansions / releases"),
       el(
         "dd",
@@ -135,7 +143,11 @@ export function contextMeasurementKindExplanationView(
         {},
         `${explanation.changes.additions.tool.toLocaleString("en-US")} / ${explanation.changes.expansions.tool.toLocaleString("en-US")} / ${explanation.changes.released.tool.toLocaleString("en-US")} tokens`,
       ),
-    ),
+    );
+  }
+  const body: ViewNode[] = [
+    el("p", {}, explanation.text),
+    el("dl", {}, ...details),
   ];
   return { title: "Context measurement breakdown", body, announcement: null };
 }
