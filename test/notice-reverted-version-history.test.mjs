@@ -205,6 +205,21 @@ test("equal short prefixes do not trigger false returns for skills or tools", ()
   assert.match(toolResult.entries[1].historyNote, new RegExp(fp3));
 });
 
+test("raw skill notices without an operation keep different names isolated", () => {
+  const revA = commit("a");
+  const revB = commit("b");
+  const alpha = skillNotice("alpha", revA, revB);
+  const beta = skillNotice("beta", revB, revA);
+
+  const result = analyzeRevertedVersionHistory([alpha, beta]);
+
+  assert.deepEqual(
+    result.entries.map((entry) => entry.status),
+    ["initial", "initial"],
+  );
+  assert.equal(result.returnedCount, 0);
+});
+
 test("unrelated siblings with different folders, servers, or kinds stay isolated", () => {
   const revA = commit("a");
   const revB = commit("b");

@@ -135,6 +135,7 @@ function exactItemKey(entry: NormalizedEntry): string {
       entry.repository,
       entry.folder,
       entry.operation,
+      entry.operation === null ? safeText(notice.name) : null,
     ]);
   }
   return JSON.stringify([
