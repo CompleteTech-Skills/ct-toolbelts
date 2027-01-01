@@ -2,6 +2,7 @@
 
 import type {
   ApprovalDecision,
+  ApprovalEvidence,
   ApprovalFacts,
   ApprovalOutcome,
 } from "./approval-decisions.ts";
@@ -69,18 +70,143 @@ export interface ApprovalWitnessVersionDisclosure {
 const emptyVersions: readonly string[] = Object.freeze([]);
 
 function buildBaseFacts(facts: ApprovalEvidenceReviewFacts): ApprovalFacts {
+  const operation = facts.operation;
+  const scope = facts.scope;
+  const scopeId = facts.scopeId;
+  const setting = facts.setting;
+  const itemId = facts.itemId;
+  const currentVersion = facts.currentVersion;
+  const isNewItem = facts.isNewItem;
+  const scan = facts.scan;
+  return Object.freeze({
+    operation,
+    scope,
+    scopeId,
+    setting,
+    ...(itemId !== undefined ? { itemId } : {}),
+    ...(currentVersion !== undefined ? { currentVersion } : {}),
+    ...(isNewItem !== undefined ? { isNewItem } : {}),
+    ...(scan !== undefined ? { scan } : {}),
+  }) as ApprovalFacts;
+}
+
+interface SnapshotMemo {
+  readonly records: WeakMap<object, ApprovalEvidence>;
+  readonly operations: WeakMap<object, unknown>;
+  readonly observedVersions: WeakMap<object, unknown>;
+  readonly observations: WeakMap<object, unknown>;
+}
+
+function createSnapshotMemo(): SnapshotMemo {
   return {
-    operation: facts.operation,
-    scope: facts.scope,
-    scopeId: facts.scopeId,
-    setting: facts.setting,
-    ...(facts.itemId !== undefined ? { itemId: facts.itemId } : {}),
-    ...(facts.currentVersion !== undefined
-      ? { currentVersion: facts.currentVersion }
+    records: new WeakMap(),
+    operations: new WeakMap(),
+    observedVersions: new WeakMap(),
+    observations: new WeakMap(),
+  };
+}
+
+function snapshotOperations(value: unknown, memo: SnapshotMemo): unknown {
+  if (!Array.isArray(value)) {
+    return value;
+  }
+  if (memo.operations.has(value)) {
+    return memo.operations.get(value);
+  }
+  const length = value.length;
+  const copy = new Array(length);
+  for (let index = 0; index < length; index += 1) {
+    if (Object.hasOwn(value, index)) {
+      copy[index] = value[index];
+    }
+  }
+  const frozen = Object.freeze(copy);
+  memo.operations.set(value, frozen);
+  return frozen;
+}
+
+function snapshotObservedVersions(value: unknown, memo: SnapshotMemo): unknown {
+  if (!Array.isArray(value)) {
+    return value;
+  }
+  if (memo.observedVersions.has(value)) {
+    return memo.observedVersions.get(value);
+  }
+  const length = value.length;
+  const copy = new Array(length);
+  for (let index = 0; index < length; index += 1) {
+    if (Object.hasOwn(value, index)) {
+      const entry = value[index];
+      if (entry !== null && typeof entry === "object") {
+        if (memo.observations.has(entry)) {
+          copy[index] = memo.observations.get(entry);
+        } else {
+          const observation = entry as { itemId?: unknown; version?: unknown };
+          const frozenEntry = Object.freeze({
+            itemId: observation.itemId,
+            version: observation.version,
+          });
+          memo.observations.set(entry, frozenEntry);
+          copy[index] = frozenEntry;
+        }
+      } else {
+        copy[index] = entry;
+      }
+    }
+  }
+  const frozen = Object.freeze(copy);
+  memo.observedVersions.set(value, frozen);
+  return frozen;
+}
+
+function snapshotEvidence(
+  value: unknown,
+  memo: SnapshotMemo,
+): ApprovalEvidence | undefined {
+  if (value === null || typeof value !== "object") {
+    return value as ApprovalEvidence | undefined;
+  }
+  const cached = memo.records.get(value);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const record = value as Record<string, unknown>;
+  const valid = record.valid;
+  const scope = record.scope;
+  const scopeId = record.scopeId;
+  const setting = record.setting;
+  const operations = snapshotOperations(record.operations, memo);
+  const itemId = record.itemId;
+  const approvedVersion = record.approvedVersion;
+  const observedVersions = record.observedVersions;
+  const frozen = Object.freeze({
+    valid,
+    scope,
+    scopeId,
+    setting,
+    operations,
+    ...(itemId !== undefined ? { itemId } : {}),
+    ...(approvedVersion !== undefined ? { approvedVersion } : {}),
+    ...(observedVersions !== undefined
+      ? { observedVersions: snapshotObservedVersions(observedVersions, memo) }
       : {}),
-    ...(facts.isNewItem !== undefined ? { isNewItem: facts.isNewItem } : {}),
-    ...(facts.scan !== undefined ? { scan: facts.scan } : {}),
-  } as ApprovalFacts;
+  }) as unknown as ApprovalEvidence;
+  memo.records.set(value, frozen);
+  return frozen;
+}
+
+function snapshotRecords(
+  records: readonly (ApprovalEvidence | undefined)[],
+): readonly (ApprovalEvidence | undefined)[] {
+  const memo = createSnapshotMemo();
+  const length = records.length;
+  const copy = new Array<ApprovalEvidence | undefined>(length);
+  for (let position = 0; position < length; position += 1) {
+    if (Object.hasOwn(records, position)) {
+      copy[position] = snapshotEvidence(records[position], memo);
+    }
+  }
+  return Object.freeze(copy);
 }
 
 function classifyEvidenceSource(
@@ -140,16 +266,37 @@ function uniqueInOrder<T>(values: readonly T[]): readonly T[] {
 export function discloseApprovalWitnessVersions(
   input: ApprovalMinimalEvidenceReviewInput,
 ): ApprovalWitnessVersionDisclosure {
-  const review = reviewApprovalMinimalEvidence(input);
-  const baseFacts = buildBaseFacts(input.facts);
+  if (input === null || typeof input !== "object") {
+    throw new TypeError(
+      "Review facts and an array of approval records are required.",
+    );
+  }
+  const rawFacts = input.facts;
+  const rawRecords = input.records;
+  if (
+    rawFacts === null ||
+    typeof rawFacts !== "object" ||
+    !Array.isArray(rawRecords)
+  ) {
+    throw new TypeError(
+      "Review facts and an array of approval records are required.",
+    );
+  }
+
+  const baseFacts = buildBaseFacts(rawFacts);
+  const records = snapshotRecords(rawRecords);
+  const review = reviewApprovalMinimalEvidence({
+    facts: baseFacts,
+    records,
+  });
 
   const witnesses: ApprovalWitnessVersionRecord[] = [];
   const witnessByPosition = new Map<number, ApprovalWitnessVersionRecord>();
 
   for (const evaluation of review.evaluations) {
     const position = evaluation.position;
-    const slotExists = Object.hasOwn(input.records, position);
-    const record = slotExists ? input.records[position] : undefined;
+    const slotExists = Object.hasOwn(records, position);
+    const record = slotExists ? records[position] : undefined;
     const present = record !== undefined;
 
     const coverage = slotExists
