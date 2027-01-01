@@ -46,6 +46,12 @@ export type LoadScore = {
   level: LoadScoreLevel | null;
 };
 
+export type CalculatedLoadScoreDetails = {
+  score: LoadScore;
+  itemCountContribution: number;
+  contextContribution: number | null;
+};
+
 function nonNegativeFinite(name: string, value: number): number {
   if (!Number.isFinite(value) || value < 0) {
     throw new RangeError(`${name} must be a finite non-negative number`);
@@ -219,7 +225,7 @@ function exactScoreFractions(
   tokens: Fraction,
   capacity: Fraction,
   multiplier: number,
-): { percent: Fraction; rawScore: Fraction } {
+): { percent: Fraction; contextContribution: Fraction; rawScore: Fraction } {
   const factor = decimalFraction(multiplier);
   const percent: Fraction = {
     num: 100n * tokens.num * capacity.den,
@@ -227,11 +233,16 @@ function exactScoreFractions(
   };
   // score = (count + multiplier * tokens / capacity * 100) / 2
   const scale = factor.den * tokens.den * capacity.num;
-  const rawScore: Fraction = {
-    num: BigInt(count) * scale + 100n * factor.num * tokens.num * capacity.den,
+  const contextNum = 100n * factor.num * tokens.num * capacity.den;
+  const contextContribution: Fraction = {
+    num: contextNum,
     den: 2n * scale,
   };
-  return { percent, rawScore };
+  const rawScore: Fraction = {
+    num: BigInt(count) * scale + contextNum,
+    den: 2n * scale,
+  };
+  return { percent, contextContribution, rawScore };
 }
 
 function displayFromRawScore(rawScore: Fraction): {
@@ -332,24 +343,24 @@ export function exactLoadScoreRaw(
   return { numerator, denominator };
 }
 
-export function calculateLoadScore(
+/** Compute the score and its exact count/context terms in a single evaluation. */
+export function calculateLoadScoreDetails(
   input: LoadScoreInput,
   itemCountAdjustment: -1 | 0 = 0,
-): LoadScore {
+): CalculatedLoadScoreDetails {
   const multiplier = nonNegativeFinite("multiplier", input.multiplier ?? 5);
-  if (
-    (input.residentTokens === undefined) !==
-    (input.residentCount === undefined)
-  ) {
+  const rawResidentTokens = input.residentTokens;
+  const rawResidentCount = input.residentCount;
+  if ((rawResidentTokens === undefined) !== (rawResidentCount === undefined)) {
     throw new RangeError(
       "residentTokens and residentCount must be given together",
     );
   }
   const unlistedResidentTokens =
-    input.residentTokens === undefined
+    rawResidentTokens === undefined
       ? 0
-      : nonNegativeFinite("residentTokens", input.residentTokens);
-  const unlistedResidentCount = safeResidentCount(input.residentCount ?? 0);
+      : nonNegativeFinite("residentTokens", rawResidentTokens);
+  const unlistedResidentCount = safeResidentCount(rawResidentCount ?? 0);
   if (unlistedResidentCount === 0 && unlistedResidentTokens > 0) {
     throw new RangeError(
       "residentTokens must be zero when residentCount is zero",
@@ -357,39 +368,64 @@ export function calculateLoadScore(
   }
   let itemCount = BigInt(unlistedResidentCount);
   let exactTokens: Fraction = decimalFraction(unlistedResidentTokens);
-  const residentTokens = measuredResidentTokens(input);
+  let residentTokens: Fraction = exactTokens;
 
   for (const item of input.items) {
     const tokens = nonNegativeFinite("item tokens", item.tokens);
-    if (item.inContext !== undefined || item.residentTokens !== undefined) {
-      const present = itemIsPresent(item);
+    const inContext = item.inContext;
+    const itemResidentTokens = item.residentTokens;
+    const loaded = item.loaded;
+    const resident = item.resident;
+    const kind = item.kind;
+    const definitionInContext = item.definitionInContext;
+    if (inContext !== undefined || itemResidentTokens !== undefined) {
+      const present =
+        inContext !== false &&
+        Boolean(loaded || resident || inContext) &&
+        !(kind === "tool" && definitionInContext === false);
       if (present) {
         itemCount += 1n;
         exactTokens = add(exactTokens, decimalFraction(tokens));
       }
+      if (resident && (present || itemResidentTokens !== undefined)) {
+        residentTokens = add(
+          residentTokens,
+          decimalFraction(
+            nonNegativeFinite("resident tokens", itemResidentTokens ?? tokens),
+          ),
+        );
+      }
       continue;
     }
     if (
-      (!item.loaded && !item.resident) ||
-      (item.kind === "tool" && item.definitionInContext === false)
+      (!loaded && !resident) ||
+      (kind === "tool" && definitionInContext === false)
     )
       continue;
     itemCount += 1n;
-    exactTokens = add(exactTokens, decimalFraction(tokens));
+    const tokenFraction = decimalFraction(tokens);
+    exactTokens = add(exactTokens, tokenFraction);
+    if (resident) {
+      residentTokens = add(residentTokens, tokenFraction);
+    }
   }
 
   let contextCapacity: number | null = null;
   let capacityFraction: Fraction | null = null;
-  if (input.freeContext !== undefined) {
-    const free = nonNegativeFinite("freeContext", input.freeContext);
+  const freeContext = input.freeContext;
+  if (freeContext !== undefined) {
+    const free = nonNegativeFinite("freeContext", freeContext);
     capacityFraction = add(decimalFraction(free), residentTokens);
     contextCapacity = finiteFractionToNumber(
       "contextCapacity",
       capacityFraction,
     );
-  } else if (input.totalContext !== undefined) {
-    contextCapacity = nonNegativeFinite("totalContext", input.totalContext);
-    capacityFraction = decimalFraction(contextCapacity);
+  } else {
+    const totalContext = input.totalContext;
+    if (totalContext !== undefined) {
+      contextCapacity = nonNegativeFinite("totalContext", totalContext);
+      capacityFraction = decimalFraction(contextCapacity);
+    }
   }
   const exactItemCount = validateCombinedCount(
     unlistedResidentCount,
@@ -397,26 +433,34 @@ export function calculateLoadScore(
     itemCountAdjustment,
   );
   const scoredItemCount = Number(exactItemCount);
+  const itemCountContribution = scoredItemCount / 2;
   const tokensUsed = finiteFractionToNumber("tokensUsed", exactTokens);
   if (contextCapacity === null || contextCapacity === 0 || !capacityFraction) {
     return {
-      itemCount: scoredItemCount,
-      tokensUsed,
-      contextCapacity,
-      percentUsed: null,
-      rawScore: null,
-      display: "unknown",
-      level: null,
+      score: {
+        itemCount: scoredItemCount,
+        tokensUsed,
+        contextCapacity,
+        percentUsed: null,
+        rawScore: null,
+        display: "unknown",
+        level: null,
+      },
+      itemCountContribution,
+      contextContribution: null,
     };
   }
 
-  const { percent: percentFraction, rawScore: rawScoreFraction } =
-    exactScoreFractions(
-      scoredItemCount,
-      exactTokens,
-      capacityFraction,
-      multiplier,
-    );
+  const {
+    percent: percentFraction,
+    contextContribution: contextFraction,
+    rawScore: rawScoreFraction,
+  } = exactScoreFractions(
+    scoredItemCount,
+    exactTokens,
+    capacityFraction,
+    multiplier,
+  );
   const quotient = tokensUsed / contextCapacity;
   const rawPercentUsed = quotient * 100;
   const percentUsed =
@@ -447,12 +491,23 @@ export function calculateLoadScore(
           : "good";
 
   return {
-    itemCount: scoredItemCount,
-    tokensUsed,
-    contextCapacity,
-    percentUsed,
-    rawScore,
-    display,
-    level,
+    score: {
+      itemCount: scoredItemCount,
+      tokensUsed,
+      contextCapacity,
+      percentUsed,
+      rawScore,
+      display,
+      level,
+    },
+    itemCountContribution,
+    contextContribution: fractionToNumber(contextFraction),
   };
+}
+
+export function calculateLoadScore(
+  input: LoadScoreInput,
+  itemCountAdjustment: -1 | 0 = 0,
+): LoadScore {
+  return calculateLoadScoreDetails(input, itemCountAdjustment).score;
 }
