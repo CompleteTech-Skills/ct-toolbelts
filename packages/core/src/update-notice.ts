@@ -37,6 +37,14 @@ function safeText(value: string): string {
   return value.replace(unsafeTextPattern, " ");
 }
 
+function truncateText(value: string, maxUnits: number): string {
+  const truncated = value.slice(0, maxUnits);
+  const lastCodeUnit = truncated.charCodeAt(truncated.length - 1);
+  return lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff
+    ? truncated.slice(0, -1)
+    : truncated;
+}
+
 function shortVersion(value: string, hex: string): string {
   const shortened = hex.slice(0, 12);
   return shortened === hex
@@ -73,9 +81,9 @@ export function createUpdateNotice(
 ): UpdateNotice | null {
   if (decision.outcome !== "soft-warning") return null;
 
-  const name = safeText(item.name).slice(0, 200);
+  const name = truncateText(safeText(item.name), 200);
   const server =
-    item.kind === "tool" ? safeText(item.server).slice(0, 200) : null;
+    item.kind === "tool" ? truncateText(safeText(item.server), 200) : null;
   let previousVersion: string;
   let currentVersion: string;
   let previousHex: string;
