@@ -562,7 +562,7 @@ function choiceDetails(
         el(
           "p",
           {},
-          "The copy uses the reviewed version and its stated tasks, excluding later edits.",
+          "The copy keeps the reviewed text, stated tasks and category, excluding later edits, and starts at version 1.0.0.",
         ),
       );
     }

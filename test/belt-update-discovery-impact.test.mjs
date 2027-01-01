@@ -1531,7 +1531,10 @@ test("same-version edits block replacement and the copy uses only the reviewed m
   assert.equal(saveAsNew.status, "saved");
   assert.deepEqual(saveAsNew.result.tasks, curated.tasks);
   assert.match(html, /changed.*fresh offer/i);
-  assert.match(html, /reviewed version/i);
+  assert.match(
+    html,
+    /copy keeps the reviewed text, stated tasks and category, excluding later edits, and starts at version 1\.0\.0/i,
+  );
   assert.doesNotMatch(html, /2\.10\.0/);
   const missing = await preview(offer, []);
   assert.equal(missing.update.status, "changed");
