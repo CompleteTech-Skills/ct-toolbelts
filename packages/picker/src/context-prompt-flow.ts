@@ -190,6 +190,68 @@ function readSave(values: ActionValues) {
   return { attempted, ...readContextSize({ tokens: [attempted] }) };
 }
 
+/** An edit or valid answer may supply load details along with a capacity update. */
+export function withContextUpdate(
+  request: ContextPromptRequest,
+  latest: ContextPromptRequest,
+  values?: ActionValues,
+): ContextPromptRequest {
+  const measured = withContextReport(request, latest);
+  if (values) {
+    const action = contextSizeAction(values);
+    if (
+      action !== "skip-context-size" &&
+      !(action === "save-context-size" && readSave(values).ok)
+    ) {
+      return measured;
+    }
+  }
+  return {
+    ...measured,
+    personPresent: latest.personPresent,
+    ...(latest.change === undefined
+      ? {}
+      : { change: copyChange(latest.change) }),
+    ...(latest.previousContext === undefined
+      ? {}
+      : { previousContext: copyContext(latest.previousContext) }),
+  };
+}
+
+// Match the effective change, including the defaults used by changeContext.
+function comparableChange(change: ContextChange = { type: "load", items: [] }) {
+  if (change.type === "unload") {
+    return {
+      type: change.type,
+      ids: new Set(change.ids),
+      removedIds: new Set(change.removedIds),
+    };
+  }
+  return {
+    type: change.type,
+    items: new Map(
+      change.items.map(({ id, kind, tokens, definitionInContext }) => [
+        id,
+        {
+          kind,
+          tokens,
+          present: kind !== "tool" || definitionInContext !== false,
+        },
+      ]),
+    ),
+  };
+}
+
+function sameLoad(left: ContextPromptRequest, right: ContextPromptRequest) {
+  return (
+    matchesKey(left.key, right.key) &&
+    isDeepStrictEqual(
+      comparableChange(left.change),
+      comparableChange(right.change),
+    )
+  );
+}
+
 function buildContext(
   request: ContextPromptRequest,
   userSetting: number | null,
@@ -321,23 +383,17 @@ export function createContextPromptFlow(
   function updateRequest(
     prompt: Prompt,
     latestRequest?: ContextPromptRequest,
-    scope: "report" | "request" = "request",
+    values?: ActionValues,
   ) {
     if (!latestRequest) return null;
     if (!matchesKey(prompt.request.key, latestRequest.key)) return wrongPair;
-    const next =
-      prompt.writing || scope === "report"
+    prompt.request =
+      prompt.writing || !values
         ? withContextReport(prompt.request, latestRequest)
-        : copyContextPromptRequest(latestRequest);
-    prompt.request = next;
-    // Keep each matching report as it arrives. The displayed prompt may
-    // refresh a different load before this settings read finishes.
-    if (
-      pending &&
-      matchesKey(pending.request.key, next.key) &&
-      isDeepStrictEqual(pending.request.change, next.change)
-    ) {
-      pending.request = withContextReport(pending.request, next);
+        : withContextUpdate(prompt.request, latestRequest, values);
+    // A form can forward capacity to a matching read, never its resident list.
+    if (pending && sameLoad(pending.request, prompt.request)) {
+      pending.request = withContextReport(pending.request, prompt.request);
     }
     return null;
   }
@@ -401,7 +457,7 @@ export function createContextPromptFlow(
     const { request, saved, editId } = prompt;
     function invalid(message: string) {
       // Even a rejected submission can carry a matching capacity report.
-      updateRequest(prompt, latestRequest, "report");
+      updateRequest(prompt, latestRequest);
       return buildState(prompt, message);
     }
     if (prompt.status !== "open") {
@@ -438,7 +494,7 @@ export function createContextPromptFlow(
       const size = readSave(values);
       if (!size.ok) return invalid(size.message);
     }
-    const requestProblem = updateRequest(prompt, latestRequest);
+    const requestProblem = updateRequest(prompt, latestRequest, values);
     if (requestProblem) return buildState(prompt, requestProblem);
     if (prompt.writing) return buildState(prompt, saving);
     return null;
@@ -448,8 +504,22 @@ export function createContextPromptFlow(
     dismiss,
     refresh(request) {
       const prompt = requireCurrent();
-      const problem = updateRequest(prompt, request);
-      return problem ? buildState(prompt, problem) : buildState(prompt);
+      // A refresh can belong to the next model while the prior one is still
+      // displayed. Keep the measurement and its resident snapshot together.
+      const refreshing = pending && sameLoad(pending.request, request);
+      if (pending && refreshing) {
+        pending.request = copyContextPromptRequest({
+          ...request,
+          personPresent: pending.request.personPresent,
+        });
+      }
+      if (!matchesKey(prompt.request.key, request.key)) {
+        return refreshing ? buildState(prompt) : buildState(prompt, wrongPair);
+      }
+      prompt.request = prompt.writing
+        ? withContextReport(prompt.request, request)
+        : copyContextPromptRequest(request);
+      return buildState(prompt);
     },
     validate(values, checkTokens) {
       return checkSubmission(values, "form", undefined, checkTokens);

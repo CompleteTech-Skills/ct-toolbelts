@@ -1545,3 +1545,245 @@ test("a first question stays answerable without an edit ID after a correction", 
   assert.equal(file.writes, 1);
   assert.equal(resumed.length, 1);
 });
+
+for (const method of ["Cancel", "direct dismissal", "Save", "Not sure"]) {
+  test(`preview ${method} keeps the selected load when only capacity changes`, async () => {
+    const { store } = setup();
+    await store.set(key, 32_000);
+    const preview = createContextPromptReturnToPreview(store);
+    const resumed = [];
+    await preview.suspend(loadRequest(), ["one"], (value) =>
+      resumed.push(value),
+    );
+    const edit = await preview.edit();
+    if (method === "direct dismissal") {
+      assert.equal(await preview.cancel(measuredRequest()), true);
+    } else {
+      const result = await preview.handle(
+        buttonValues(edit, method, "64000"),
+        measuredRequest(),
+      );
+      assert.equal(result.resumed, true);
+      assert.deepEqual(result.state, resumed[0].state);
+    }
+    assert.deepEqual(resumed[0].selectedItemIds, ["one"]);
+    assert.deepEqual(resumed[0].state.context.items, edit.context.items);
+    assertMeasured(resumed[0].state);
+  });
+}
+
+for (const method of ["Cancel", "direct dismissal"]) {
+  test(`${method} keeps resident and selected items in both editors`, async () => {
+    const { store, flow, file } = setup();
+    await store.set(key, 32_000);
+    const previousContext = (
+      await flow.open(loadRequest(null, "resident", 100))
+    ).context;
+    const active = { ...loadRequest(), previousContext };
+    const preview = createContextPromptReturnToPreview(store);
+    const resumed = [];
+    await preview.suspend(active, ["one"], (value) => resumed.push(value));
+    const edit = await preview.edit();
+    const standalone = await flow.edit(active);
+    const other = loadRequest(7_000, "other", 10);
+    let dismissed;
+    if (method === "Cancel") {
+      await preview.handle(buttonValues(edit, "Cancel"), other);
+      dismissed = await flow.handle(buttonValues(standalone, "Cancel"), other);
+    } else {
+      await preview.cancel(other);
+      dismissed = flow.dismiss(other);
+    }
+    for (const state of [dismissed, resumed[0].state]) {
+      assert.equal(state.cancelled, true);
+      assert.deepEqual(state.context.items, edit.context.items);
+      assert.deepEqual(
+        state.context.measurement.residentItems,
+        previousContext.items,
+      );
+      const score = calculateLoadScore(state.scoreInput);
+      assert.equal(score.itemCount, 2);
+      assert.equal(score.tokensUsed, 2_500);
+      assert.equal(score.contextCapacity, 7_100);
+    }
+    assert.equal(file.writes, 1);
+  });
+}
+
+for (const target of ["preview", "standalone"]) {
+  test(`an invalid ${target} Save refreshes the answer and draft without changing the load`, async () => {
+    const { store, flow, file } = setup();
+    await store.set(key, 32_000);
+    const resumed = [];
+    const preview =
+      target === "preview" ? createContextPromptReturnToPreview(store) : null;
+    if (preview)
+      await preview.suspend(loadRequest(), ["one"], (value) =>
+        resumed.push(value),
+      );
+    const editor = preview ?? flow;
+    const edit = await editor.edit(loadRequest());
+    await store.set(key, 48_000);
+    const updated = await store.get(key);
+    const invalid = buttonValues(edit, "Save", "999");
+    const stale = loadRequest(7_000, "other", 10);
+    const correction = preview
+      ? (await preview.handle(invalid, stale)).state
+      : await flow.handle(invalid, stale, updated);
+    assert.ok(correction.problem);
+    assert.deepEqual(correction.saved, updated);
+    assert.deepEqual(correction.view.attempted, {
+      value: "999",
+      status: "unsaved",
+    });
+    assert.deepEqual(resumed, []);
+    const result = await editor.handle(buttonValues(correction, "Cancel"));
+    const cancelled = preview ? result.state : result;
+    if (preview)
+      assert.deepEqual(resumed, [
+        { selectedItemIds: ["one"], state: cancelled },
+      ]);
+    for (const state of [correction, cancelled]) {
+      assert.deepEqual(state.context.items, edit.context.items);
+      assertMeasured(state);
+    }
+    assert.equal(file.writes, 2);
+  });
+}
+
+test("resuming during an invalid Save reread scores the suspended selection", async () => {
+  const { store } = setup();
+  await store.set(key, 32_000);
+  const preview = createContextPromptReturnToPreview(store);
+  const resumed = [];
+  await preview.suspend(loadRequest(), ["one"], (value) => resumed.push(value));
+  const edit = await preview.edit();
+  const read = Promise.withResolvers();
+  store.get = () => read.promise;
+  const pending = preview.handle(
+    buttonValues(edit, "Save", "999"),
+    loadRequest(7_000, "other", 10),
+  );
+  assert.equal(await preview.resume(), true);
+  read.resolve(edit.saved);
+  assert.equal(await pending, null);
+  assertMeasured(resumed[0].state);
+});
+
+for (const empty of [false, true]) {
+  test(`a pending edit snapshots measured residents with ${empty ? "an explicit empty load" : "no change"}`, async () => {
+    const { store, flow } = setup();
+    await store.set(key, 32_000);
+    const previousContext = (
+      await flow.open(loadRequest(null, "resident", 3_500))
+    ).context;
+    await flow.open({ ...request, phase: "start" });
+    const pending = flow.edit();
+    const latest = { ...measuredRequest(), previousContext };
+    if (empty) latest.change = { type: "load", items: [] };
+    const refreshed = flow.refresh(latest);
+    previousContext.items[0].tokens = 1;
+    assert.equal(calculateLoadScore(refreshed.scoreInput).display, "83.8");
+    const edit = await pending;
+    const cancelled = await flow.handle(buttonValues(edit, "Cancel"));
+    for (const state of [edit, cancelled]) {
+      assert.deepEqual(state.context, refreshed.context);
+      assert.deepEqual(state.scoreInput, refreshed.scoreInput);
+    }
+  });
+}
+
+test("a pending edit recognizes default tool presence but distinguishes a deferred definition", async () => {
+  const { store, flow } = setup();
+  await store.set(key, 32_000);
+  const initial = loadRequest();
+  initial.change.items[0].kind = "tool";
+  await flow.open(initial);
+  const pending = flow.edit();
+  const latest = loadRequest(7_000);
+  Object.assign(latest.change.items[0], {
+    kind: "tool",
+    definitionInContext: true,
+  });
+  assertMeasured(flow.refresh(latest));
+  latest.change.items[0].definitionInContext = false;
+  latest.report.freeSpace = 40_000;
+  flow.refresh(latest);
+  const edit = await pending;
+  assertMeasured(edit);
+  assertMeasured(await flow.handle(buttonValues(edit, "Cancel")));
+});
+
+test("refresh during a model switch updates the pending editor and leaves the displayed model alone", async () => {
+  const { store, flow } = setup();
+  await store.set(secondRequest.key, 32_000);
+  const displayed = await flow.open(request);
+  const next = { ...loadRequest(), key: secondRequest.key };
+  const pending = flow.edit(next);
+  const unchanged = flow.refresh({ ...next, report: measuredRequest().report });
+  const edit = await pending;
+  assert.deepEqual(edit.key, next.key);
+  assertMeasured(edit);
+  assertMeasured(await flow.handle(buttonValues(edit, "Cancel")));
+  assert.deepEqual(unchanged, displayed);
+});
+
+for (const method of ["edit", "Save", "Not sure"]) {
+  test(`preview ${method} cannot switch the suspended selection for the same model`, async () => {
+    const { store } = setup();
+    await store.set(key, 32_000);
+    const preview = createContextPromptReturnToPreview(store);
+    const resumed = [];
+    await preview.suspend(loadRequest(), ["one"], (value) =>
+      resumed.push(value),
+    );
+    const other = loadRequest(7_000, "other", 10);
+    if (method === "edit") {
+      await preview.edit(other);
+      await preview.cancel();
+    } else {
+      const edit = await preview.edit();
+      await preview.handle(buttonValues(edit, method, "64000"), other);
+    }
+    assert.deepEqual(resumed[0].selectedItemIds, ["one"]);
+    assert.deepEqual(
+      resumed[0].state.context.items,
+      loadRequest().change.items,
+    );
+    assertMeasured(resumed[0].state);
+  });
+}
+
+test("a capacity update when opening a suspended edit keeps its items", async () => {
+  const { store } = setup();
+  await store.set(key, 32_000);
+  const preview = createContextPromptReturnToPreview(store);
+  await preview.suspend(loadRequest(), ["one"], ({ state }) =>
+    assertMeasured(state),
+  );
+  assertMeasured(await preview.edit(measuredRequest()));
+  assert.equal(await preview.cancel(), true);
+});
+
+test("an invalid Save cannot revise costs or residents even for the same selected ID", async () => {
+  const { flow, store } = setup();
+  await store.set(key, 32_000);
+  const preview = createContextPromptReturnToPreview(store);
+  const resumed = [];
+  await preview.suspend(loadRequest(), ["one"], (value) => resumed.push(value));
+  const edit = await preview.edit();
+  const latest = loadRequest(7_000, "one", 10);
+  latest.previousContext = (
+    await flow.open(loadRequest(null, "other", 50))
+  ).context;
+  for (const tokens of [["999"], ["32K"], [], ["32000", "64000"]]) {
+    const result = await preview.handle(
+      { ...buttonValues(edit, "Save", "64000"), tokens },
+      latest,
+    );
+    assert.ok(result.state.problem);
+    assertMeasured(result.state);
+  }
+  assert.equal(await preview.cancel(), true);
+  assertMeasured(resumed[0].state);
+});

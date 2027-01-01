@@ -3,10 +3,12 @@ import {
   copyContextPromptRequest,
   createContextPromptFlow,
   withContextReport,
+  withContextUpdate,
   type ContextPromptFlow,
   type ContextPromptRequest,
   type ContextPromptState,
 } from "./context-prompt-flow.ts";
+import type { ContextChange } from "../../core/src/available-context.ts";
 import type { ContextSizeStore } from "../../core/src/context-size-setting.ts";
 import type { ActionValues } from "./picker-view.ts";
 
@@ -68,6 +70,37 @@ type Suspension = {
   busy: boolean;
 };
 
+function changeIds(change: ContextChange) {
+  return change.type === "unload"
+    ? change.ids
+    : change.items.map((item) => item.id);
+}
+
+// A new suspension owns a new selection. Until then, an edit or answer
+// can refine the items in this selection (for example, their token counts).
+function previewUpdate(
+  current: Suspension,
+  latest: ContextPromptRequest,
+  values?: ActionValues,
+) {
+  const original = current.request.change;
+  const next = latest.change;
+  if (next) {
+    const expected = new Set(
+      original ? changeIds(original) : current.selectedItemIds,
+    );
+    const ids = changeIds(next);
+    if (
+      (original && original.type !== next.type) ||
+      ids.length !== expected.size ||
+      ids.some((id) => !expected.has(id))
+    ) {
+      return withContextReport(current.request, latest);
+    }
+  }
+  return withContextUpdate(current.request, latest, values);
+}
+
 export function createContextPromptReturnToPreview(
   store: ContextSizeStore,
 ): ContextPromptReturnToPreview {
@@ -97,7 +130,7 @@ export function createContextPromptReturnToPreview(
         suspended,
         suspended.busy || scope === "report"
           ? withContextReport(suspended.request, next)
-          : copyContextPromptRequest(next),
+          : previewUpdate(suspended, next),
       );
     }
     return suspended.busy ? null : suspended;
@@ -187,11 +220,12 @@ export function createContextPromptReturnToPreview(
       const values = copyForm(submitted);
       const problem = current.flow.validate(values, current.reading);
       if (problem) return { state: problem, resumed: false };
-      if (activeRequest)
-        refresh(current, copyContextPromptRequest(activeRequest));
       let saved;
       const action = contextSizeAction(values);
       if (action === "save-context-size" || action === "skip-context-size") {
+        if (activeRequest) {
+          refresh(current, previewUpdate(current, activeRequest, values));
+        }
         current = beginRead(current);
         try {
           saved = await store.get({ ...current.request.key });
@@ -224,7 +258,7 @@ export function createContextPromptReturnToPreview(
     },
 
     async cancel(activeRequest) {
-      const current = activeSuspension(activeRequest);
+      const current = activeSuspension(activeRequest, "report");
       if (!current) return false;
       current.state = current.flow.dismiss(current.request);
       return resumeCurrent(current);
