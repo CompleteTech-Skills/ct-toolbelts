@@ -16,6 +16,8 @@ import { decideApproval } from "../packages/core/src/approval-decisions.ts";
 import {
   createTrustRemovalScreen,
   TRUST_CANCEL_ACTION,
+  TRUST_INSPECT_ACTION,
+  TRUST_INSPECT_CANCEL_ACTION,
   TRUST_REFRESH_ACTION,
   TRUST_REMOVE_ACTION,
 } from "../packages/picker/src/trust-removal-screen.ts";
@@ -511,6 +513,8 @@ test("ignores any actor value in form data and exposes no agent action", async (
     const screen = createTrustRemovalScreen(store);
     assert.deepEqual(Object.keys(screen.actions).sort(), [
       TRUST_CANCEL_ACTION,
+      TRUST_INSPECT_ACTION,
+      TRUST_INSPECT_CANCEL_ACTION,
       TRUST_REFRESH_ACTION,
       TRUST_REMOVE_ACTION,
     ]);

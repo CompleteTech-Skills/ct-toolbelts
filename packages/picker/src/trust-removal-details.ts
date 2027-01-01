@@ -40,11 +40,7 @@ export function trustRemovalDetailsView(
     );
   } else {
     body.push(
-      el(
-        "p",
-        {},
-        "These observed item versions would lose coverage if this row were removed:",
-      ),
+      el("p", {}, "These observed item versions were recorded on this row:"),
     );
     body.push(
       el(

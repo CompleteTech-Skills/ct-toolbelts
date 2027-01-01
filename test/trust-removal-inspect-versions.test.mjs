@@ -131,6 +131,37 @@ test("stale exact row returns to current list instead of previewing a namesake",
   assert.equal(memory.updates, 0);
 });
 
+test("describes recorded versions accurately when an explicit approval remains", async () => {
+  const initial = {
+    grants: [
+      saved(grant({ scope: "provider", scopeId: "provider:observed" })),
+      saved(
+        grant({
+          scope: "skill",
+          scopeId: "skill:alpha",
+          setting: "one-time",
+          itemId: "skill:alpha",
+          approvedVersion: "v1",
+          observedVersions: [],
+        }),
+      ),
+    ],
+    organizations: [],
+  };
+  const memory = memoryStore(initial);
+  const screen = createTrustRemovalScreen(memory.store);
+  const selected = listTrust(initial).find(
+    (row) => row.scopeId === "provider:observed",
+  );
+  assert.ok(selected);
+
+  const details = await inspect(screen, selected.key);
+  assert.match(details.main, /versions were recorded on this row/);
+  assert.doesNotMatch(details.main, /would lose coverage/);
+  assert.match(details.main, /Explicit approval remains at: skill skill:alpha/);
+  assert.equal(memory.updates, 0);
+});
+
 test("temporary read failure returns an error list and a later inspection uses a fresh snapshot", async () => {
   const state = { grants: [saved(grant())], organizations: [] };
   let fail = true;
