@@ -21,7 +21,15 @@ export type ReminderIdleDeliveryOptions = {
   getMessage: () => ReminderMessage | null | Promise<ReminderMessage | null>;
   isTurnedOff: () => boolean | Promise<boolean>;
   isAgentWorking?: () => boolean;
-  show: (view: PickerView, message: ReminderMessage) => void | Promise<void>;
+  /** Interrupt a queued display and return its snapshot for a possible duplicate. */
+  cancelQueuedDisplay?: () => ReminderMessage | undefined;
+  /** A queued renderer may cancel before handing the reminder to the host. */
+  show: (
+    view: PickerView,
+    message: ReminderMessage,
+    cancelBeforeDisplay: () => void,
+    recheck: () => Promise<boolean>,
+  ) => void | Promise<void>;
   onNotNow: (message: ReminderMessage) => void | Promise<void>;
   onNever: (message: ReminderMessage) => void | Promise<void>;
   onError?: (error: unknown) => void;
@@ -30,6 +38,8 @@ export type ReminderIdleDeliveryOptions = {
 export type ReminderIdleDelivery =
   | {
       subscribed: true;
+      /** Call when presence or opt-out changes to invalidate in-flight reads. */
+      invalidateEligibility(): void;
       markWorkStarted(): void;
       handleAnswer(values: ActionValues): Promise<ReminderAnswer | null>;
       dispose(): Promise<void>;
@@ -37,6 +47,8 @@ export type ReminderIdleDelivery =
   | {
       subscribed: false;
       reason: string;
+      /** Call when presence or opt-out changes to invalidate in-flight reads. */
+      invalidateEligibility(): void;
       markWorkStarted(): void;
       handleAnswer(values: ActionValues): Promise<ReminderAnswer | null>;
       dispose(): Promise<void>;
@@ -67,6 +79,7 @@ export function startReminderIdleDelivery(
     adapter,
     sessionId,
     getMessage,
+    cancelQueuedDisplay,
     isTurnedOff,
     isAgentWorking,
     show,
@@ -80,6 +93,9 @@ export function startReminderIdleDelivery(
   }
   assertFunction(getMessage, "getMessage");
   assertFunction(isTurnedOff, "isTurnedOff");
+  if (cancelQueuedDisplay !== undefined) {
+    assertFunction(cancelQueuedDisplay, "cancelQueuedDisplay");
+  }
   assertFunction(show, "show");
   assertFunction(onNotNow, "onNotNow");
   assertFunction(onNever, "onNever");
@@ -94,6 +110,7 @@ export function startReminderIdleDelivery(
     return {
       subscribed: false,
       reason: adapter.rounds.reason,
+      invalidateEligibility() {},
       markWorkStarted() {},
       async handleAnswer() {
         return null;
@@ -105,9 +122,12 @@ export function startReminderIdleDelivery(
   let disposed = false;
   let agentWorking = false;
   let generation = 0;
+  let interrupted: ReminderMessage | undefined;
   let activeMessage: ReminderMessage | null = null;
   let disposePromise: Promise<void> | null = null;
   const shownIds = new Set<string>();
+  const pendingIds = new Set<string>();
+  const reserved = (id: string) => pendingIds.has(id) || shownIds.has(id);
 
   const reportError = (error: unknown): void => {
     if (!onError) return;
@@ -131,33 +151,46 @@ export function startReminderIdleDelivery(
     }
   };
 
-  const readOptOut = async (): Promise<boolean> => {
-    try {
-      return (await isTurnedOff()) !== false;
-    } catch (error) {
-      reportError(error);
-      return true;
-    }
+  // Run the same checks again if a renderer had to wait for the terminal.
+  const eligible = async (roundGeneration: number): Promise<boolean> => {
+    const current = () => canProceed(roundGeneration);
+    // Bracket presence with preference reads so an opt-out while checking
+    // presence wins. A synchronous final read confirms the sample immediately.
+    const sample = async (): Promise<boolean | "async"> => {
+      if (!current() || (await isTurnedOff()) !== false) return false;
+      if (!current() || !(await personIsPresent(adapter)) || !current())
+        return false;
+      const off = isTurnedOff();
+      if (typeof off === "boolean") return !off;
+      return (await off) === false && current() ? "async" : false;
+    };
+
+    // A slow preference read can outlive the presence observation. Take
+    // one fresh sample, allowing both providers to finish. Changes during
+    // either sample invalidate the round via invalidateEligibility().
+    const initial = await sample();
+    if (initial !== "async") return initial;
+    return (await sample()) !== false;
   };
 
   const attemptDelivery = async (roundGeneration: number): Promise<void> => {
     try {
+      // Invalidate the old mount before any await, even if this round ends
+      // up ineligible. Overlapping duplicates share the first snapshot.
+      interrupted = cancelQueuedDisplay?.() ?? interrupted;
       if (!canProceed(roundGeneration)) return;
 
-      const message = await getMessage();
-      if (!canProceed(roundGeneration) || !message) return;
-      if (shownIds.has(message.id)) return;
+      const candidate = await getMessage();
+      if (!canProceed(roundGeneration) || !candidate) return;
+      const message =
+        interrupted && interrupted.id === candidate.id
+          ? interrupted
+          : candidate;
+      if (reserved(message.id)) return;
 
-      const initiallyTurnedOff = await readOptOut();
-      if (initiallyTurnedOff || !canProceed(roundGeneration)) return;
-
-      const present = await personIsPresent(adapter);
-      if (!present || !canProceed(roundGeneration)) return;
-
-      // Re-check opt-out after awaiting presence in case it changed while pending.
-      const currentlyTurnedOff = await readOptOut();
-      if (currentlyTurnedOff || !canProceed(roundGeneration)) return;
-      if (shownIds.has(message.id)) return;
+      const recheck = () => eligible(roundGeneration);
+      if (!(await recheck()) || !canProceed(roundGeneration)) return;
+      if (reserved(message.id)) return;
 
       const allowed = mayShowReminder(message, {
         agentWorking: false,
@@ -167,27 +200,35 @@ export function startReminderIdleDelivery(
       if (!allowed) return;
 
       const view = starReminderView(message);
-      shownIds.add(message.id);
+      const { id } = message;
+      interrupted = undefined;
+      pendingIds.add(id);
       activeMessage = message;
 
+      // A cancelled attempt can finish after another attempt reserves the same ID.
+      let pending = true;
+      const cancelBeforeDisplay = () => {
+        if (!pending) return;
+        pending = false;
+        pendingIds.delete(id);
+        if (activeMessage === message) activeMessage = null;
+      };
       try {
-        const result = show(view, message);
-        if (result && typeof result.then === "function") {
-          void Promise.resolve(result).catch((error: unknown) => {
-            if (activeMessage === message) {
-              activeMessage = null;
-            }
-            reportError(error);
-          });
-        }
+        await show(view, message, cancelBeforeDisplay, recheck);
       } catch (error) {
-        if (activeMessage === message) {
-          activeMessage = null;
+        if (pending && activeMessage === message) activeMessage = null;
+        throw error;
+      } finally {
+        if (pending) {
+          pending = false;
+          pendingIds.delete(id);
+          shownIds.add(id);
         }
-        reportError(error);
       }
     } catch (error) {
       reportError(error);
+    } finally {
+      if (roundGeneration === generation) interrupted = undefined;
     }
   };
 
@@ -212,9 +253,17 @@ export function startReminderIdleDelivery(
     throw new TypeError("rounds must return an unsubscribe function");
   }
 
+  const invalidateEligibility = (): void => {
+    if (disposed) return;
+    generation += 1;
+    interrupted = undefined;
+    cancelQueuedDisplay?.();
+  };
+
   const markWorkStarted = (): void => {
     if (disposed) return;
     agentWorking = true;
+    interrupted = undefined;
     generation += 1;
   };
 
@@ -237,6 +286,7 @@ export function startReminderIdleDelivery(
   const dispose = (): Promise<void> => {
     if (disposePromise) return disposePromise;
     disposed = true;
+    interrupted = undefined;
     generation += 1;
     activeMessage = null;
     let detachError: unknown;
@@ -255,6 +305,7 @@ export function startReminderIdleDelivery(
 
   return {
     subscribed: true,
+    invalidateEligibility,
     markWorkStarted,
     handleAnswer,
     dispose,
