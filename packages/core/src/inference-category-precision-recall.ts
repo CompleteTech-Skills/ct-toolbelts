@@ -55,7 +55,14 @@ export function measureCategoryPrecisionRecall(
       continue;
     }
 
-    counts[example.expected].support++;
+    const expected: unknown = example.expected;
+    if (!CATEGORIES.some((category) => category === expected)) {
+      throw new TypeError(
+        `Invalid review category ${JSON.stringify(expected)} for sample ${JSON.stringify(example.entry.id)}`,
+      );
+    }
+    const expectedCategory = expected as Category;
+    counts[expectedCategory].support++;
     const input: IndexEntry = { ...example.entry };
     delete input.category;
     const predicted = inferFields(input).category?.value;
@@ -64,7 +71,7 @@ export function measureCategoryPrecisionRecall(
       continue;
     }
     counts[predicted].predicted++;
-    if (predicted === example.expected) {
+    if (predicted === expectedCategory) {
       counts[predicted].truePositive++;
     } else {
       incorrect++;
