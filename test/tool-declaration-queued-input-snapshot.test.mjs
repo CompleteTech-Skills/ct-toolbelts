@@ -133,3 +133,64 @@ test("ignored tool properties are not traversed and deep snapshot failures stay 
   await assert.rejects(deepUpdate, RangeError);
   assert.equal(api.list()[0].summary, "plain");
 });
+
+test("accessor values are materialized and detached at update time", async () => {
+  const api = createToolCodeApi();
+  class PrivateDescriptionTool {
+    #description = "private description";
+
+    constructor() {
+      this.name = "private-tool";
+      this.inputSchema = { type: "object", properties: {} };
+      Object.defineProperty(this, "description", {
+        enumerable: true,
+        configurable: true,
+        get() {
+          return this.#description;
+        },
+      });
+    }
+  }
+
+  const privateUpdate = api.update([
+    { server: "s", tool: new PrivateDescriptionTool() },
+  ]);
+  assert.deepEqual(await privateUpdate, {
+    created: ["s/private-tool"],
+    removed: [],
+  });
+  assert.equal(api.list()[0].summary, "private description");
+
+  let description = "first";
+  let propertyType = "string";
+  const tool = revision("unused", "field");
+  Object.defineProperty(tool, "description", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      return description;
+    },
+  });
+  Object.defineProperty(tool.inputSchema.properties, "field", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      return { type: propertyType };
+    },
+  });
+
+  const update = api.update([{ server: "s", tool }]);
+  description = "second";
+  propertyType = "number";
+  assert.deepEqual(await update, {
+    created: ["s/same-tool"],
+    removed: ["s/private-tool"],
+  });
+  assert.equal(api.list()[0].summary, "first");
+  assert.match(api.lookUp("s/same-tool").declaration, /field: string/);
+  assert.doesNotMatch(api.lookUp("s/same-tool").declaration, /field: number/);
+  assert.equal(
+    api.lookUp("s/same-tool").fingerprint,
+    await toolFingerprint(revision("first", "field", "string")),
+  );
+});

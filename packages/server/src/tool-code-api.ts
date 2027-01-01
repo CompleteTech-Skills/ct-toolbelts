@@ -895,21 +895,34 @@ function detachedSnapshot(
       if (Array.isArray(source) && key === "length") continue;
       const descriptor = Object.getOwnPropertyDescriptor(source, key);
       if (!descriptor) continue;
-      if (
-        "value" in descriptor &&
-        descriptor.value !== null &&
-        typeof descriptor.value === "object"
-      ) {
-        const objectValue = descriptor.value as object;
+      const hasValue = "value" in descriptor;
+      const value = hasValue ? descriptor.value : Reflect.get(source, key);
+      let copiedDescriptor = descriptor;
+      if (value !== null && typeof value === "object") {
+        const objectValue = value as object;
         let child = copies.get(objectValue);
         if (child === undefined) {
           child = makeCopy(objectValue);
           copies.set(objectValue, child);
           pending.push([objectValue, child]);
         }
-        descriptor.value = child;
+        if (hasValue) descriptor.value = child;
+        else
+          copiedDescriptor = {
+            value: child,
+            writable: true,
+            enumerable: descriptor.enumerable,
+            configurable: descriptor.configurable,
+          };
+      } else if (!hasValue) {
+        copiedDescriptor = {
+          value,
+          writable: true,
+          enumerable: descriptor.enumerable,
+          configurable: descriptor.configurable,
+        };
       }
-      Object.defineProperty(target, key, descriptor);
+      Object.defineProperty(target, key, copiedDescriptor);
     }
     if (Array.isArray(source))
       Object.defineProperty(target, "length", {
@@ -939,8 +952,17 @@ function snapshotTools(tools: readonly ApiTool[]): readonly ApiTool[] {
     for (const field of fingerprintFields) {
       const descriptor = Object.getOwnPropertyDescriptor(tool, field);
       if (!descriptor) continue;
-      if ("value" in descriptor)
+      if ("value" in descriptor) {
         descriptor.value = detachedSnapshot(descriptor.value, copies);
+      } else {
+        Object.defineProperty(selected, field, {
+          value: detachedSnapshot(Reflect.get(tool, field), copies),
+          writable: true,
+          enumerable: descriptor.enumerable,
+          configurable: descriptor.configurable,
+        });
+        continue;
+      }
       Object.defineProperty(selected, field, descriptor);
     }
     return { server, tool: selected };
