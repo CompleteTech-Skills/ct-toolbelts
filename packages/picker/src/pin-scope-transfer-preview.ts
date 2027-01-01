@@ -47,54 +47,47 @@ function sameProject(left: string, right: string): boolean {
 export async function previewPinScopeTransfer(
   input: PinScopeTransferPreviewInput,
 ): Promise<PinScopeTransferPreview> {
+  const { agent, belt, sourceProject, destinationProject } = input;
   const store = memoryStore(input.pins);
-  const sourceBefore = await store.forSession(input.agent, input.sourceProject);
-  const destinationBefore = await store.forSession(
-    input.agent,
-    input.destinationProject,
-  );
+  const sourceBefore = await store.forSession(agent, sourceProject);
+  const destinationBefore = await store.forSession(agent, destinationProject);
   const existingPins = await store.list();
+  const equivalentProjects = sameProject(sourceProject, destinationProject);
   const sourcePinFound = existingPins.some(
     (pin) =>
-      pin.agent === input.agent &&
-      pin.belt === input.belt &&
+      pin.agent === agent &&
+      pin.belt === belt &&
       pin.project !== null &&
-      sameProject(pin.project, input.sourceProject),
+      sameProject(pin.project, sourceProject),
   );
   const destinationPinAlreadyExists = existingPins.some(
     (pin) =>
-      pin.agent === input.agent &&
-      pin.belt === input.belt &&
+      pin.agent === agent &&
+      pin.belt === belt &&
       pin.project !== null &&
-      sameProject(pin.project, input.destinationProject),
+      sameProject(pin.project, destinationProject),
   );
 
-  if (sourcePinFound) {
+  if (sourcePinFound && !equivalentProjects) {
     await store.unpin({
-      belt: input.belt,
-      agent: input.agent,
-      project: input.sourceProject,
+      belt,
+      agent,
+      project: sourceProject,
     });
     await store.pin({
-      belt: input.belt,
-      madeIn: input.agent,
-      project: input.destinationProject,
+      belt,
+      madeIn: agent,
+      project: destinationProject,
     });
   }
 
-  const sourceAfter = await store.forSession(input.agent, input.sourceProject);
-  const destinationAfter = await store.forSession(
-    input.agent,
-    input.destinationProject,
-  );
+  const sourceAfter = await store.forSession(agent, sourceProject);
+  const destinationAfter = await store.forSession(agent, destinationProject);
   const remainsAtSourceViaEverySession =
     sourcePinFound &&
-    sourceAfter.includes(input.belt) &&
+    sourceAfter.includes(belt) &&
     existingPins.some(
-      (pin) =>
-        pin.agent === input.agent &&
-        pin.belt === input.belt &&
-        pin.project === null,
+      (pin) => pin.agent === agent && pin.belt === belt && pin.project === null,
     );
 
   return {
