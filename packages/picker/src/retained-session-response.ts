@@ -136,6 +136,27 @@ function cloneSupport(support: NewSessionSupport): NewSessionSupport {
     : { supported: false, reason: support.reason };
 }
 
+function cloneRequest(request: NewSessionRequest): NewSessionRequest {
+  return {
+    action: request.action,
+    previousSessionId: request.previousSessionId,
+    retained: request.retained.map((item) => ({ ...item })),
+  };
+}
+
+function freezeDeep<T>(value: T): T {
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (!Object.isFrozen(value)) {
+    Object.freeze(value);
+  }
+  for (const nested of Object.values(value as Record<string, unknown>)) {
+    freezeDeep(nested);
+  }
+  return value;
+}
+
 function hasValidAction(values: ActionValues): boolean {
   if (!("action" in values)) return true;
   const action = values.action;
@@ -281,18 +302,18 @@ async function runNewSessionResponse(
   try {
     fresh = await deps.readState();
   } catch {
-    return {
+    return freezeDeep({
       outcome: "unavailable",
       requestSent: false,
       request: null,
       explanation:
         "Fresh session support and usage information are unavailable. Retained items were not cleared.",
-    };
+    });
   }
 
   const response = evaluateSubmission(decision, fresh, title);
   if (response.request === null) {
-    return {
+    return freezeDeep({
       outcome: response.outcome,
       requestSent: false,
       request: null,
@@ -301,16 +322,16 @@ async function runNewSessionResponse(
       retained: response.retained,
       newSession: response.newSession,
       explanation: response.explanation,
-    };
+    });
   }
 
   let outcome: NewSessionOutcome;
   try {
-    outcome = await deps.startNewSession(response.request);
+    outcome = await deps.startNewSession(cloneRequest(response.request));
   } catch {
     const explanation =
       "Could not start a new session. Retained items still use context and count in the load score.";
-    return {
+    return freezeDeep({
       outcome: "failed",
       requestSent: true,
       request: response.request,
@@ -324,7 +345,7 @@ async function runNewSessionResponse(
       retained: response.retained,
       newSession: response.newSession,
       explanation,
-    };
+    });
   }
 
   if (outcome.status === "failed") {
@@ -332,7 +353,7 @@ async function runNewSessionResponse(
     const explanation = detail
       ? `Could not start a new session: ${detail} Retained items still use context and count in the load score.`
       : "Could not start a new session. Retained items still use context and count in the load score.";
-    return {
+    return freezeDeep({
       outcome: "failed",
       requestSent: true,
       request: response.request,
@@ -346,7 +367,7 @@ async function runNewSessionResponse(
       retained: response.retained,
       newSession: response.newSession,
       explanation,
-    };
+    });
   }
 
   const nextSnapshot = cloneSnapshot(outcome.snapshot);
@@ -356,7 +377,7 @@ async function runNewSessionResponse(
     const explanation = canCompare
       ? "The session did not change. Retained items still use context and count in the load score."
       : "Could not verify the session change because a session ID was missing. The previous retained items and token estimates are still shown.";
-    return {
+    return freezeDeep({
       outcome: "not-transitioned",
       requestSent: true,
       request: response.request,
@@ -370,7 +391,7 @@ async function runNewSessionResponse(
       retained: response.retained,
       newSession: response.newSession,
       explanation,
-    };
+    });
   }
 
   const nextRetained = findRetained(nextSnapshot.items);
@@ -379,7 +400,7 @@ async function runNewSessionResponse(
       ? "Started a new session. No unloaded items remain in the conversation."
       : "Started a new session, but unloaded items are still reported in context and still count in the load score.";
 
-  return {
+  return freezeDeep({
     outcome: "started",
     requestSent: true,
     request: response.request,
@@ -388,7 +409,7 @@ async function runNewSessionResponse(
     retained: nextRetained,
     newSession: response.newSession,
     explanation,
-  };
+  });
 }
 
 /**
