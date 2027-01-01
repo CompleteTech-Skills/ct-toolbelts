@@ -41,7 +41,7 @@ function html(view) {
   return renderNodes(view.body);
 }
 
-function assertSelectionSummary(searchState, expectedIds, expectedProviders) {
+function assertSelectionSummary(searchState, expected) {
   const view = searchView(searchState);
   const rendered = html(view);
   const summary = rendered.match(
@@ -56,16 +56,45 @@ function assertSelectionSummary(searchState, expectedIds, expectedProviders) {
       /<input\b[^>]*name="item"[^>]*value="([^"]*)"[^>]*checked\b[^>]*>/g,
     ),
   ].map((match) => match[1]);
-  assert.deepEqual(summaryIds, expectedIds);
+  assert.deepEqual(
+    summaryIds,
+    expected.map(([id]) => id),
+  );
   assert.deepEqual(summaryIds, checkedIds);
-  for (const provider of expectedProviders)
-    assert.match(summary, new RegExp(provider));
+  const selectedRows = [
+    ...summary.matchAll(/<li data-selected-id="([^"]+)">([\s\S]*?)<\/li>/g),
+  ].map(([, id, content]) => [id, content]);
+  for (const [index, [id, provider]] of expected.entries()) {
+    assert.equal(selectedRows[index]?.[0], id);
+    assert.match(selectedRows[index]?.[1] ?? "", new RegExp(provider));
+  }
 }
 
-function assertInspection(searchState, expected) {
+function assertInspection(
+  searchState,
+  expectedRows,
+  expectedPageFragments = [],
+) {
   const rendered = html(searchMissingScoreInspectionView(searchState));
-  for (const fragment of expected)
+  for (const fragment of expectedPageFragments)
     assert.ok(rendered.includes(fragment), fragment);
+  const rows = [
+    ...rendered.matchAll(
+      /<li id="missing-metadata-row-(\d+)">([\s\S]*?)(?=<li id="missing-metadata-row-|<\/ol>)/g,
+    ),
+  ];
+  assert.equal(rows.length, expectedRows.length);
+  for (const [index, expected] of expectedRows.entries()) {
+    const row = rows[index]?.[2] ?? "";
+    assert.match(row, new RegExp(expected.provider));
+    for (const fragment of expected.includes ?? [])
+      assert.ok(row.includes(fragment), `row ${index}: ${fragment}`);
+    for (const fragment of expected.excludes ?? [])
+      assert.ok(
+        !row.includes(fragment),
+        `row ${index} unexpectedly includes ${fragment}`,
+      );
+  }
   assert.match(rendered, /Published score coverage/);
   assert.match(rendered, /Missing metadata/);
 }
@@ -86,16 +115,24 @@ test("keeps source-specific missing scores distinct from a namesake zero through
   assert.match(partialCoverage, /Source/);
   assert.match(partialCoverage, /catalog-b/);
   assert.match(partialCoverage, /Listed with no score/);
-  assertSelectionSummary(
-    partial,
-    ["original", "comparator"],
-    ["Original Maintainer", "Tool Maintainer"],
-  );
-  assertInspection(partial, [
-    "catalog-a: Timed out",
-    "catalog-b: Listed this item without a score",
-    "Original Maintainer",
+  assertSelectionSummary(partial, [
+    ["original", "Original Maintainer"],
+    ["comparator", "Tool Maintainer"],
   ]);
+  assertInspection(
+    partial,
+    [
+      {
+        provider: "Original Maintainer",
+        includes: ["catalog-b: Listed this item without a score."],
+      },
+      {
+        provider: "Tool Maintainer",
+        includes: ["catalog-b: Listed this item without a score."],
+      },
+    ],
+    ["catalog-a: Timed out"],
+  );
   assert.doesNotMatch(partialCoverage, /private timeout detail/);
 
   const loading = { state: "loading", text: "format files" };
@@ -125,16 +162,21 @@ test("keeps source-specific missing scores distinct from a namesake zero through
   assert.match(completeCoverage, /result with published score from catalog-a/);
   assert.match(completeCoverage, /1 with at least one published score/);
   assert.match(completeCoverage, /1 with no published score/);
-  assertSelectionSummary(
-    complete,
-    ["original", "namesake"],
-    ["Original Maintainer", "Namesake Publisher"],
-  );
+  assertSelectionSummary(complete, [
+    ["original", "Original Maintainer"],
+    ["namesake", "Namesake Publisher"],
+  ]);
   assertInspection(complete, [
-    "catalog-a: Listed this item without a score",
-    "Quality 0 / 10",
-    "Original Maintainer",
-    "Namesake Publisher",
+    {
+      provider: "Original Maintainer",
+      includes: ["catalog-a: Listed this item without a score."],
+      excludes: ["Quality 0 / 10"],
+    },
+    {
+      provider: "Namesake Publisher",
+      includes: ["Quality 0 / 10"],
+      excludes: ["catalog-a: Listed this item without a score."],
+    },
   ]);
 
   const restored = state(
@@ -158,15 +200,26 @@ test("keeps source-specific missing scores distinct from a namesake zero through
     restoredCoverage,
     /catalog-a: Listed this item without a score/,
   );
-  assertSelectionSummary(
-    restored,
-    ["original", "namesake"],
-    ["Original Maintainer", "Namesake Publisher"],
-  );
+  assertSelectionSummary(restored, [
+    ["original", "Original Maintainer"],
+    ["namesake", "Namesake Publisher"],
+  ]);
   assertInspection(restored, [
-    "Quality 8 / 10",
-    "Quality 0 / 10",
-    "Original Maintainer",
-    "Namesake Publisher",
+    {
+      provider: "Original Maintainer",
+      includes: [
+        "Quality 8 / 10",
+        "catalog-b: Listed this item without a score.",
+      ],
+      excludes: [
+        "catalog-a: Listed this item without a score.",
+        "Quality 0 / 10",
+      ],
+    },
+    {
+      provider: "Namesake Publisher",
+      includes: ["Quality 0 / 10"],
+      excludes: ["catalog-a: Listed this item without a score."],
+    },
   ]);
 });
