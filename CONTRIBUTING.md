@@ -45,6 +45,10 @@ In a skill entry, write `repo` as `github.com/owner/repo` in lower case. Give th
 
 In a tool server entry, give an npm package with an exact version (or an HTTPS address) and each tool's SHA-256 fingerprint.
 
+### Updating an existing belt
+
+Change `version` when its contents or intent change; keep `format_version` at `1` unless the file format changes. See the [worked belt update](docs/belt-update-example.md) for a changed tool and an unchanged skill.
+
 See [docs/belt-format.md](docs/belt-format.md) for all fields and limits. See [docs/index-entry.md](docs/index-entry.md) for categories.
 
 ## 3. Rules
