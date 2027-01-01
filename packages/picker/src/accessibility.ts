@@ -165,19 +165,32 @@ function hiddenReason(node: ElementNode): string {
   return hasAttribute(node, "hidden") ? "hidden" : 'aria-hidden="true"';
 }
 
+function visibleTextOf(nodes: readonly ViewNode[]): string {
+  return nodes
+    .map((node) => {
+      if (typeof node === "string") return node;
+      if (isHiddenFromAssistiveTechnology(node)) return "";
+      return visibleTextOf(node.children);
+    })
+    .join("")
+    .trim();
+}
+
 function fieldsetWithLegend(
   ancestors: readonly ElementNode[],
 ): ElementNode | undefined {
-  return ancestors.find(
-    (ancestor) =>
-      ancestor.tag.toLowerCase() === "fieldset" &&
-      ancestor.children.some(
-        (child) =>
-          typeof child !== "string" &&
-          child.tag.toLowerCase() === "legend" &&
-          textOf(child.children) !== "",
-      ),
-  );
+  return ancestors.find((ancestor) => {
+    if (ancestor.tag.toLowerCase() !== "fieldset") return false;
+    const firstLegend = ancestor.children.find(
+      (child): child is ElementNode =>
+        typeof child !== "string" && child.tag.toLowerCase() === "legend",
+    );
+    return (
+      firstLegend !== undefined &&
+      !isHiddenFromAssistiveTechnology(firstLegend) &&
+      visibleTextOf(firstLegend.children) !== ""
+    );
+  });
 }
 
 export function accessibilityProblems(
