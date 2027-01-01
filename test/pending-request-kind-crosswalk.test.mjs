@@ -390,6 +390,30 @@ test("direct details refresh the list from the same snapshot when the request is
   }
 });
 
+test("answered rows refresh an empty queue with a no-longer-waiting announcement", () => {
+  for (const answer of ["no", "yes"]) {
+    const {
+      queue,
+      created: [request],
+    } = makeScorePair();
+    queue.answer(request.id, answer, "person");
+    const [answered] = queue.list();
+    // The saved row is answered, while the current waiting snapshot is empty.
+    let reads = 0;
+    const reader = { list: () => (++reads === 1 ? [] : [answered]) };
+    const view = pendingRequestDetailWithCrosswalkView(answered, reader);
+    assert.equal(reads, 1);
+    assert.equal(view.title, "Pending requests");
+    assert.match(view.announcement, /no longer waiting/i);
+    assert.doesNotMatch(view.announcement, /choose one unanswered request/i);
+    assert.match(
+      renderNodes(view.body),
+      /There are no unanswered requests waiting for your review\./,
+    );
+    assert.deepEqual(accessibilityProblems(view), []);
+  }
+});
+
 test("matching saved requests pick up the current reason and siblings together", () => {
   const {
     queue,

@@ -442,10 +442,16 @@ export function pendingRequestDetailWithCrosswalkView(
   queue: WaitingRequestReader,
   notice?: string | null,
 ): PickerView {
+  if (!isUnanswered(current)) {
+    const waiting = waitingSnapshot(queue);
+    return refreshedWaitingView(
+      waiting,
+      "That request is no longer waiting for review. The list has been refreshed.",
+    );
+  }
+
   return readPendingRequestCrosswalkSelection(
-    isUnanswered(current)
-      ? { requestId: [current.id], requestKey: [requestKey(current)] }
-      : {},
+    { requestId: [current.id], requestKey: [requestKey(current)] },
     queue,
     notice,
   ).view;
@@ -571,6 +577,47 @@ function changedSelection(
   };
 }
 
+function refreshedWaitingView(
+  waiting: readonly WaitingRequest[],
+  message: string,
+): PickerView {
+  if (waiting.length === 0) {
+    return {
+      title: "Pending requests",
+      body: [
+        el("p", {}, message),
+        el(
+          "p",
+          {},
+          "There are no unanswered requests waiting for your review.",
+        ),
+      ],
+      announcement: message,
+    };
+  }
+
+  const countText = `${waiting.length} unanswered ${waiting.length === 1 ? "request" : "requests"} waiting for review.`;
+  return {
+    title: "Pending requests",
+    body: [
+      el("p", {}, message),
+      el(
+        "p",
+        {},
+        "Select a request to reopen its review. Opening this list or a request never approves or answers it.",
+      ),
+      el("h2", {}, `Unanswered requests: ${waiting.length}`),
+      ...waiting.map((entry) => renderWaitingEntry(entry, "list")),
+      actionForm(
+        CANCEL_PENDING_REQUESTS_ACTION,
+        {},
+        el("button", { type: "submit" }, "Close without answering"),
+      ),
+    ],
+    announcement: `${message} ${countText}`,
+  };
+}
+
 /**
  * Look up a current ID without an action, or recheck a saved selection using
  * the request key submitted by the Inspect and list forms. Never answer it.
@@ -585,28 +632,9 @@ export function readPendingRequestCrosswalkSelection(
   const selection = selectRequest(values, waiting);
   if (selection.status !== "open") {
     if (waiting.length === 0) return selection;
-    // The shared list uses raw IDs. Render its rows with the same lossless
-    // fields and display labels as the crosswalk, from this same snapshot.
     return {
       ...selection,
-      view: {
-        ...selection.view,
-        body: [
-          el("p", {}, selection.message),
-          el(
-            "p",
-            {},
-            "Select a request to reopen its review. Opening this list or a request never approves or answers it.",
-          ),
-          el("h2", {}, `Unanswered requests: ${waiting.length}`),
-          ...waiting.map((entry) => renderWaitingEntry(entry, "list")),
-          actionForm(
-            CANCEL_PENDING_REQUESTS_ACTION,
-            {},
-            el("button", { type: "submit" }, "Close without answering"),
-          ),
-        ],
-      },
+      view: refreshedWaitingView(waiting, selection.message),
     };
   }
 
