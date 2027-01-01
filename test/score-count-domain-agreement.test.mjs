@@ -5,6 +5,8 @@ import {
   calculateResidentTokenTotal,
   exactLoadScoreRaw,
 } from "../packages/core/src/load-score.ts";
+import { describeScore } from "../packages/picker/src/score-warning.ts";
+import { explainWarningCountVersusSpace } from "../packages/picker/src/warning-count-versus-space.ts";
 
 const MAX = Number.MAX_SAFE_INTEGER;
 
@@ -175,6 +177,25 @@ test("display adjustment is applied before the shared safe-count check", () => {
   const adjusted = calculateLoadScore(value, -1);
   assert.equal(adjusted.itemCount, MAX);
   assert.equal(adjusted.tokensUsed, 7);
+  assert.equal(calculateResidentTokenTotal(value, -1), 7);
+  assert.ok(exactLoadScoreRaw(value, -1));
+
+  const freeSpaceInput = {
+    ...value,
+    totalContext: undefined,
+    freeContext: 1000,
+  };
+  const freeSpaceScore = calculateLoadScore(freeSpaceInput, -1);
+  const warning = describeScore(freeSpaceScore, {
+    estimate: false,
+    personPresent: false,
+  });
+  assert.doesNotThrow(() =>
+    explainWarningCountVersusSpace(freeSpaceScore, warning, {
+      input: freeSpaceInput,
+      itemCountAdjustment: -1,
+    }),
+  );
 });
 
 test("keeps exact example fractions and half-up display levels", () => {

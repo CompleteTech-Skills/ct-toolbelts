@@ -146,13 +146,20 @@ function measuredResidentTokens(input: LoadScoreInput): Fraction {
 }
 
 /** Returns the resident tokens included in the score's available capacity. */
-export function calculateResidentTokenTotal(input: LoadScoreInput): number {
+export function calculateResidentTokenTotal(
+  input: LoadScoreInput,
+  itemCountAdjustment: -1 | 0 = 0,
+): number {
   const unlistedCount = safeResidentCount(input.residentCount ?? 0);
   const listedResidentCount = input.items.reduce(
     (count, item) => count + (item.resident && itemIsPresent(item) ? 1n : 0n),
     0n,
   );
-  validateCombinedCount(unlistedCount, listedResidentCount);
+  validateCombinedCount(
+    unlistedCount,
+    listedResidentCount,
+    itemCountAdjustment,
+  );
   return finiteFractionToNumber(
     "residentTokens",
     measuredResidentTokens(input),
@@ -246,6 +253,7 @@ function displayFromRawScore(rawScore: Fraction): {
 /** Return the raw score's exact decimal-input fraction before Number conversion. */
 export function exactLoadScoreRaw(
   input: LoadScoreInput,
+  itemCountAdjustment: -1 | 0 = 0,
 ): ExactLoadScoreRaw | null {
   const multiplier = nonNegativeFinite("multiplier", input.multiplier ?? 5);
   if (
@@ -302,7 +310,11 @@ export function exactLoadScoreRaw(
       residentTokens = add(residentTokens, decimalFraction(itemTokens));
   }
 
-  validateCombinedCount(unlistedCount, itemCount - BigInt(unlistedCount));
+  const scoredItemCount = validateCombinedCount(
+    unlistedCount,
+    itemCount - BigInt(unlistedCount),
+    itemCountAdjustment,
+  );
 
   let capacity: Fraction | null = null;
   if (input.freeContext !== undefined) {
@@ -318,7 +330,7 @@ export function exactLoadScoreRaw(
   if (capacity === null || capacity.num === 0n) return null;
   const factor = decimalFraction(multiplier);
   const numerator =
-    itemCount * factor.den * tokens.den * capacity.num +
+    scoredItemCount * factor.den * tokens.den * capacity.num +
     100n * factor.num * tokens.num * capacity.den;
   const denominator = 2n * factor.den * tokens.den * capacity.num;
   return { numerator, denominator };

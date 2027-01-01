@@ -291,7 +291,7 @@ function computeSpaceBreakdown(
 
   // With unit weight, twice the exact score minus the unadjusted count
   // is the percentage. This also works when the real multiplier is zero.
-  const raw = exactLoadScoreRaw({ ...source, multiplier: 1 });
+  const raw = exactLoadScoreRaw({ ...source, multiplier: 1 }, adjustment);
   if (raw === null) {
     return { percentUsed: null, spaceContribution: null, leader: null };
   }
