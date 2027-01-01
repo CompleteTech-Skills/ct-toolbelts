@@ -485,13 +485,44 @@ function focusElement(node, doc) {
     return false;
   }
 }
+function controlIdentity(node) {
+  if (!(node instanceof HTMLElement)) return null;
+  const tag = String(node.tagName ?? "").toLowerCase();
+  const type = String(node.type ?? "").toLowerCase();
+  const form = typeof node.closest === "function" ? node.closest("form") : null;
+  const action = form?.querySelector?.('input[name="action"]')?.value ?? null;
+  const targets = Array.from(
+    form?.querySelectorAll?.('input[type="hidden"][name]') ?? [],
+  )
+    .filter((input) => input.name !== "action" && input.name !== "offset")
+    .map((input) => [String(input.name), String(input.value)]);
+  const isButton = tag === "button" || (tag === "input" && ["button", "submit", "reset", "image"].includes(type));
+  return {
+    tag,
+    type,
+    name: String(node.name ?? ""),
+    action: action === null ? null : String(action),
+    targets,
+    buttonValue: isButton ? String(node.value ?? "") : null,
+  };
+}
+function hasCompatibleIdentity(previous, candidate) {
+  if (!previous || !candidate) return false;
+  const next = controlIdentity(candidate);
+  return next !== null && previous.tag === next.tag && previous.type === next.type &&
+    previous.name === next.name && previous.action === next.action &&
+    JSON.stringify(previous.targets) === JSON.stringify(next.targets) &&
+    previous.buttonValue === next.buttonValue;
+}
 document.addEventListener("submit", async (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) return;
   event.preventDefault();
   const requestId = ++latestRequest;
   cancelAnnouncementTimer();
-  const focusedId = document.activeElement instanceof HTMLElement ? document.activeElement.id : "";
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const focusedId = focused?.id ?? "";
+  const focusedIdentity = controlIdentity(focused);
   const announcement = document.getElementById("announcement");
   try {
     const data = new FormData(form, event.submitter);
@@ -508,7 +539,8 @@ document.addEventListener("submit", async (event) => {
     main.innerHTML = update.main;
     scheduleAnnouncement(announcement, update.announcement, requestId);
     const candidate = focusedId ? document.getElementById(focusedId) : null;
-    if (!isFocusableControl(candidate, HTMLElement) || !focusElement(candidate, document)) {
+    if (!hasCompatibleIdentity(focusedIdentity, candidate) ||
+        !isFocusableControl(candidate, HTMLElement) || !focusElement(candidate, document)) {
       if (heading && typeof heading.focus === "function") {
         try { heading.focus(); } catch {}
       }
