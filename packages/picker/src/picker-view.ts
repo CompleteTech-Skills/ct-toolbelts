@@ -279,18 +279,21 @@ function scheduleAnnouncement(announcement, message, requestId) {
 function updateSaveAttribution(form) {
   if (!(form instanceof HTMLFormElement)) return;
   const controls = JSON.parse(form.getAttribute?.("data-save-attribution") ?? "[]");
-  const selected = new Set();
+  const selected = new Map();
   const folders = new Set();
   for (const input of form.querySelectorAll('input[name="selected"]:checked')) {
-    const { folder, indexes } = controls[input.value] ?? { indexes: [input.value] };
+    const { folder, indexes, name } = controls[input.value] ?? { indexes: [input.value] };
     if (folder !== undefined) {
       if (folders.has(folder)) continue;
       folders.add(folder);
     }
-    for (const index of indexes) selected.add(String(index));
+    for (const index of indexes) selected.set(String(index), name);
   }
   for (const item of form.querySelectorAll("[data-save-attribution-item]")) {
-    item.hidden = !selected.has(item.getAttribute("data-save-attribution-item"));
+    const index = item.getAttribute("data-save-attribution-item");
+    item.hidden = !selected.has(index);
+    const name = selected.get(index);
+    if (name !== undefined) item.querySelector("[data-save-attribution-name]").textContent = name;
   }
   for (const group of form.querySelectorAll("[data-save-attribution-group]")) {
     group.hidden = group.querySelector('[data-save-attribution-item]:not([hidden])') === null;

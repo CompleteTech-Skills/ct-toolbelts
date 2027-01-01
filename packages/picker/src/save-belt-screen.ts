@@ -145,8 +145,16 @@ function conflictingRows(items: readonly BeltItem[]): boolean {
 
 export function saveReferenceGroups(question: SaveQuestion) {
   const byRef = new Map<string, BeltItem[]>();
-  for (const { ref, item } of question.items) {
+  const indexes = new Map<string, number[]>();
+  // An answer decoded from checkbox indexes retains these exact objects.
+  // If one object is reused, it cannot distinguish the individual rows.
+  const exact = new Map<ItemRef, number | null>();
+  for (const [index, { ref, item }] of question.items.entries()) {
     const key = refKey(ref);
+    exact.set(ref, exact.has(ref) ? null : index);
+    const group = indexes.get(key) ?? [];
+    group.push(index);
+    indexes.set(key, group);
     const items = byRef.get(key) ?? [];
     items.push(item);
     byRef.set(key, items);
@@ -156,7 +164,7 @@ export function saveReferenceGroups(question: SaveQuestion) {
     if (conflictingRows(items)) conflicts.add(key);
   }
 
-  return { byRef, conflicts };
+  return { byRef, conflicts, indexes, exact };
 }
 
 function serversWithMultipleOrigins(question: SaveQuestion): Set<string> {
@@ -183,7 +191,7 @@ function saveAttribution(question: SaveQuestion, checked: readonly boolean[]) {
     string,
     { id: number; sites: Map<string | undefined, number> }
   >();
-  const included = new Set<string>();
+  const included = new Map<string, string>();
   const controls = question.items.map((row, position) => {
     const { item, ref } = row;
     const add = (item: BeltItem) => {
@@ -219,14 +227,38 @@ function saveAttribution(question: SaveQuestion, checked: readonly boolean[]) {
       },
     );
     if (checked[position] && !included.has(key)) {
-      included.add(key);
+      included.set(key, item.name);
       for (const index of indexes) visible.push(items[index].ref);
     }
-    return { folder: folder.id, indexes };
+    return { folder: folder.id, indexes, name: item.name };
   });
+
+  // A shared site has one list entry. Keep its name independently updatable
+  // when another revision of this folder becomes the first checked skill.
+  function labelSkills(node: ViewNode): ViewNode {
+    if (typeof node === "string") return node;
+    const index = node.attrs["data-save-attribution-item"];
+    const item =
+      typeof index === "string" ? items[Number(index)].item : undefined;
+    if (item?.kind === "skill") {
+      const name =
+        included.get(JSON.stringify([item.repo, item.path])) ?? item.name;
+      return {
+        ...node,
+        children: [
+          el("span", { "data-save-attribution-name": "", dir: "auto" }, name),
+          ...node.children.slice(1),
+        ],
+      };
+    }
+    return { ...node, children: node.children.map(labelSkills) };
+  }
+
   return {
     controls,
-    view: saveQuestionSiteAttributionView({ ...question, items }, visible),
+    view: labelSkills(
+      saveQuestionSiteAttributionView({ ...question, items }, visible),
+    ),
   };
 }
 
@@ -250,7 +282,7 @@ function renderSaveForm(
       question.items.filter((item) => item.checked).map((item) => item.ref)
     ).map(refKey),
   );
-  const { byRef, conflicts } = saveReferenceGroups(question);
+  const { byRef, conflicts, exact } = saveReferenceGroups(question);
   const linked = new Map<string, string>();
   for (const [key, items] of byRef) {
     if (items.length > 1 && !conflicts.has(key))
@@ -258,11 +290,15 @@ function renderSaveForm(
   }
   // Save expands compatible references. Conflicting checkboxes remain
   // individual choices on a rejected submission, just as on a rebase.
-  const checkedRows = question.items.map(({ ref }, index) =>
-    posted && conflicts.has(refKey(ref))
-      ? posted.has(String(index))
-      : selected.has(refKey(ref)),
-  );
+  const selectedRows = new Set(state.selected);
+  const checkedRows = question.items.map(({ ref, checked }, index) => {
+    const key = refKey(ref);
+    if (!conflicts.has(key) || byRef.get(key)?.length === 1)
+      return selected.has(key);
+    if (posted) return posted.has(String(index));
+    if (!state.selected) return checked;
+    return exact.get(ref) === index && selectedRows.has(ref);
+  });
   const attribution = saveAttribution(question, checkedRows);
   const multipleOrigins = serversWithMultipleOrigins(question);
   const children: ViewNode[] = [el("h2", {}, "Save a belt?")];

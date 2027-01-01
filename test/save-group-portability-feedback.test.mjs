@@ -10,6 +10,8 @@ import {
 } from "../packages/picker/src/picker-view.ts";
 import {
   SAVE_QUESTION_ACTION,
+  saveQuestionAnswer,
+  saveQuestionView,
   submitSaveQuestion,
 } from "../packages/picker/src/save-belt-screen.ts";
 import { previewSaveRebaseFileDifference } from "../packages/picker/src/save-rebase-file-difference.ts";
@@ -18,6 +20,7 @@ import {
   saveReviewSelectionRebaseView,
 } from "../packages/picker/src/save-review-selection-rebase.ts";
 import { submitSaveQuestionWithVersionReview } from "../packages/picker/src/save-review-version-binding.ts";
+import { applySaveSelectionMixedGroupState } from "../packages/picker/src/save-selection-mixed-group-state.ts";
 import { SAVE_SELECTION_GROUP_FIELD } from "../packages/picker/src/save-selection-keyboard-groups.ts";
 import {
   applySaveGroupPortabilityFeedback,
@@ -458,6 +461,216 @@ function sharedServerRef() {
   q.items = [alpha, beta, remote];
   return q;
 }
+
+for (const inPlace of [false, true]) {
+  test(`a posted group edit cannot check a replacement on a ${inPlace ? "mutated" : "rebuilt"} question`, async () => {
+    const shown = sharedServerRef();
+    const [alpha, beta, remote] = shown.items;
+    shown.items = [alpha, remote];
+    const before = edit(shown, "server:remote:select", {}, { selected: ["0"] });
+    const posted = { name: ["typed"], selected: checkedIndexes(before.html) };
+    assert.deepEqual(posted.selected, ["0", "1"]);
+
+    const latest = inPlace ? shown : structuredClone(shown);
+    Object.assign(latest.items[0].item, beta.item);
+    latest.items[0].label = beta.label;
+    latest.items[0].checked = true;
+    assert.deepEqual(interactiveReview(latest, before.state).selected(), ["1"]);
+    const after = edit(latest, "server:remote:clear", before.state, posted);
+    const selected = checkedIndexes(after.html);
+    assert.deepEqual(selected, []);
+    assert.equal(after.state.name, "typed");
+    assert.equal(after.portabilityRestored, false);
+    assert.match(
+      after.announcement,
+      /0 of 2.*Select at least one.*fresh review/i,
+    );
+    assert.doesNotMatch(after.announcement, /portable|restored/i);
+    assert.equal((await trySave(latest, selected)).result.status, "invalid");
+  });
+}
+
+test("posted manual changes follow the shown rows across a reorder and a new group member", async () => {
+  const shown = question();
+  shown.items = [shown.items[1], shown.items[4], shown.items[6]];
+  const { state } = edit(shown, "server:remote:select");
+  const [alpha, other, remote] = structuredClone(shown.items);
+  const next = { ...shown, items: [remote, question().items[2], other, alpha] };
+  // Check public and uncheck remote before selecting all the shown alpha tools.
+  const result = edit(next, "server:alpha:select", structuredClone(state), {
+    name: ["manual"],
+    selected: ["1"],
+  });
+  const selected = checkedIndexes(result.html);
+  assert.deepEqual(selected, ["2", "3"]);
+  assert.deepEqual(await savedItems(next, selected), [other.item, alpha.item]);
+  assert.equal(result.selectedCount, 1);
+  assert.equal(result.totalCount, 2);
+  assert.match(
+    result.announcement,
+    /alpha tools: 1 of 2 selected.*2 of 4.*No address for alpha/,
+  );
+});
+
+test("the first form and a live refresh bind identical posts to their own row lists", async () => {
+  const q = sharedServerRef();
+  const [alpha, beta, remote] = q.items;
+  q.items = [alpha, remote];
+  const first = saveGroupPortabilityFeedbackView(q);
+  const post = (view) => {
+    const review = interactiveReview(q, {}, view);
+    review.check(0, true);
+    review.check(1, true);
+    return {
+      ...Object.fromEntries(
+        review.root
+          .querySelectorAll('input[type="hidden"]')
+          .map(({ name, value }) => [name, [value]]),
+      ),
+      name: ["typed"],
+      selected: review.selected(),
+    };
+  };
+  const oldFields = post(first);
+  q.items[0] = beta;
+  const fresh = saveGroupPortabilityFeedbackView(q, first.state);
+  const newFields = post(fresh);
+  const stale = edit(q, "server:remote:clear", first.state, oldFields);
+  assert.deepEqual(checkedIndexes(stale.html), []);
+  const current = edit(q, "server:remote:clear", first.state, newFields);
+  assert.deepEqual(checkedIndexes(current.html), ["0"]);
+  assert.deepEqual(await savedItems(q, checkedIndexes(current.html)), [
+    beta.item,
+  ]);
+  assert.equal(
+    applySaveGroupPortabilityFeedback(
+      q,
+      {
+        ...oldFields,
+        [SAVE_SELECTION_GROUP_FIELD]: ["server:remote:clear"],
+      },
+      fresh.state,
+    ),
+    null,
+  );
+});
+
+test("a posted Clear still clears its shown group when only use defaults change", () => {
+  const shown = linkedTools();
+  const { state } = edit(shown, "server:alpha:select");
+  const next = structuredClone(shown);
+  next.items[2].checked = true;
+  for (const row of next.items.slice(0, 2)) row.checked = false;
+  const after = edit(next, "server:remote:clear", state, {
+    name: ["typed"],
+    selected: ["0", "1"],
+  });
+  assert.deepEqual(checkedIndexes(after.html), []);
+  assert.match(
+    after.announcement,
+    /remote tools: 0 of 1 selected.*1 used member is unchecked/,
+  );
+});
+
+test("posted checks from a rebased form cannot select a new compatible sibling", () => {
+  const shown = linkedTools();
+  shown.items.splice(1, 1);
+  const before = rebaseSaveReviewSelection(
+    shown,
+    { selected: shown.items.map((row) => row.ref) },
+    shown,
+  );
+  const latest = linkedTools();
+  const changed = edit(latest, "server:remote:clear", before, {
+    name: ["draft"],
+    selected: interactiveReview(shown, before).selected(),
+  });
+  assert.deepEqual(checkedIndexes(changed.html), []);
+  assert.match(changed.announcement, /fresh review/i);
+});
+
+test("a rejected Save and the portability review agree on exact conflicting rows", async () => {
+  const q = sharedServerRef();
+  const values = {
+    action: [SAVE_QUESTION_ACTION],
+    choice: ["save"],
+    selected: ["1", "2"],
+  };
+  const retry = await trySave(q, values.selected);
+  assert.equal(retry.result.status, "invalid");
+  assert.deepEqual(
+    checkedIndexes(renderUpdate(retry.view).main),
+    values.selected,
+  );
+  const answer = saveQuestionAnswer(q, values);
+  const review = interactiveReview(q, answer);
+  assert.deepEqual(review.selected(), values.selected);
+  assert.match(
+    review.announcement.textContent,
+    /2 of 3.*conflicting candidates/i,
+  );
+  assert.doesNotMatch(review.announcement.textContent, /No address for alpha/);
+  const next = edit(q, "server:remote:clear", answer);
+  assert.deepEqual(checkedIndexes(next.html), ["1"]);
+});
+
+test("the plain save form keeps exact answers separate and withholds detached conflicting refs", () => {
+  const q = sharedServerRef();
+  const answer = saveQuestionAnswer(q, {
+    action: [SAVE_QUESTION_ACTION],
+    choice: ["save"],
+    selected: ["1", "2"],
+  });
+  const checks = (state) =>
+    checkedIndexes(renderUpdate(saveQuestionView(q, state)).main);
+  assert.deepEqual(checks(answer), ["1", "2"]);
+  assert.deepEqual(checks(structuredClone(answer)), ["2"]);
+  q.items[0].ref = q.items[1].ref;
+  assert.deepEqual(checks(answer), ["2"]);
+});
+
+test("a new answer supersedes the snapshot for a different row with the same reference", () => {
+  const q = sharedServerRef();
+  const { state } = edit(q, "server:remote:select", {}, { selected: ["0"] });
+  const answer = saveQuestionAnswer(q, {
+    action: [SAVE_QUESTION_ACTION],
+    choice: ["save"],
+    selected: ["1", "2"],
+  });
+  for (const old of [state, rebaseSaveReviewSelection(q, state, q)]) {
+    const changed = { ...old, selected: answer.selected };
+    const review = interactiveReview(q, changed);
+    assert.deepEqual(review.selected(), ["1", "2"]);
+    assert.doesNotMatch(
+      review.announcement.textContent,
+      /No address for alpha/,
+    );
+    const latest = structuredClone(q);
+    latest.items.reverse();
+    const rebase = rebaseSaveReviewSelection(q, changed, latest);
+    assert.deepEqual(interactiveReview(latest, rebase).selected(), ["0", "1"]);
+    assert.deepEqual(interactiveReview(q, old).selected(), ["0", "2"]);
+  }
+});
+
+test("uncertain conflicting choices stay unchecked in the portability review", () => {
+  const q = sharedServerRef();
+  const old = edit(q, "server:remote:select", {}, { selected: ["0"] });
+  const detached = structuredClone(old.state.selected);
+  for (const state of [{}, old.state]) {
+    const review = interactiveReview(q, { ...state, selected: detached });
+    assert.deepEqual(review.selected(), ["2"]);
+    assert.match(review.announcement.textContent, /fresh review/i);
+    assert.doesNotMatch(
+      review.announcement.textContent,
+      /No address for alpha/,
+    );
+  }
+  q.items[1].ref = q.items[0].ref;
+  const review = interactiveReview(q, { selected: [q.items[1].ref] });
+  assert.deepEqual(review.selected(), []);
+  assert.match(review.announcement.textContent, /fresh review/i);
+});
 
 for (const chosen of ["0", "1"]) {
   test(`a stale Save carries only the posted row ${chosen} of a shared reference into the next Save`, async () => {
@@ -1732,11 +1945,141 @@ function linkedTools() {
   return q;
 }
 
+test("one group reference keeps all originally linked tools through reordering only", async () => {
+  const shown = linkedTools();
+  for (const row of shown.items) row.checked = false;
+  const { state } = applySaveSelectionMixedGroupState(shown, {
+    [SAVE_SELECTION_GROUP_FIELD]: ["server:alpha:select"],
+  });
+  assert.equal(state.selected.length, 1);
+  const original = interactiveReview(shown, state).selected();
+  assert.deepEqual(original, ["0", "1"]);
+  const latest = structuredClone(shown);
+  latest.items.unshift(latest.items.pop());
+  for (const draft of [state, structuredClone(state)]) {
+    const rebase = rebaseSaveReviewSelection(shown, draft, latest);
+    assert.equal(rebase.reordered, true);
+    assert.equal(rebase.needsFreshReview, false);
+    assert.equal(rebase.carriedSelections.length, 2);
+    const checks = interactiveReview(latest, rebase).selected();
+    assert.deepEqual(checks, ["1", "2"]);
+    assert.deepEqual(
+      await savedItems(latest, checks),
+      await savedItems(shown, original),
+    );
+  }
+  const extra = structuredClone(latest.items[1]);
+  extra.item.tools[0].name = "new";
+  for (const items of [
+    [...latest.items, extra],
+    [...latest.items.slice(0, 2), extra],
+  ]) {
+    const rebase = rebaseSaveReviewSelection(shown, state, {
+      ...latest,
+      items,
+    });
+    assert.equal(rebase.needsFreshReview, true);
+    assert.deepEqual(rebase.selected, []);
+  }
+});
+
+test("untouched linked checks follow refreshed use defaults on a stale Save", async () => {
+  const shown = linkedTools();
+  const latest = structuredClone(shown);
+  for (const row of latest.items) row.checked = !row.checked;
+  const result = await submitSaveQuestionWithVersionReview(
+    shown,
+    {
+      action: [SAVE_QUESTION_ACTION],
+      choice: ["save"],
+      selected: ["0", "1"],
+    },
+    latest,
+    assert.fail,
+  );
+  assert.equal(result.status, "review-required");
+  assert.deepEqual(checkedIndexes(renderUpdate(result.view).main), ["2"]);
+  assert.deepEqual(result.rebase.carriedSelections, []);
+  assert.deepEqual(
+    result.rebase.followedDefaults,
+    latest.items.map((row) => row.ref),
+  );
+  assert.doesNotMatch(
+    renderUpdate(result.view).main,
+    /Carried your explicit edits/,
+  );
+  const cleared = rebaseSaveReviewSelection(shown, { selected: [] }, latest);
+  assert.equal(cleared.carriedDeselections.length, 2);
+});
+
+test("tracking a conflict does not turn used defaults or unresolved checks into edits", () => {
+  const shown = sharedServerRef();
+  shown.items[0].checked = shown.items[1].checked = true;
+  const latest = sharedServerRef();
+  const selected = shown.items.slice(0, 2).map((row) => row.ref);
+  for (const draft of [
+    { selected },
+    edit(shown, "server:remote:clear").state,
+  ]) {
+    const rebase = rebaseSaveReviewSelection(shown, draft, latest);
+    assert.deepEqual(rebase.selected, []);
+    assert.deepEqual(rebase.carriedSelections, []);
+    assert.deepEqual(
+      rebase.followedDefaults,
+      latest.items.map((row) => row.ref),
+    );
+  }
+  const unresolved = rebaseSaveReviewSelection(
+    shown,
+    { selected: structuredClone(selected) },
+    latest,
+  );
+  assert.deepEqual(unresolved.selected, []);
+  assert.equal(unresolved.needsFreshReview, true);
+  assert.deepEqual(unresolved.carriedDeselections, []);
+});
+
 function visibleAttribution(review) {
   return review.root
     .querySelectorAll("[data-save-attribution-group]")
     .filter((group) => !group.hidden)
     .map((group) => group.querySelector("h4").textContent);
+}
+
+for (const site of ["skillsmp", undefined]) {
+  test(`the first checked skill supplies the discovery name with ${site ?? "no recorded site"}`, async () => {
+    const q = question();
+    const first = q.items[0];
+    first.item.name = first.label = "old-check";
+    if (site) first.item.found_on = [site];
+    const second = structuredClone(first);
+    second.ref.id = "other";
+    second.item.commit = "b".repeat(40);
+    second.item.name = second.label = "new-check";
+    q.items = [first, second];
+    const review = interactiveReview(q, { selected: [second.ref] });
+    const visibleNames = () =>
+      review.root
+        .querySelectorAll("[data-save-attribution-item]:not([hidden])")
+        .map((node) => node.textContent.split(" — ")[0]);
+    const compare = async () => {
+      const [saved] = await savedItems(q, review.selected());
+      assert.deepEqual(
+        visibleAttribution(review),
+        saved.found_on ?? ["Selected skills without found_on"],
+      );
+      assert.deepEqual(visibleNames(), [saved.name]);
+    };
+    await compare();
+    review.check(0, true);
+    assert.deepEqual(visibleNames(), [first.item.name]);
+    review.check(0, false);
+    await compare();
+    review.check(1, false);
+    assert.deepEqual(visibleNames(), []);
+    review.check(0, true);
+    await compare();
+  });
 }
 
 for (const linked of [true, false]) {

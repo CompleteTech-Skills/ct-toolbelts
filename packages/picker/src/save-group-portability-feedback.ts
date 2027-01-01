@@ -1,5 +1,6 @@
 /** Portability feedback for keyboard edits to an unsaved belt. */
 
+import { createHash } from "node:crypto";
 import {
   readBelt,
   type BeltItem,
@@ -17,6 +18,7 @@ import {
   type SaveQuestionViewState,
 } from "./save-belt-screen.ts";
 import {
+  rebaseSaveReviewSelection,
   reviewDraft,
   selectionSnapshot,
   type SaveReviewContext,
@@ -260,6 +262,36 @@ function selectionBeforeEdit(
     .map(({ ref }) => ref);
 }
 
+const FORM_VERSION = "save-review-version";
+
+// A live render can be newer than the last edit. Distinguish the two forms
+// without sending the candidate definitions to the browser.
+function formVersion(question: SaveQuestion) {
+  return createHash("sha256")
+    .update(JSON.stringify(question.items))
+    .digest("hex");
+}
+
+function postedQuestion(
+  question: SaveQuestion,
+  values: ActionValues,
+  state: SaveGroupPortabilityState,
+) {
+  if (!Object.hasOwn(values, "name") && !Object.hasOwn(values, "selected"))
+    return question;
+  const version = values[FORM_VERSION];
+  if (version && version.length !== 1) return null;
+  const shown = state.shownQuestion;
+  const current = formVersion(question);
+  if (version?.[0] === current) return question;
+  if (!shown) return version ? null : question;
+  const previous = formVersion(shown);
+  if (version && version[0] !== previous) return null;
+  return previous === current ? question : shown;
+}
+
+const REVIEW_NOTICE = " Some items were left unchecked for fresh review.";
+
 /** Apply only a group control. Save, cancellation and opt-out belong to the answer handler. */
 export function applySaveGroupPortabilityFeedback(
   question: SaveQuestion,
@@ -272,7 +304,9 @@ export function applySaveGroupPortabilityFeedback(
       (values.action.length !== 1 || values.action[0] !== SAVE_QUESTION_ACTION))
   )
     return null;
-  const draft = reviewDraft(question, state);
+  const shown = postedQuestion(question, values, state);
+  if (!shown) return null;
+  const draft = reviewDraft(shown, state);
   const change = applySaveSelectionMixedGroupState(
     draft.question,
     values,
@@ -280,47 +314,86 @@ export function applySaveGroupPortabilityFeedback(
   );
   if (!change) return null;
 
-  const { impact, status, snapshot, hasCompatibleSelection } = summarizeDraft(
-    draft,
-    change.state,
+  const selected = Object.freeze(
+    (change.state.selected ?? []).map((ref) =>
+      Object.freeze({ ...draft.original(ref) }),
+    ),
   );
+  const checked = new Set(change.state.selected?.map(refKey));
+  const edited = {
+    selected,
+    ...selectionSnapshot(
+      shown,
+      draft.rowKeys,
+      draft.separate,
+      draft.question.items.map((row) => checked.has(refKey(row.ref))),
+      selected,
+    ),
+  };
+  const rebased =
+    shown === question
+      ? undefined
+      : rebaseSaveReviewSelection(
+          shown,
+          {
+            ...edited,
+            editedRefs: new Set(change.group.refs.map(draft.original)),
+          },
+          question,
+        );
+  const current = rebased ? reviewDraft(question, rebased) : draft;
+  const { counts, impact, status, snapshot, hasCompatibleSelection } =
+    summarizeDraft(current, rebased ? current.state : change.state);
   const portabilityRestored =
     hasCompatibleSelection &&
     !impact.hasAddresslessTools &&
     summarizeSaveSelectionPortabilityImpact(
       draft.question,
       selectionBeforeEdit(draft.question, values, draft.state),
-    ).hasAddresslessTools;
-  const announcement = `${change.announcement} ${portabilityRestored ? "Portability restored." : status}`;
-  const selected = change.state.selected?.map((ref) =>
-    Object.freeze({ ...draft.original(ref) }),
-  );
-  const message = currentFormMessage(question, state, change.state);
-  const checked = new Set(change.state.selected?.map(refKey));
+    ).hasAddresslessTools &&
+    (!rebased ||
+      !summarizeSaveSelectionPortabilityImpact(
+        draft.question,
+        change.state.selected,
+      ).hasAddresslessTools);
+
+  // The button applied only to shown rows. Report the group as it now stands,
+  // even if members were removed or the refreshed group is only partly checked.
+  const group = counts.groups.find(({ id }) => id === change.group.id);
+  const refs = question.items
+    .filter(
+      ({ item }) =>
+        (item.kind === "skill" ? "skills" : "server:" + item.server) ===
+        change.group.id,
+    )
+    .map(({ ref }) => ref);
+  const selectedCount = group?.selectedCount ?? 0;
+  const used = group?.usedUncheckedCount ?? 0;
+  const summary = rebased
+    ? `${change.group.label}: ${selectedCount} of ${refs.length} selected. ${used} used ${used === 1 ? "member is" : "members are"} unchecked. ${counts.selectedCount} of ${counts.totalCount} items selected overall.`
+    : change.announcement;
+  const announcement = `${summary} ${portabilityRestored ? "Portability restored." : status}`;
+  const message = currentFormMessage(shown, state, change.state);
+  const choices = rebased ?? edited;
   return {
-    ...change,
-    group: { ...change.group, refs: change.group.refs.map(draft.original) },
+    group: { ...change.group, refs },
+    selectedCount,
+    totalCount: refs.length,
     impact,
     portabilityRestored,
-    announcement,
+    announcement:
+      announcement + (rebased?.needsFreshReview ? REVIEW_NOTICE : ""),
     state: {
-      ...change.state,
-      selected,
+      ...choices,
+      name: change.state.name,
       message,
       rejectedName:
         message === NAME_TAKEN_MESSAGE
-          ? (change.state.name ?? question.suggestedName)
+          ? (change.state.name ?? shown.suggestedName)
           : undefined,
-      ...selectionSnapshot(
-        question,
-        draft.rowKeys,
-        draft.separate,
-        draft.question.items.map((row) => checked.has(refKey(row.ref))),
-      ),
-      needsFreshReview: undefined,
       feedbackFor: {
         question,
-        selected,
+        selected: choices.selected,
         snapshot,
         announcement,
       },
@@ -416,11 +489,11 @@ function checkboxReview(draft: GroupDraft, message?: string) {
   });
 }
 
-/** Keep the group controls and the detailed server review on the same draft. */
+/** Pass the returned state with group submissions, including the first form. */
 export function saveGroupPortabilityFeedbackView(
   question: SaveQuestion,
   state: SaveGroupPortabilityState = {},
-): PickerView {
+): PickerView & { state: SaveGroupPortabilityState } {
   const { feedbackFor } = state;
   const draft = reviewDraft(question, state);
   const { counts, status, snapshot, hasCompatibleSelection, selectedRows } =
@@ -432,9 +505,7 @@ export function saveGroupPortabilityFeedbackView(
       ? feedbackFor.announcement
       : undefined;
   const reviewNotice =
-    draft.needsFreshReview || state.needsFreshReview
-      ? " Some items were left unchecked for fresh review."
-      : "";
+    draft.needsFreshReview || state.needsFreshReview ? REVIEW_NOTICE : "";
   const feedback =
     (groupMessage ??
       `${counts.selectedCount} of ${counts.totalCount} items selected overall. ${status}`) +
@@ -474,11 +545,21 @@ export function saveGroupPortabilityFeedbackView(
         ),
       },
       children: [
+        el("input", {
+          type: "hidden",
+          name: FORM_VERSION,
+          value: formVersion(question),
+        }),
         el("p", { "data-save-feedback": "" }, feedback),
         ...children,
         impact,
       ],
     };
   });
-  return { ...view, body, announcement };
+  return {
+    ...view,
+    body,
+    announcement,
+    state: { ...state, shownQuestion: structuredClone(question) },
+  };
 }

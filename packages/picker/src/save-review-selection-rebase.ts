@@ -20,6 +20,10 @@ import {
 
 export type SaveReviewContext = {
   readonly rejectedName?: string;
+  /** Detached from live candidates so posted indexes keep their meaning. */
+  readonly shownQuestion?: SaveQuestion;
+  /** The exact selection described by selectedCandidates, including duplicate IDs. */
+  readonly snapshotFor?: readonly ItemRef[];
   /** Snapshot even unique references, since a refresh can give them siblings. */
   readonly selectedCandidates?: Readonly<Record<string, readonly string[]>>;
   /** References whose choices must survive independently of use defaults. */
@@ -27,6 +31,8 @@ export type SaveReviewContext = {
 };
 
 export type SaveReviewDraft = SaveReviewContext & {
+  /** A group action explicitly sets even rows that already match its choice. */
+  readonly editedRefs?: ReadonlySet<ItemRef>;
   readonly name?: string;
   readonly selected: readonly ItemRef[];
   readonly message?: string;
@@ -130,6 +136,7 @@ export function selectionSnapshot(
   keys: readonly string[],
   separate: ReadonlySet<string>,
   checked: readonly boolean[],
+  selected: readonly ItemRef[],
 ) {
   const definitions: Record<string, string[]> = {};
   for (const [index, row] of question.items.entries()) {
@@ -140,6 +147,8 @@ export function selectionSnapshot(
   }
   for (const values of Object.values(definitions)) Object.freeze(values);
   return {
+    shownQuestion: structuredClone(question),
+    snapshotFor: Object.freeze([...selected]),
     selectedCandidates: Object.freeze(definitions),
     separateRefs: Object.freeze(
       [...separate].filter((key) => Object.hasOwn(definitions, key)),
@@ -170,35 +179,17 @@ export function reviewDraft(
   question: SaveQuestion,
   state: SaveQuestionViewState & SaveReviewContext,
 ) {
-  const { byRef, conflicts } = saveReferenceGroups(question);
+  const groups = saveReferenceGroups(question);
+  const { byRef, conflicts } = groups;
   const ambiguousRows = new Map<string, SaveQuestionItem>();
   const original = (ref: ItemRef) => ambiguousRows.get(refKey(ref))?.ref ?? ref;
   const rowKeys = reviewRowKeys(question);
-  const separate = new Set(state.separateRefs);
+  const rows = submittedRows(question, state, rowKeys, groups, true);
+  const { separate } = rows;
   const selected = new Set(state.selected?.map(refKey));
-  const matches = question.items.map((row, index) => {
-    const key = refKey(row.ref);
-    if (!selected.has(key)) return false;
-    const prior = state.selectedCandidates?.[key];
-    if (!prior) return true;
-    if (prior.includes(rowKeys[index])) return true;
-    const count = byRef.get(key)!.length;
-    // Live origin or revision changes can affect feedback for an ordinary
-    // choice. A reused reference alone cannot identify a replacement.
-    if (
-      separate.has(key) ||
-      prior.length !== count ||
-      (count > 1 && !conflicts.has(key))
-    )
-      return false;
-    const identity = candidateIdentity(row);
-    return (
-      prior.filter((entry) => entry.startsWith(identity)).length ===
-      rowKeys.filter((entry) => entry.startsWith(identity)).length
-    );
-  });
+  const matches = rowKeys.map((key) => rows.selected.has(key));
   const withheld = withheldReferences(question, conflicts, matches, selected);
-  const needsFreshReview = withheld.size > 0;
+  const needsFreshReview = withheld.size > 0 || rows.withheld.size > 0;
   for (const key of conflicts) separate.add(key);
   for (const key of withheld) {
     selected.delete(key);
@@ -274,56 +265,76 @@ function matchReviewRows(
   return { previousIndex, matched };
 }
 
-// answerDraft passes the actual ref objects decoded from the shown indexes.
-// Keep that row information until we have a definition snapshot. A copied
-// reference or a ref object reused by two rows cannot identify a checkbox.
+// Save expands compatible choices by reference. Only conflicting rows need
+// the exact ref objects decoded from the form, or a matching row snapshot.
 function submittedRows(
   question: SaveQuestion,
-  draft: SaveReviewDraft,
+  draft: SaveQuestionViewState & SaveReviewContext,
   rowKeys: readonly string[],
+  { indexes, conflicts, exact }: ReturnType<typeof saveReferenceGroups>,
+  live = false,
 ) {
-  const indexes = new Map<string, number[]>();
-  question.items.forEach(({ ref }, index) => {
-    const key = refKey(ref);
-    const group = indexes.get(key) ?? [];
-    group.push(index);
-    indexes.set(key, group);
-  });
   const selected = new Set<string>();
-  const resolved = new Set<string>();
   const separate = new Set(draft.separateRefs);
   const withheld = new Map<string, ItemRef>();
-  for (const ref of draft.selected) {
+  const choices = new Set(draft.selected);
+  const prior = new Set(draft.snapshotFor);
+  // A manual edit can swap two rows with identical IDs. Invalidate only the
+  // affected references so other choices keep their definition history.
+  const edited = new Set<string>();
+  for (const ref of prior) if (!choices.has(ref)) edited.add(refKey(ref));
+  const requested = new Map<string, ItemRef[]>();
+  for (const ref of choices) {
     if (!ref || typeof ref.kind !== "string" || typeof ref.id !== "string")
       continue;
     const key = refKey(ref);
+    if (!prior.has(ref)) edited.add(key);
+    const refs = requested.get(key) ?? [];
+    refs.push(ref);
+    requested.set(key, refs);
+  }
+
+  for (const [key, refs] of requested) {
     const group = indexes.get(key);
-    if (!group || resolved.has(key)) continue;
-    const snapshot = draft.selectedCandidates?.[key];
+    if (!group) continue;
+    const snapshot = edited.has(key)
+      ? undefined
+      : draft.selectedCandidates?.[key];
     if (snapshot) {
-      resolved.add(key);
-      const matches = group.filter((index) =>
-        snapshot.includes(rowKeys[index]),
-      );
+      const matches = group.filter((index) => {
+        if (snapshot.includes(rowKeys[index])) return true;
+        // A live view can update the origin or revision of an ordinary
+        // choice. Explicit rebases always require an exact definition.
+        if (
+          !live ||
+          separate.has(key) ||
+          snapshot.length !== group.length ||
+          (group.length > 1 && !conflicts.has(key))
+        )
+          return false;
+        const identity = candidateIdentity(question.items[index]);
+        return (
+          snapshot.filter((entry) => entry.startsWith(identity)).length ===
+          group.filter((i) => rowKeys[i].startsWith(identity)).length
+        );
+      });
       for (const index of matches) selected.add(rowKeys[index]);
-      // The shown question itself may have been changed in place. Do not
-      // let a new use default stand in for an unmatched earlier check.
       if (
         matches.length !== snapshot.length ||
         matches.length !== group.length
       ) {
         separate.add(key);
-        if (matches.length === 0) withheld.set(key, freezeRef(ref));
+        if (!matches.length) withheld.set(key, freezeRef(refs[0]));
       }
-    } else if (group.length === 1) {
-      selected.add(rowKeys[group[0]]);
+    } else if (!conflicts.has(key) || group.length === 1) {
+      for (const index of group) selected.add(rowKeys[index]);
     } else {
       separate.add(key);
-      const matches = group.filter(
-        (index) => question.items[index].ref === ref,
-      );
-      if (matches.length === 1) selected.add(rowKeys[matches[0]]);
-      else withheld.set(key, freezeRef(ref));
+      for (const ref of refs) {
+        const index = exact.get(ref);
+        if (index != null) selected.add(rowKeys[index]);
+        else withheld.set(key, freezeRef(ref));
+      }
     }
   }
   return { indexes, selected, separate, withheld };
@@ -373,15 +384,22 @@ export function rebaseSaveReviewSelection(
     selected: oldSelected,
     separate: previouslySeparate,
     withheld,
-  } = submittedRows(previousQuestion, previousDraft, oldKeys);
+  } = submittedRows(
+    previousQuestion,
+    previousDraft,
+    oldKeys,
+    saveReferenceGroups(previousQuestion),
+  );
   const { conflicts } = saveReferenceGroups(refreshedQuestion);
   const separate = new Set([...previouslySeparate, ...conflicts]);
 
   const oldChoices = previousQuestion.items.map((row, index) => {
-    const key = refKey(row.ref);
-    const wasSelected = !withheld.has(key) && oldSelected.has(oldKeys[index]);
+    const wasSelected = oldSelected.has(oldKeys[index]);
+    // A check we could not identify is not evidence of a deselection.
     const wasExplicitlyEdited =
-      previouslySeparate.has(key) || wasSelected !== row.checked;
+      previousDraft.editedRefs?.has(row.ref) === true ||
+      (wasSelected !== row.checked &&
+        (wasSelected || !withheld.has(refKey(row.ref))));
     return { previousItem: row, wasSelected, wasExplicitlyEdited };
   });
   const changed: RebasedChangedItem[] = [];
@@ -395,12 +413,16 @@ export function rebaseSaveReviewSelection(
     if (previous !== undefined && oldKeys[previous] === nextKeys[index]) {
       retained.push(previous);
       const old = oldChoices[previous];
-      return {
-        ref,
-        key,
-        old,
-        checked: old.wasExplicitlyEdited ? old.wasSelected : nextItem.checked,
-      };
+      // A new use on an ambiguous reference cannot identify an unchecked
+      // sibling. Losing a use can still clear an untouched default.
+      let checked = old.wasExplicitlyEdited
+        ? old.wasSelected
+        : nextItem.checked;
+      if (checked && !old.wasSelected && previouslySeparate.has(key)) {
+        withheld.set(key, ref);
+        checked = false;
+      }
+      return { ref, key, old, checked };
     }
     if (previous !== undefined) {
       changed.push(
@@ -442,7 +464,7 @@ export function rebaseSaveReviewSelection(
   const carriedDeselections: ItemRef[] = [];
   const followedDefaults: ItemRef[] = [];
   const checked = choices.map(
-    ({ ref, key, old, checked, addedItem, sibling }) => {
+    ({ ref, key, old, checked, addedItem, sibling }, index) => {
       const blocked = withheldKeys.has(key);
       if (blocked || sibling) separate.add(key);
       if (addedItem) {
@@ -462,7 +484,8 @@ export function rebaseSaveReviewSelection(
       if (checked) selected.push(ref);
       if (old?.wasExplicitlyEdited) {
         (checked ? carriedSelections : carriedDeselections).push(ref);
-      } else if (old) followedDefaults.push(ref);
+      } else if (old && checked === refreshedQuestion.items[index].checked)
+        followedDefaults.push(ref);
       return checked;
     },
   );
@@ -487,7 +510,13 @@ export function rebaseSaveReviewSelection(
   return Object.freeze({
     question: refreshedQuestion,
     ...(message === NAME_TAKEN_MESSAGE ? { rejectedName } : {}),
-    ...selectionSnapshot(refreshedQuestion, nextKeys, separate, checked),
+    ...selectionSnapshot(
+      refreshedQuestion,
+      nextKeys,
+      separate,
+      checked,
+      selected,
+    ),
     name,
     namePreserved,
     selected: Object.freeze(selected),
