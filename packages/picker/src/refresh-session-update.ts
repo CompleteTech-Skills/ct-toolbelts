@@ -183,6 +183,12 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
           // A failed write can outlive the loaded version or the session gains.
           // Keep the reviewed copy only while this session can still save it.
           refreshed = await readOffer(true);
+          while (
+            "snapshot" in refreshed &&
+            refreshed.snapshot !== refreshed.snapshotAfterRead
+          ) {
+            refreshed = await readOffer(true);
+          }
           if (
             refreshed.status === "offered" &&
             refreshed.snapshot === snapshot

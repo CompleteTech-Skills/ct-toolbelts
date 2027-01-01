@@ -414,6 +414,49 @@ for (const choice of ["update", "save-as-new"]) {
   }
 }
 
+for (const status of ["no-gains", "missing-metadata"]) {
+  test(`failed write retries a ${status} result when the session changes during the library read`, async () => {
+    const f = fixture();
+    const currentSession = f.session;
+    const entered = deferred();
+    const release = deferred();
+    const get = f.library.get.bind(f.library);
+    let waitForFailedWriteRead = false;
+    let readsAfterFailedWrite = 0;
+    f.library.put = async () => {
+      f.session =
+        status === "no-gains"
+          ? { ...currentSession, events: [] }
+          : { ...currentSession, candidates: [] };
+      waitForFailedWriteRead = true;
+      return { status: "exists", entry: f.original };
+    };
+    f.library.get = async (id) => {
+      if (waitForFailedWriteRead && ++readsAfterFailedWrite === 1) {
+        waitForFailedWriteRead = false;
+        entered.resolve();
+        await release.promise;
+      }
+      return get(id);
+    };
+
+    let prompts = 0;
+    const pending = dialogFor(f, () => {
+      prompts++;
+      return prompts === 1
+        ? promptChoice("save-as-new", "sample-belt-copy")
+        : null;
+    }).present();
+    await entered.promise;
+    f.session = currentSession;
+    release.resolve();
+
+    const result = await pending;
+    assert.equal(result.status, "cancelled");
+    assert.equal(prompts, 2);
+  });
+}
+
 test("changed tool fingerprint with same name requires a fresh choice and updates refreshed content", async () => {
   const f = fixture();
   const toolRef = ref("tool-ref", "tool");
