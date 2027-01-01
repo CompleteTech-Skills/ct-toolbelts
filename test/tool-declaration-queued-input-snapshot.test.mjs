@@ -194,3 +194,86 @@ test("accessor values are materialized and detached at update time", async () =>
     await toolFingerprint(revision("first", "field", "string")),
   );
 });
+
+test("inherited fields are captured from the original and remain outside the fingerprint", async () => {
+  const api = createToolCodeApi();
+  class PrivateTool {
+    #name = "private";
+    #description = "private description";
+    get name() {
+      return this.#name;
+    }
+    get description() {
+      return this.#description;
+    }
+  }
+  class IdTool {
+    id = "by-id";
+    get name() {
+      return this.id;
+    }
+  }
+  const inherited = {
+    description: "first inherited",
+    inputSchema: {
+      type: "object",
+      properties: { first: { type: "string" } },
+      required: ["first"],
+    },
+  };
+  const tool = Object.assign(Object.create(inherited), { name: "inherited" });
+  const expected = await toolFingerprint(tool);
+  const first = api.update([
+    { server: "s", tool: new PrivateTool() },
+    { server: "s", tool: new IdTool() },
+    { server: "s", tool },
+    { server: "s", tool: revision("plain", "field") },
+  ]);
+  inherited.description = "second inherited";
+  inherited.inputSchema.properties.first.type = "number";
+  await first;
+  assert.equal(
+    api.list().find((entry) => entry.key === "s/private").summary,
+    "private description",
+  );
+  assert.ok(api.lookUp("s/by-id"));
+  assert.equal(
+    api.list().find((entry) => entry.key === "s/inherited").summary,
+    "first inherited",
+  );
+  assert.equal(api.lookUp("s/inherited").fingerprint, expected);
+  assert.match(api.lookUp("s/inherited").declaration, /first: string/);
+  await api.update([{ server: "s", tool }]);
+  assert.equal(api.list()[0].summary, "second inherited");
+  assert.equal(api.lookUp("s/inherited").fingerprint, expected);
+  assert.match(api.lookUp("s/inherited").declaration, /second inherited/);
+  assert.match(api.lookUp("s/inherited").declaration, /first: number/);
+});
+
+test("prototype getters capture shared state at update time", async () => {
+  const api = createToolCodeApi();
+  let description = "before";
+  const schema = {
+    type: "object",
+    properties: { field: { type: "string" } },
+    required: ["field"],
+  };
+  class Tool {
+    name = "getter";
+    get description() {
+      return description;
+    }
+    get inputSchema() {
+      return schema;
+    }
+  }
+  const tool = new Tool();
+  const expected = await toolFingerprint(tool);
+  const update = api.update([{ server: "s", tool }]);
+  description = "after";
+  schema.properties.field.type = "number";
+  await update;
+  assert.equal(api.list()[0].summary, "before");
+  assert.match(api.lookUp("s/getter").declaration, /field: string/);
+  assert.equal(api.lookUp("s/getter").fingerprint, expected);
+});

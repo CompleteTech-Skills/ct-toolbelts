@@ -946,24 +946,16 @@ const fingerprintFields = [
 function snapshotTools(tools: readonly ApiTool[]): readonly ApiTool[] {
   const copies = new Map<object, object>();
   return tools.map(({ server, tool }) => {
-    const selected = Object.create(
-      Object.getPrototypeOf(tool),
-    ) as ToolDefinition;
+    const inherited = Object.create(null) as ToolDefinition;
+    const selected = Object.create(inherited) as ToolDefinition;
     for (const field of fingerprintFields) {
       const descriptor = Object.getOwnPropertyDescriptor(tool, field);
-      if (!descriptor) continue;
-      if ("value" in descriptor) {
-        descriptor.value = detachedSnapshot(descriptor.value, copies);
-      } else {
-        Object.defineProperty(selected, field, {
-          value: detachedSnapshot(Reflect.get(tool, field), copies),
-          writable: true,
-          enumerable: descriptor.enumerable,
-          configurable: descriptor.configurable,
-        });
-        continue;
-      }
-      Object.defineProperty(selected, field, descriptor);
+      Object.defineProperty(descriptor ? selected : inherited, field, {
+        value: detachedSnapshot(Reflect.get(tool, field), copies),
+        writable: true,
+        enumerable: descriptor?.enumerable ?? false,
+        configurable: true,
+      });
     }
     return { server, tool: selected };
   });
@@ -1019,11 +1011,10 @@ export function createToolCodeApi(): {
           const key = `${item.server}/${name}`;
           const call = `${servers.get(item.server)}.${toolNames.get(name)}`;
           const fingerprint = await toolFingerprint(item.tool);
-          const old = entries.get(key);
-          const declarationText =
-            old && old.call === call && old.fingerprint === fingerprint
-              ? old.declaration
-              : declaration(toolNames.get(name) as string, item.tool);
+          const declarationText = declaration(
+            toolNames.get(name) as string,
+            item.tool,
+          );
           const summary = cleanOutsideText(item.tool.description).slice(0, 120);
           staged.set(key, {
             server: item.server,
