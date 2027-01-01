@@ -432,6 +432,29 @@ document.addEventListener("change", (event) => {
   const review = input.form?.getAttribute?.("data-save-review");
   if (review) updateSaveReview(input.form, JSON.parse(review), input.name === "selected");
 });
+async function requestPickerUpdate(form, submitter, data) {
+  const locked = [];
+  try {
+    // Group responses replace the whole draft. Capture its fields before
+    // disabling them, and keep newer edits out of the pending replacement.
+    if (submitter?.name === "save-selection-group") {
+      for (const control of form.elements) {
+        if (control.disabled) continue;
+        locked.push(control);
+        control.disabled = true;
+      }
+    }
+    const response = await fetch("/action", {
+      method: "POST",
+      body: new URLSearchParams(data),
+      headers: { "Accept": "application/json" }
+    });
+    if (!response.ok) throw new Error("Picker request failed");
+    return await response.json();
+  } finally {
+    for (const control of locked) control.disabled = false;
+  }
+}
 function isFocusableControl(node, HTMLElementCtor) {
   if (!(node instanceof HTMLElementCtor) || typeof node.focus !== "function") return false;
   if (node.isConnected === false || node.disabled || node.hidden) return false;
@@ -454,31 +477,6 @@ function focusElement(node, doc) {
     return false;
   }
 }
-async function requestPickerUpdate(event) {
-  const form = event.target;
-  const locked = [];
-  try {
-    const data = new FormData(form, event.submitter);
-    // Group responses replace the whole draft. Capture its fields before
-    // disabling them, and keep newer edits out of the pending replacement.
-    if (event.submitter?.name === "save-selection-group") {
-      for (const control of form.elements) {
-        if (control.disabled) continue;
-        locked.push(control);
-        control.disabled = true;
-      }
-    }
-    const response = await fetch("/action", {
-      method: "POST",
-      body: new URLSearchParams(data),
-      headers: { "Accept": "application/json" }
-    });
-    if (!response.ok) throw new Error("Picker request failed");
-    return await response.json();
-  } finally {
-    for (const control of locked) control.disabled = false;
-  }
-}
 document.addEventListener("submit", async (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) return;
@@ -488,7 +486,8 @@ document.addEventListener("submit", async (event) => {
   const focusedId = document.activeElement instanceof HTMLElement ? document.activeElement.id : "";
   const announcement = document.getElementById("announcement");
   try {
-    const update = await requestPickerUpdate(event);
+    const data = new FormData(form, event.submitter);
+    const update = await requestPickerUpdate(form, event.submitter, data);
     if (requestId !== latestRequest) return;
     const main = document.getElementById("main");
     if (!main || typeof update.title !== "string" || typeof update.main !== "string") throw new Error("Invalid picker response");
