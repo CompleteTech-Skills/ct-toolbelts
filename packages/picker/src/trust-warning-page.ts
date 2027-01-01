@@ -111,11 +111,11 @@ export function submitTrustWarningPage(
 
   if (state.inspection !== undefined) {
     const action =
-      Array.isArray(values.action) && values.action.length === 1
+      Array.isArray(values?.action) && values.action.length === 1
         ? values.action[0]
         : undefined;
     const reviewId =
-      Array.isArray(values.reviewId) && values.reviewId.length === 1
+      Array.isArray(values?.reviewId) && values.reviewId.length === 1
         ? values.reviewId[0]
         : undefined;
     if (
@@ -163,7 +163,7 @@ export function submitTrustWarningPage(
   }
 
   const action =
-    Array.isArray(values.action) && values.action.length === 1
+    Array.isArray(values?.action) && values.action.length === 1
       ? values.action[0]
       : undefined;
   if (

@@ -71,6 +71,15 @@ test("walks a merged listing through source choices with the strong warning on e
   assert.equal(selected.proposal, null);
 });
 
+test("unreadable submissions remain invalid", () => {
+  const state = trustWarningPage(target());
+
+  for (const values of [null, undefined]) {
+    const result = submitTrustWarningPage(state, values);
+    assert.equal(result.status, "invalid");
+  }
+});
+
 test("missing publisher evidence leaves provider unavailable while skill scope remains selectable", () => {
   const state = trustWarningPage(target({ provider: { status: "unknown" } }));
   const page = renderPage(renderTrustWarningPage(state));
