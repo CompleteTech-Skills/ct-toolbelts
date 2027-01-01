@@ -62,6 +62,70 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function isPlainObject(value: object): value is Record<PropertyKey, unknown> {
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function snapshotObserverValue<T>(
+  value: T,
+  seen = new WeakMap<object, unknown>(),
+): T {
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (seen.has(value)) {
+    return seen.get(value) as T;
+  }
+  if (Array.isArray(value)) {
+    const copy: unknown[] = new Array(value.length);
+    seen.set(value, copy);
+    for (let index = 0; index < value.length; index++) {
+      if (Object.prototype.hasOwnProperty.call(value, index)) {
+        copy[index] = snapshotObserverValue(value[index], seen);
+      }
+    }
+    return copy as T;
+  }
+  if (value instanceof Date) {
+    return new Date(value.getTime()) as T;
+  }
+  if (value instanceof Map) {
+    const copy = new Map<unknown, unknown>();
+    seen.set(value, copy);
+    for (const [key, entry] of value.entries()) {
+      copy.set(
+        snapshotObserverValue(key, seen),
+        snapshotObserverValue(entry, seen),
+      );
+    }
+    return copy as T;
+  }
+  if (value instanceof Set) {
+    const copy = new Set<unknown>();
+    seen.set(value, copy);
+    for (const entry of value.values()) {
+      copy.add(snapshotObserverValue(entry, seen));
+    }
+    return copy as T;
+  }
+  if (isPlainObject(value)) {
+    const copy: Record<PropertyKey, unknown> =
+      Object.getPrototypeOf(value) === null ? Object.create(null) : {};
+    seen.set(value, copy);
+    for (const key of Object.keys(value)) {
+      Object.defineProperty(copy, key, {
+        value: snapshotObserverValue(value[key], seen),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return copy as T;
+  }
+  return value;
+}
+
 function readAnswer<R>(
   answer: unknown,
 ):
@@ -207,24 +271,24 @@ export function searchAllSources<I, R>(
     };
     const notify = (state: FoundSource<R> | SkippedSource) => {
       if (!onSource) return;
-      const outcome: SourceOutcome<R> =
-        "results" in state
-          ? {
-              status: "found",
-              source: state.source,
-              results: [...state.results],
-              more: state.more,
-            }
-          : {
-              status: "skipped",
-              source: state.source,
-              reason: state.reason,
-              message: state.message,
-              ...(state.retryAt === undefined
-                ? {}
-                : { retryAt: state.retryAt }),
-            };
       try {
+        const outcome: SourceOutcome<R> =
+          "results" in state
+            ? {
+                status: "found",
+                source: state.source,
+                results: snapshotObserverValue(state.results) as R[],
+                more: state.more,
+              }
+            : {
+                status: "skipped",
+                source: state.source,
+                reason: state.reason,
+                message: state.message,
+                ...(state.retryAt === undefined
+                  ? {}
+                  : { retryAt: state.retryAt }),
+              };
         void Promise.resolve(onSource(outcome)).catch(() => {});
       } catch {
         // Leave the deadline and remaining sources intact if the observer throws.
