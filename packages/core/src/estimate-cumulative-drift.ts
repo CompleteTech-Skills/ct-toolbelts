@@ -71,7 +71,35 @@ type ActiveInterval = {
   peakSignedDifference: number;
 };
 
-type SessionItem = { observation: ItemSizeObservation; loaded: boolean };
+type SessionItemContribution = {
+  estimatedTokens: number;
+  measuredTokens: number | null;
+  absoluteError: number | null;
+  loaded: boolean;
+};
+
+type SessionState = {
+  items: Map<string, SessionItemContribution>;
+  measuredItemCount: number;
+  unknownItemCount: number;
+  estimatedTokens: number;
+  measuredTokens: number;
+  totalAbsoluteError: number;
+};
+
+function subtractContribution(
+  state: SessionState,
+  item: SessionItemContribution,
+): void {
+  state.estimatedTokens -= item.estimatedTokens;
+  if (item.measuredTokens === null || item.absoluteError === null) {
+    state.unknownItemCount -= 1;
+  } else {
+    state.measuredItemCount -= 1;
+    state.measuredTokens -= item.measuredTokens;
+    state.totalAbsoluteError -= item.absoluteError;
+  }
+}
 
 function finishInterval(interval: ActiveInterval): CumulativeDriftInterval {
   return {
@@ -82,9 +110,10 @@ function finishInterval(interval: ActiveInterval): CumulativeDriftInterval {
 
 /**
  * Compare cumulative estimate drift across ordered context updates. Expansions
- * replace the item's observation, releases mark it unloaded, and removals drop
- * its text from context. Context text is passed only to compareItemEstimates
- * and is never included in the result.
+ * replace the item's checked numeric contribution, releases mark it unloaded
+ * while keeping its cost, and removals drop it from session totals. Context
+ * text is passed only once to compareItemEstimates on each expansion and is
+ * never retained or included in the result.
  */
 export function compareCumulativeDrift(
   updates: readonly CumulativeDriftUpdate[],
@@ -93,7 +122,7 @@ export function compareCumulativeDrift(
     throw new TypeError("Updates must be an array");
   }
 
-  const itemsBySession = new Map<string, Map<string, SessionItem>>();
+  const sessions = new Map<string, SessionState>();
   const intervalsBySession = new Map<string, ActiveInterval>();
   const snapshots: CumulativeDriftSnapshot[] = [];
   const intervals: CumulativeDriftInterval[] = [];
@@ -113,22 +142,58 @@ export function compareCumulativeDrift(
       throw new TypeError("Update label must be a non-empty string");
     }
 
-    let items = itemsBySession.get(update.sessionId);
-    if (items === undefined) {
-      items = new Map();
-      itemsBySession.set(update.sessionId, items);
+    let state = sessions.get(update.sessionId);
+    if (state === undefined) {
+      state = {
+        items: new Map(),
+        measuredItemCount: 0,
+        unknownItemCount: 0,
+        estimatedTokens: 0,
+        measuredTokens: 0,
+        totalAbsoluteError: 0,
+      };
+      sessions.set(update.sessionId, state);
     }
 
     if (update.type === "expand") {
       const checked = compareItemEstimates([update.observation]).items[0];
       if (checked === undefined)
         throw new TypeError("Expansion observation is required");
-      items.set(checked.id, { observation: update.observation, loaded: true });
+      const previousItem = state.items.get(checked.id);
+      const baseAbsoluteError =
+        previousItem === undefined || previousItem.absoluteError === null
+          ? state.totalAbsoluteError
+          : state.totalAbsoluteError - previousItem.absoluteError;
+      if (
+        checked.status === "measured" &&
+        checked.absoluteError > Number.MAX_SAFE_INTEGER - baseAbsoluteError
+      ) {
+        throw new RangeError(
+          "Aggregate absolute error exceeds safe integer precision",
+        );
+      }
+      if (previousItem !== undefined) {
+        subtractContribution(state, previousItem);
+      }
+      state.items.set(checked.id, {
+        estimatedTokens: checked.estimatedTokens,
+        measuredTokens: checked.measuredTokens,
+        absoluteError: checked.absoluteError,
+        loaded: true,
+      });
+      state.estimatedTokens += checked.estimatedTokens;
+      if (checked.status === "measured") {
+        state.measuredItemCount += 1;
+        state.measuredTokens += checked.measuredTokens;
+        state.totalAbsoluteError += checked.absoluteError;
+      } else {
+        state.unknownItemCount += 1;
+      }
     } else if (update.type === "release") {
       if (typeof update.id !== "string" || update.id.trim() === "") {
         throw new TypeError("Release id must be a non-empty string");
       }
-      const item = items.get(update.id);
+      const item = state.items.get(update.id);
       if (item === undefined || !item.loaded) {
         throw new RangeError(
           "Cannot release an item that is not active in the session",
@@ -139,38 +204,32 @@ export function compareCumulativeDrift(
       if (typeof update.id !== "string" || update.id.trim() === "") {
         throw new TypeError("Removal id must be a non-empty string");
       }
-      const item = items.get(update.id);
+      const item = state.items.get(update.id);
       if (item === undefined || item.loaded) {
         throw new RangeError(
           "Cannot remove an item that is not released in the session",
         );
       }
-      items.delete(update.id);
+      subtractContribution(state, item);
+      state.items.delete(update.id);
     } else {
       throw new TypeError("Update type must be expand, release, or remove");
     }
 
-    const comparison = compareItemEstimates(
-      [...items.values()].map(({ observation }) => observation),
-    );
-    let estimatedTokens = 0;
-    let measuredTokens = 0;
-    for (const item of comparison.items) {
-      estimatedTokens += item.estimatedTokens;
-      if (item.status === "measured") measuredTokens += item.measuredTokens;
-    }
-    const measured = comparison.unknownCount === 0;
-    const signedDifference = measured ? estimatedTokens - measuredTokens : null;
+    const measured = state.unknownItemCount === 0;
+    const signedDifference = measured
+      ? state.estimatedTokens - state.measuredTokens
+      : null;
     const snapshot: CumulativeDriftSnapshot = {
       index,
       sessionId: update.sessionId,
       label: update.label,
       status: measured ? "measured" : "unknown",
-      itemCount: comparison.items.length,
-      measuredItemCount: comparison.sampleCount,
-      unknownItemCount: comparison.unknownCount,
-      estimatedTokens,
-      measuredTokens: measured ? measuredTokens : null,
+      itemCount: state.items.size,
+      measuredItemCount: state.measuredItemCount,
+      unknownItemCount: state.unknownItemCount,
+      estimatedTokens: state.estimatedTokens,
+      measuredTokens: measured ? state.measuredTokens : null,
       signedDifference,
     };
     snapshots.push(snapshot);
