@@ -8,14 +8,20 @@ export type LibraryCopyReader = {
 };
 
 type CopySide = { origin: BeltOrigin; version: string; belt: Belt };
-type CopyResult = { ok: true; side: CopySide } | { ok: false; label: string };
+type CopyResult =
+  { ok: true; side: CopySide } | { ok: false; label: string; missing?: true };
 type ComparisonItem = {
   identity: string;
   pin: string;
   fields: readonly [string, string][];
 };
 
-function readSide(entry: LibraryEntry | undefined, label: string): CopyResult {
+function readSide(
+  entry: LibraryEntry | undefined,
+  label: string,
+  missing = false,
+): CopyResult {
+  if (missing) return { ok: false, label, missing: true };
   if (!entry) return { ok: false, label };
   try {
     const parsed = readBelt(
@@ -70,6 +76,8 @@ function itemMap(belt: Belt): Map<string, ComparisonItem> {
 }
 
 function sideHeading(label: string, result: CopyResult): ViewNode {
+  if (!result.ok && result.missing)
+    return el("p", {}, el("strong", {}, `${label}: `), "No copy is available.");
   if (!result.ok)
     return el(
       "p",
@@ -88,6 +96,15 @@ function sideHeading(label: string, result: CopyResult): ViewNode {
 
 function renderChanges(before: CopyResult, after: CopyResult): ViewNode[] {
   if (!before.ok || !after.ok) {
+    if ((!before.ok && before.missing) || (!after.ok && after.missing)) {
+      return [
+        el(
+          "p",
+          {},
+          "There is no copy on one side to compare. The available copy is shown above.",
+        ),
+      ];
+    }
     return [
       el(
         "p",
@@ -136,6 +153,32 @@ function renderChanges(before: CopyResult, after: CopyResult): ViewNode[] {
         );
     }
   }
+  const beltFields: readonly [string, string, string][] = [
+    [
+      "Description",
+      before.side.belt.description ?? "Not provided",
+      after.side.belt.description ?? "Not provided",
+    ],
+    [
+      "License",
+      before.side.belt.license ?? "Not provided",
+      after.side.belt.license ?? "Not provided",
+    ],
+    [
+      "Tasks",
+      JSON.stringify(before.side.belt.tasks ?? []),
+      JSON.stringify(after.side.belt.tasks ?? []),
+    ],
+    [
+      "Category",
+      before.side.belt.category ?? "Not provided",
+      after.side.belt.category ?? "Not provided",
+    ],
+  ];
+  for (const [field, a, b] of beltFields) {
+    if (a !== b)
+      details.push(el("li", {}, "Belt — ", field, ": ", a, " → ", b));
+  }
   const section = (title: string, rows: ViewNode[]) =>
     rows.length ? [el("h3", {}, title), el("ul", {}, ...rows)] : [];
   const all = [
@@ -150,20 +193,22 @@ function renderChanges(before: CopyResult, after: CopyResult): ViewNode[] {
 /** Read and compare two same-name library copies without changing either entry. */
 export async function libraryCopyContentReview(
   library: LibraryCopyReader,
-  savedId: string,
-  importedId: string,
+  savedId: string | null,
+  importedId: string | null,
 ): Promise<ViewElement> {
   const [savedRead, importedRead] = await Promise.allSettled([
-    library.get(savedId),
-    library.get(importedId),
+    savedId === null ? Promise.resolve(undefined) : library.get(savedId),
+    importedId === null ? Promise.resolve(undefined) : library.get(importedId),
   ]);
   const saved = readSide(
     savedRead.status === "fulfilled" ? savedRead.value : undefined,
     "Saved copy",
+    savedId === null,
   );
   const imported = readSide(
     importedRead.status === "fulfilled" ? importedRead.value : undefined,
     "Imported copy",
+    importedId === null,
   );
   return el(
     "section",

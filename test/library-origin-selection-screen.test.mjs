@@ -20,14 +20,12 @@ function entry(overrides = {}) {
 }
 
 function formValues(html, action = LIBRARY_ORIGIN_SELECT_ACTION) {
-  const form = html.match(
-    new RegExp(
-      `<form[^>]*>([\\s\\S]*?name="action" value="${action}"[\\s\\S]*?)<button[\\s\\S]*?</form>`,
-    ),
-  );
+  const form = [...html.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)]
+    .map((match) => match[0])
+    .find((markup) => markup.includes(`name="action" value="${action}"`));
   assert.ok(form, `form for ${action} exists`);
   const values = {};
-  for (const match of form[1].matchAll(
+  for (const match of form.matchAll(
     /<input\b[^>]*name="([^"]+)"[^>]*value="([^"]*)"[^>]*>/g,
   )) {
     (values[match[1]] ??= []).push(match[2]);
@@ -111,7 +109,9 @@ test("a returning original replaces the alternative choice and never returns the
   const result = await screen.submit(values);
   assert.equal(result.status, "review");
   assert.match(renderPage(result.view), /original copy is available again/i);
-  assert.doesNotMatch(renderPage(result.view), /library-origin-select/);
+  const refreshed = formValues(renderPage(result.view));
+  assert.equal(refreshed.originalMissing[0], "no");
+  assert.equal((await screen.submit(refreshed)).status, "selected");
 });
 
 test("unreadable records prevent selection, including when an alternative is present", async () => {
@@ -178,4 +178,69 @@ test("cancellation returns no reference and does not depend on library availabil
   );
   assert.equal(result.status, "cancelled");
   assert.match(renderPage(result.view), /No copy selected/);
+});
+
+test("stale same-name choice refreshes selectable copies", async () => {
+  const original = entry();
+  const other = entry({ id: "import-id", origin: "imported" });
+  const reader = fakeReader([original, other]);
+  const screen = createLibraryOriginSelectionScreen(original, reader);
+  const html = await screen.page();
+  const forms = [...html.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)].map(
+    (m) => m[0],
+  );
+  const otherForm = forms.find(
+    (form) =>
+      form.includes('value="import-id"') &&
+      form.includes(`value="${LIBRARY_ORIGIN_SELECT_ACTION}"`),
+  );
+  assert.ok(otherForm);
+  const stale = formValues(otherForm);
+  const changed = { ...other, text: "changed" };
+  reader.set([original, changed]);
+  const result = await screen.submit(stale);
+  assert.equal(result.status, "review");
+  const refreshedHtml = renderPage(result.view);
+  const refreshedForms = [
+    ...refreshedHtml.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g),
+  ].map((m) => m[0]);
+  const refreshed = refreshedForms.find(
+    (form) =>
+      form.includes('value="import-id"') &&
+      form.includes(`value="${LIBRARY_ORIGIN_SELECT_ACTION}"`),
+  );
+  assert.ok(refreshed);
+  const chosen = await screen.submit(formValues(refreshed));
+  assert.equal(chosen.status, "selected");
+  assert.deepEqual(chosen.entry, changed);
+});
+
+test("selection checks the candidate and readability in one snapshot", async () => {
+  const original = entry();
+  const other = entry({ id: "import-id", origin: "imported" });
+  let reads = 0;
+  let mode = "clean";
+  const library = {
+    async list() {
+      reads++;
+      if (mode === "throw") throw new Error("read failed");
+      return {
+        entries: [other],
+        unreadable: mode === "unreadable" ? ["broken"] : [],
+      };
+    },
+  };
+  const screen = createLibraryOriginSelectionScreen(original, library);
+  const values = formValues(await screen.page());
+  reads = 0;
+  assert.equal((await screen.submit(values)).status, "selected");
+  assert.equal(reads, 1);
+  for (const failure of ["unreadable", "throw"]) {
+    mode = failure;
+    reads = 0;
+    const result = await screen.submit(values);
+    assert.equal(result.status, "review");
+    assert.match(renderPage(result.view), /could not be fully checked/);
+    assert.equal(reads, 1);
+  }
 });

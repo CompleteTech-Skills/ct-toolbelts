@@ -19,6 +19,12 @@ import {
   type ViewNode,
 } from "./picker-view.ts";
 import type { PickerHandlers } from "./picker-server.ts";
+import {
+  createLibraryOriginInspectionView,
+  LIBRARY_ORIGIN_INSPECT_ACTION,
+  LIBRARY_ORIGIN_INSPECTION_RETURN_ACTION,
+  libraryOriginInspectionRoute,
+} from "./library-origin-inspection.ts";
 
 export const LIBRARY_ORIGIN_SELECT_ACTION = "library-origin-select";
 export const LIBRARY_ORIGIN_CANCEL_ACTION = "library-origin-cancel";
@@ -72,6 +78,7 @@ function viewFor(
   selected: LibraryEntry,
   result: LibraryRevisionSelection,
   message: string | null = null,
+  choices: readonly LibraryEntry[] = [],
 ): PickerView {
   const body: ViewNode[] = [
     el(
@@ -91,9 +98,12 @@ function viewFor(
     body.push(
       el("h2", {}, "Available copy"),
       entryDetails(candidate),
+      libraryOriginInspectionRoute(selected),
+      libraryOriginInspectionRoute(candidate),
       actionForm(
         LIBRARY_ORIGIN_SELECT_ACTION,
         {
+          originalMissing: "yes",
           candidateId: candidate.id,
           candidateOrigin: candidate.origin,
           candidateStoredAt: candidate.storedAt,
@@ -114,6 +124,7 @@ function viewFor(
           : "The original copy is available again.",
       ),
       entryDetails(result.entry),
+      libraryOriginInspectionRoute(result.entry),
     );
   } else if (result.status === "incomplete") {
     body.push(
@@ -129,6 +140,32 @@ function viewFor(
     body.push(
       el("p", { class: "error" }, "Neither copy is currently available."),
     );
+  }
+  if (choices.length > 0 && result.status !== "incomplete") {
+    body.push(el("h2", {}, "Same-name choices"));
+    for (const choice of choices) {
+      body.push(
+        entryDetails(choice),
+        libraryOriginInspectionRoute(choice),
+        actionForm(
+          LIBRARY_ORIGIN_SELECT_ACTION,
+          {
+            originalMissing: result.status === "alternative" ? "yes" : "no",
+            candidateId: choice.id,
+            candidateOrigin: choice.origin,
+            candidateStoredAt: choice.storedAt,
+            candidateName: choice.name,
+            candidateVersion: choice.version,
+            candidateTextSha256: textDigest(choice.text),
+          },
+          el(
+            "button",
+            { type: "submit" },
+            `Choose ${originName(choice.origin)}`,
+          ),
+        ),
+      );
+    }
   }
   body.push(
     actionForm(
@@ -158,15 +195,36 @@ export function createLibraryOriginSelectionScreen(
     throw new TypeError("A library reader is required");
   }
 
+  async function snapshot() {
+    try {
+      const listing = await library.list();
+      const latest = await reconcileLibraryRevisionSelection(selected, {
+        list: async () => listing,
+      });
+      return {
+        latest,
+        choices: listing.entries.filter(
+          (entry) => entry.name === selected.name,
+        ),
+      };
+    } catch {
+      const latest: LibraryRevisionSelection = {
+        status: "incomplete",
+        reason: "read-failed",
+        unreadable: [],
+      };
+      return { latest, choices: [] };
+    }
+  }
+
   async function currentView(
     message: string | null = null,
   ): Promise<PickerView> {
-    return viewFor(
-      selected,
-      await reconcileLibraryRevisionSelection(selected, library),
-      message,
-    );
+    const { latest, choices } = await snapshot();
+    return viewFor(selected, latest, message, choices);
   }
+
+  let inspectionSnapshot: readonly LibraryEntry[] | null = null;
 
   async function submit(
     values: ActionValues,
@@ -182,7 +240,7 @@ export function createLibraryOriginSelectionScreen(
         },
       };
     }
-    const latest = await reconcileLibraryRevisionSelection(selected, library);
+    const { latest, choices } = await snapshot();
     const displayed: Omit<LibraryEntry, "text"> & { textSha256: string } = {
       id: one(values, "candidateId") ?? "",
       origin: one(values, "candidateOrigin") === "saved" ? "saved" : "imported",
@@ -191,24 +249,80 @@ export function createLibraryOriginSelectionScreen(
       version: one(values, "candidateVersion") ?? "",
       textSha256: one(values, "candidateTextSha256") ?? "",
     };
+    const checkedChoice =
+      latest.status === "incomplete"
+        ? undefined
+        : choices.find((entry) => entry.id === displayed.id);
+    const originalMissing = one(values, "originalMissing");
     if (
       action === LIBRARY_ORIGIN_SELECT_ACTION &&
-      latest.status === "alternative" &&
-      one(values, "candidateOrigin") === displayed.origin &&
-      matchesDisplayedEntry(latest.alternative, displayed)
+      (originalMissing === "no" ||
+        (originalMissing === "yes" && latest.status === "alternative")) &&
+      checkedChoice &&
+      matchesDisplayedEntry(checkedChoice, displayed)
     ) {
       const view: PickerView = {
         title: "Library copy selected",
-        body: [entryDetails(latest.alternative)],
-        announcement: `Selected ${originName(latest.alternative.origin)}.`,
+        body: [entryDetails(checkedChoice)],
+        announcement: `Selected ${originName(checkedChoice.origin)}.`,
       };
-      return { status: "selected", entry: latest.alternative, view };
+      return { status: "selected", entry: checkedChoice, view };
     }
     const message =
       latest.status === "incomplete"
         ? "The library could not be fully checked. No copy was selected."
         : "The library changed during review. Check the current copy and submit again.";
-    return { status: "review", view: viewFor(selected, latest, message) };
+    return {
+      status: "review",
+      view: viewFor(selected, latest, message, choices),
+    };
+  }
+
+  async function action(values: ActionValues) {
+    const name = one(values, "name") ?? selected.name;
+    if (one(values, "action") === LIBRARY_ORIGIN_INSPECT_ACTION) {
+      try {
+        const listing = await library.list();
+        inspectionSnapshot = listing.entries.filter(
+          (entry) => entry.name === name,
+        );
+      } catch {
+        inspectionSnapshot = [];
+      }
+      return update(await createLibraryOriginInspectionView(library, name));
+    }
+    if (one(values, "action") === LIBRARY_ORIGIN_INSPECTION_RETURN_ACTION) {
+      let message: string | null = null;
+      try {
+        const listing = await library.list();
+        const now = listing.entries.filter((entry) => entry.name === name);
+        const changed =
+          inspectionSnapshot === null ||
+          listing.unreadable.length > 0 ||
+          now.length !== inspectionSnapshot.length ||
+          inspectionSnapshot.some((before) => {
+            const after = now.find((entry) => entry.origin === before.origin);
+            return (
+              !after ||
+              after.id !== before.id ||
+              after.storedAt !== before.storedAt ||
+              after.version !== before.version ||
+              after.text !== before.text
+            );
+          });
+        if (changed) {
+          message = listing.unreadable.length
+            ? "A library copy became unreadable during inspection. Choices were refreshed."
+            : "A library copy was replaced or changed during inspection. Choices were refreshed.";
+        }
+      } catch {
+        message =
+          "The library became unreadable during inspection. Refresh the choices.";
+      }
+      inspectionSnapshot = null;
+      return update(await currentView(message));
+    }
+    return update((await submit(values)).view);
   }
 
   return {
@@ -217,10 +331,10 @@ export function createLibraryOriginSelectionScreen(
     style: PICKER_STYLE,
     submit,
     actions: {
-      [LIBRARY_ORIGIN_SELECT_ACTION]: async (values) =>
-        update((await submit(values)).view),
-      [LIBRARY_ORIGIN_CANCEL_ACTION]: async (values) =>
-        update((await submit(values)).view),
+      [LIBRARY_ORIGIN_SELECT_ACTION]: action,
+      [LIBRARY_ORIGIN_CANCEL_ACTION]: action,
+      [LIBRARY_ORIGIN_INSPECT_ACTION]: action,
+      [LIBRARY_ORIGIN_INSPECTION_RETURN_ACTION]: action,
     },
   };
 }
