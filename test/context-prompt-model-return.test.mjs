@@ -32,16 +32,6 @@ function memoryStore() {
         values.set(id(key), "skipped");
         return true;
       },
-      async setIfUnasked(key, tokens) {
-        if (values.has(id(key))) return false;
-        values.set(id(key), tokens);
-        return true;
-      },
-      async skipIfUnasked(key) {
-        if (values.has(id(key))) return false;
-        values.set(id(key), "skipped");
-        return true;
-      },
     },
   };
 }
@@ -150,45 +140,53 @@ test("returns to interrupted pair questions with drafts and rechecks current ans
   assert.equal(values.size, 1);
 });
 
-test("a form remains usable after its first save or skip loses", async () => {
-  for (const losingAction of ["save-context-size", "skip-context-size"]) {
+for (const action of ["save-context-size", "skip-context-size"]) {
+  test(`retrying a refused ${action} preserves the other picker's answer`, async () => {
     const { store, values } = memoryStore();
     const stale = createContextPromptModelReturn(store);
     const winner = createContextPromptModelReturn(store);
-    const key = { agent: "codex", model: `model-${losingAction}` };
-    const prompt = request(key.agent, key.model);
+    const prompt = request("codex", "shared-model");
+    const { key } = prompt;
+    const pair = { agent: [key.agent], model: [key.model] };
+    const saved = { state: "set", tokens: 48_000 };
+    const saving = action === "save-context-size";
+    const submission = {
+      ...pair,
+      action: [action],
+      ...(saving ? { tokens: ["32000"] } : {}),
+    };
+    const refusal = saving
+      ? "Already saved as 48000 tokens; 32000 tokens was not saved."
+      : "Already saved as 48000 tokens; your skip was not applied.";
+
     await stale.open(prompt);
     await winner.open(prompt);
-
-    await winner.handle({
+    const accepted = await winner.handle({
+      ...pair,
       action: ["save-context-size"],
-      agent: [key.agent],
-      model: [key.model],
       tokens: ["48000"],
     });
-    const lost = await stale.handle({
-      action: [losingAction],
-      agent: [key.agent],
-      model: [key.model],
-      ...(losingAction === "save-context-size" ? { tokens: ["32000"] } : {}),
-    });
-    assert.ok(lost.view);
-    assert.match(lost.problem ?? "", /not (saved|applied)/);
+    assert.equal(accepted.problem, null);
+    assert.deepEqual(accepted.saved, saved);
 
-    const resubmitted = await stale.handle({
-      action: [losingAction],
-      agent: [key.agent],
-      model: [key.model],
-      ...(losingAction === "save-context-size" ? { tokens: ["32000"] } : {}),
-    });
-    assert.equal(resubmitted.problem, null);
-    assert.equal(resubmitted.view, null);
-    assert.deepEqual(
-      await store.get(key),
-      losingAction === "save-context-size"
-        ? { state: "set", tokens: 32_000 }
-        : { state: "skipped" },
-    );
-    assert.equal(values.size, 1);
-  }
-});
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const refused = await stale.handle(submission);
+      assert.equal(refused.problem, refusal);
+      assert.equal(refused.view.announcement, refusal);
+      assert.deepEqual(refused.saved, saved);
+      assert.equal(
+        refused.freeSpaceLabel,
+        "Free space: 48000 tokens (estimate)",
+      );
+      if (saving) assert.match(renderNodes(refused.view.body), /value="32000"/);
+      assert.deepEqual(await store.get(key), saved);
+      assert.equal(values.size, 1);
+    }
+
+    const reopened = await stale.open(prompt);
+    assert.equal(reopened.problem, null);
+    assert.equal(reopened.view, null);
+    assert.equal(reopened.draft, "");
+    assert.deepEqual(reopened.saved, saved);
+  });
+}

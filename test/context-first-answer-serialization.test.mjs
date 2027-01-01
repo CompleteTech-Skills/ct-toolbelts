@@ -117,38 +117,61 @@ test("first skip wins over a stale save and the losing flow uses the stored answ
   );
 });
 
-test("overlapping first answers share one locked replacement and both adopt the winner", async () => {
-  for (const [leftAction, rightAction] of [
-    ["save-context-size", "skip-context-size"],
-    ["skip-context-size", "save-context-size"],
-  ]) {
-    const file = memoryFile(undefined);
-    const leftStore = openContextSizes(file);
-    const rightStore = openContextSizes(file);
-    const key = { agent: "codex", model: "model-a" };
-    const left = createContextPromptFlow(leftStore);
-    const right = createContextPromptFlow(rightStore);
-    await Promise.all([
-      left.open({ key, report, personPresent: true }),
-      right.open({ key, report, personPresent: true }),
-    ]);
-    const [leftState, rightState] = await Promise.all([
-      left.handle(input(key, leftAction, 48_000)),
-      right.handle(input(key, rightAction, 64_000)),
-    ]);
-    assert.deepEqual(leftState.saved, rightState.saved);
-    assert.equal(file.replacements, 1);
-    assert.deepEqual(JSON.parse(file.content), {
-      '["codex","model-a"]':
-        leftState.saved.state === "set" ? 48_000 : "skipped",
-    });
-    const loser = leftState.problem === null ? rightState : leftState;
-    assert.ok(loser.problem);
-    assert.match(loser.problem, /was not (saved|applied)/);
-  }
-});
+for (const mode of ["shared queue", "independent handles with a shared lock"]) {
+  test(`overlapping first answers write once using ${mode}`, async () => {
+    for (const saveFirst of [true, false]) {
+      const file = memoryFile(undefined);
+      const started = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const handle = {
+        read: file.read,
+        async replace(text) {
+          started.resolve();
+          await release.promise;
+          await file.replace(text);
+        },
+      };
+      // Distinct handles have distinct queues and must rely on the lock alone.
+      const openFile = () =>
+        mode === "shared queue"
+          ? handle
+          : { ...handle, withLock: file.withLock };
+      const first = createContextPromptFlow(openContextSizes(openFile()));
+      const second = createContextPromptFlow(openContextSizes(openFile()));
+      const key = { agent: "codex", model: "model-a" };
+      const request = { key, report, personPresent: true };
+      await Promise.all([first.open(request), second.open(request)]);
+      const save = input(key, "save-context-size", 48_000);
+      const skip = input(key, "skip-context-size");
 
-test("a stale first answer remains conditional after another flow skips", async () => {
+      const pending = first.handle(saveFirst ? save : skip);
+      await started.promise;
+      const competing = second.handle(saveFirst ? skip : save);
+      // Let the competing write reach the queue or lock before committing.
+      await new Promise((resolve) => setImmediate(resolve));
+      release.resolve();
+      const [winner, loser] = await Promise.all([pending, competing]);
+
+      const saved = saveFirst
+        ? { state: "set", tokens: 48_000 }
+        : { state: "skipped" };
+      assertStoredPreview(winner, saved);
+      assertStoredPreview(
+        loser,
+        saved,
+        saveFirst
+          ? "Already saved as 48000 tokens; your skip was not applied."
+          : "This answer was skipped elsewhere; 48000 tokens was not saved.",
+      );
+      assert.equal(file.replacements, 1);
+      assert.deepEqual(JSON.parse(file.content), {
+        '["codex","model-a"]': saveFirst ? 48_000 : "skipped",
+      });
+    }
+  });
+}
+
+test("a refused first answer can be cancelled and changed by an explicit edit", async () => {
   const file = memoryFile(undefined);
   const store = openContextSizes(file);
   const key = { agent: "codex", model: "model-a" };
@@ -158,10 +181,30 @@ test("a stale first answer remains conditional after another flow skips", async 
   await other.open({ key, report, personPresent: true });
   await other.handle(input(key, "skip-context-size"));
 
-  const result = await stale.handle(input(key, "save-context-size", 48_000));
-  assert.deepEqual(result.saved, { state: "skipped" });
-  assert.match(result.problem ?? "", /48000 tokens was not saved/);
+  const save = input(key, "save-context-size", 32_000);
+  const lost = await stale.handle(save);
+  assert.ok(lost.view.editId);
+  const retry = await stale.handle({ ...save, editId: [lost.view.editId] });
+  assertStoredPreview(
+    retry,
+    { state: "skipped" },
+    "This answer was skipped elsewhere; 32000 tokens was not saved.",
+  );
+  assert.match(renderNodes(retry.view.body), /cancel-context-size/);
+  const cancelled = await stale.handle({
+    ...input(key, "cancel-context-size"),
+    editId: [retry.view.editId],
+  });
+  assert.equal(cancelled.cancelled, true);
+  assertStoredPreview(cancelled, { state: "skipped" });
   assert.deepEqual(await store.get(key), { state: "skipped" });
+  assert.equal(file.replacements, 1);
+
+  const edit = await stale.edit();
+  const edited = await stale.handle({ ...save, editId: [edit.view.editId] });
+  assertStoredPreview(edited, { state: "set", tokens: 32_000 });
+  assert.deepEqual(await store.get(key), edited.saved);
+  assert.equal(file.replacements, 2);
 });
 
 test("the suspended preview coordinator keeps an initial answer conditional", async () => {
