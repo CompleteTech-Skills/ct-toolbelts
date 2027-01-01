@@ -60,15 +60,13 @@ function beltsFor(
   return belts;
 }
 
-/** Previews the effect of removing one saved row without mutating pins or delivering belts. */
+/** Previews the effect of removing all equivalent saved rows without mutating pins or delivering belts. */
 export function previewPinRemovalEffective(
   input: PinRemovalEffectivePreviewInput,
 ): PinRemovalEffectivePreview {
-  let removed = false;
   const remainingPins: SavedPin[] = [];
   for (const pin of input.pins) {
-    if (!removed && samePin(pin, input.removing)) {
-      removed = true;
+    if (samePin(pin, input.removing)) {
       continue;
     }
     remainingPins.push({ ...pin });
