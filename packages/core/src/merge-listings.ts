@@ -24,6 +24,16 @@ function key(...parts: string[]): string {
   return JSON.stringify(parts);
 }
 
+const HEX_CONTENT_HASH = /^[a-fA-F0-9]{64}$/;
+
+// Match the connector contract: only 64-digit hex hashes are case-insensitive.
+function contentHashKey(contentHash: string | undefined): string | undefined {
+  if (contentHash === undefined || contentHash === "") return undefined;
+  return HEX_CONTENT_HASH.test(contentHash)
+    ? contentHash.toLowerCase()
+    : contentHash;
+}
+
 function listingFields(item: MergeableListing): (string | null)[] {
   return [
     item.source,
@@ -275,25 +285,20 @@ export function mergeListings<L extends MergeableListing>(
     listings.map((_, index) => index),
     (index) => {
       const item = listings[index]!;
-      return item.repo === undefined &&
-        item.contentHash !== undefined &&
-        item.contentHash !== ""
-        ? item.contentHash
+      return item.repo === undefined
+        ? contentHashKey(item.contentHash)
         : undefined;
     },
   );
   const knownByHash = new Map<string, Set<number>>();
   for (let index = 0; index < listings.length; index += 1) {
     const item = listings[index]!;
-    if (
-      item.repo === undefined ||
-      item.contentHash === undefined ||
-      item.contentHash === ""
-    )
-      continue;
-    const roots = knownByHash.get(item.contentHash) ?? new Set<number>();
+    if (item.repo === undefined) continue;
+    const hashKey = contentHashKey(item.contentHash);
+    if (hashKey === undefined) continue;
+    const roots = knownByHash.get(hashKey) ?? new Set<number>();
     roots.add(find(index));
-    knownByHash.set(item.contentHash, roots);
+    knownByHash.set(hashKey, roots);
   }
   for (const [hash, bucket] of repoLessHashes) {
     const knownRoots = knownByHash.get(hash) ?? new Set<number>();
