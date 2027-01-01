@@ -62,20 +62,32 @@ function facts(item, observedVersions) {
 }
 
 function visibleRows(html) {
-  return [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(([, content]) => ({
-    content,
-    heading: content.match(/<h3>([\s\S]*?)<\/h3>/)?.[1],
-    versions: [...content.matchAll(/<code>([\s\S]*?)<\/code>/g)].map(
-      ([, version]) => version,
-    ),
-    links: [...content.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map(
-      ([, attributes, text]) => ({
-        attributes,
-        text,
-        href: attributes.match(/\bhref="([^"]*)"/)?.[1],
-      }),
-    ),
-  }));
+  const headings = [...html.matchAll(/<h3>[\s\S]*?<\/h3>/g)];
+  return headings.map((heading, index) => {
+    const nextRow = headings[index + 1]
+      ? html.lastIndexOf("<li>", headings[index + 1].index)
+      : html.indexOf("</ul></section>", heading.index);
+    const content = html.slice(
+      heading.index,
+      nextRow < 0 ? undefined : nextRow,
+    );
+    return {
+      content,
+      heading: content.match(/<h3>([\s\S]*?)<\/h3>/)?.[1],
+      versions: [
+        ...(
+          content.match(/<p>Previous version:[\s\S]*?<\/p>/)?.[0] ?? ""
+        ).matchAll(/<code>([\s\S]*?)<\/code>/g),
+      ].map(([, version]) => version),
+      links: [...content.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map(
+        ([, attributes, text]) => ({
+          attributes,
+          text,
+          href: attributes.match(/\bhref="([^"]*)"/)?.[1],
+        }),
+      ),
+    };
+  });
 }
 
 test("mixed 40 and 64 character evidence reaches the picker with exact comparisons", () => {
@@ -161,7 +173,8 @@ test("mixed 40 and 64 character evidence reaches the picker with exact compariso
   assert.equal(rows[2].heading, "tool: check_links on server site-tools");
   assert.deepEqual(rows[2].versions, [oldTool, newTool]);
   assert.equal(rows[2].links.length, 0);
-  assert.match(rows[2].content, /Changed fields: description, inputSchema\./);
+  assert.match(rows[2].content, /<li><code>description<\/code><\/li>/);
+  assert.match(rows[2].content, /<li><code>inputSchema<\/code><\/li>/);
   assert.doesNotMatch(html, /guide/);
   assert.deepEqual(
     rows.flatMap((row) => row.links.map((link) => link.href)),

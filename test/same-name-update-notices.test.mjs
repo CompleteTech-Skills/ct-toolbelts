@@ -67,7 +67,13 @@ const beta = makeNotice(
 
 function renderedRows(notices) {
   const html = renderNodes([updateNoticesSection(notices)]);
-  return [...html.matchAll(/<li>(.*?)<\/li>/g)].map((match) => match[1]);
+  const headings = [...html.matchAll(/<h3>[\s\S]*?<\/h3>/g)];
+  return headings.map((heading, index) => {
+    const nextRow = headings[index + 1]
+      ? html.lastIndexOf("<li>", headings[index + 1].index)
+      : html.indexOf("</ul></section>", heading.index);
+    return html.slice(heading.index, nextRow < 0 ? undefined : nextRow);
+  });
 }
 
 test("same-name tool warnings keep each server's evidence and details together", () => {
@@ -75,13 +81,14 @@ test("same-name tool warnings keep each server's evidence and details together",
 
   assert.equal(rows.length, 2);
   assert.match(rows[0], /search on server alpha-server/);
-  assert.match(rows[0], /Changed fields: description, inputSchema/);
+  assert.match(rows[0], /<li><code>description<\/code><\/li>/);
+  assert.match(rows[0], /<li><code>inputSchema<\/code><\/li>/);
   assert.ok(rows[0].includes(versions.alphaPrevious));
   assert.ok(rows[0].includes(versions.alphaCurrent));
   assert.doesNotMatch(rows[0], /beta-server|outputSchema|[34]{64}/);
 
   assert.match(rows[1], /search on server beta-server/);
-  assert.match(rows[1], /Changed fields: outputSchema/);
+  assert.match(rows[1], /<li><code>outputSchema<\/code><\/li>/);
   assert.ok(rows[1].includes(versions.betaPrevious));
   assert.ok(rows[1].includes(versions.betaCurrent));
   assert.doesNotMatch(rows[1], /alpha-server|inputSchema|[12]{64}/);
@@ -92,19 +99,20 @@ test("reversing notices and removing one cannot leave cross-item details", () =>
   const reversedRows = renderedRows([beta, alpha]);
   assert.equal(reversedRows.length, 2);
   assert.match(reversedRows[0], /search on server beta-server/);
-  assert.match(reversedRows[0], /Changed fields: outputSchema/);
+  assert.match(reversedRows[0], /<li><code>outputSchema<\/code><\/li>/);
   assert.ok(reversedRows[0].includes(versions.betaPrevious));
   assert.ok(reversedRows[0].includes(versions.betaCurrent));
   assert.doesNotMatch(reversedRows[0], /alpha-server|inputSchema|[12]{64}/);
   assert.match(reversedRows[1], /search on server alpha-server/);
-  assert.match(reversedRows[1], /Changed fields: description, inputSchema/);
+  assert.match(reversedRows[1], /<li><code>description<\/code><\/li>/);
+  assert.match(reversedRows[1], /<li><code>inputSchema<\/code><\/li>/);
   assert.ok(reversedRows[1].includes(versions.alphaPrevious));
   assert.ok(reversedRows[1].includes(versions.alphaCurrent));
 
   const remainingRows = renderedRows([beta]);
   assert.equal(remainingRows.length, 1);
   assert.match(remainingRows[0], /search on server beta-server/);
-  assert.match(remainingRows[0], /Changed fields: outputSchema/);
+  assert.match(remainingRows[0], /<li><code>outputSchema<\/code><\/li>/);
   assert.ok(remainingRows[0].includes(versions.betaPrevious));
   assert.ok(remainingRows[0].includes(versions.betaCurrent));
   assert.doesNotMatch(remainingRows[0], /alpha-server|inputSchema|[12]{64}/);

@@ -64,9 +64,22 @@ function noticeRow(notice: UpdateNotice): ViewElement {
     );
   }
 
-  if (notice.kind === "tool" && notice.changedFields.length > 0) {
+  if (notice.kind === "tool") {
     details.push(
-      el("p", {}, "Changed fields: ", notice.changedFields.join(", "), "."),
+      notice.changedFields.length > 0
+        ? el(
+            "div",
+            {},
+            el("p", {}, "Changed fields:"),
+            el(
+              "ul",
+              {},
+              ...notice.changedFields.map((field) =>
+                el("li", {}, el("code", {}, field)),
+              ),
+            ),
+          )
+        : el("p", {}, "Changed fields: Field evidence unavailable."),
     );
   }
 

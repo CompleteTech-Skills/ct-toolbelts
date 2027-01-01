@@ -123,6 +123,6 @@ test("tool notices without comparison URLs remain informational", () => {
   const row = section.children[1].children[0];
   assert.equal(linksIn(row).length, 0);
   const html = renderNodes([section]);
-  assert.match(html, /Changed fields: description/);
+  assert.match(html, /<li><code>description<\/code><\/li>/);
   assert.doesNotMatch(html, /<a\b/);
 });

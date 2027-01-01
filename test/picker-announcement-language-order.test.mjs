@@ -342,7 +342,7 @@ test("isolates mixed names and numeric versions in belt view and update notices"
   assert.match(noticesHtml, /<code>1\.3\.0<\/code>/);
   assert.equal(
     copyText(noticesHtml),
-    `Updates covered by your approvaltool: ${ARABIC_NAME} on server atlas-toolsPrevious version: 1.2.3; current version: 1.3.0.Compare versionsChanged fields: description.`,
+    `Updates covered by your approvaltool: ${ARABIC_NAME} on server atlas-toolsPrevious version: 1.2.3; current version: 1.3.0.Compare versionsChanged fields:description`,
   );
 });
 

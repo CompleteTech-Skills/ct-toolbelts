@@ -59,7 +59,12 @@ function makeEvidence({
 }
 
 function extractCodes(html) {
-  return [...html.matchAll(/<code>([^<]+)<\/code>/g)].map((match) => match[1]);
+  const versionParagraphs = [
+    ...html.matchAll(
+      /<p>Previous version: <code>([^<]+)<\/code>; current version: <code>([^<]+)<\/code>\.<\/p>/g,
+    ),
+  ];
+  return versionParagraphs.flatMap((match) => [match[1], match[2]]);
 }
 
 async function runToolComparison(
@@ -212,7 +217,9 @@ for (const item of removalCases) {
     assert.ok(html.includes("Updates covered by your approval"));
     assert.ok(html.includes(`<h3>tool: ${TOOL_NAME} on server ${SERVER}</h3>`));
     assert.deepEqual(extractCodes(html), [beforeFingerprint, afterFingerprint]);
-    assert.ok(html.includes(`<p>Changed fields: ${joined}.</p>`));
+    assert.ok(html.includes(`<p>Changed fields:</p><ul>`));
+    for (const field of item.expectedFields)
+      assert.ok(html.includes(`<li><code>${field}</code></li>`));
     assert.doesNotMatch(html, /MARKER_OUTPUT_DETAIL|MARKER_ANNOTATION_DETAIL/);
     assertNoComparisonLink(notice, html);
   });
@@ -270,7 +277,9 @@ for (const item of removalCases) {
       trimmedFingerprint,
       forwardFingerprint,
     ]);
-    assert.ok(html.includes(`<p>Changed fields: ${joined}.</p>`));
+    assert.ok(html.includes(`<p>Changed fields:</p><ul>`));
+    for (const field of item.expectedFields)
+      assert.ok(html.includes(`<li><code>${field}</code></li>`));
     assertNoComparisonLink(notice, html);
   });
 }

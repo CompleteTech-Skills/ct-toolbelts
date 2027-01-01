@@ -51,11 +51,19 @@ function makeDecision({
 }
 
 function extractRows(html) {
-  return [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((match) => match[1]);
+  const headings = [...html.matchAll(/<h3>[\s\S]*?<\/h3>/g)];
+  return headings.map((heading, index) => {
+    const nextRow = headings[index + 1]
+      ? html.lastIndexOf("<li>", headings[index + 1].index)
+      : html.indexOf("</ul></section>", heading.index);
+    return html.slice(heading.index, nextRow < 0 ? undefined : nextRow);
+  });
 }
 
 function extractCodes(rowHtml) {
-  return [...rowHtml.matchAll(/<code>([^<]+)<\/code>/g)].map(
+  const versions =
+    rowHtml.match(/<p>Previous version:[\s\S]*?<\/p>/)?.[0] ?? "";
+  return [...versions.matchAll(/<code>([^<]+)<\/code>/g)].map(
     (match) => match[1],
   );
 }
@@ -303,11 +311,13 @@ test("tool compact messages and picker details agree across abbreviation boundar
       const joined = item.changedFields.join(", ");
       assert.deepEqual(notice.changedFields, item.changedFields);
       assert.ok(notice.text.includes(`Changed fields: ${joined}.`));
-      assert.ok(row.includes(`<p>Changed fields: ${joined}.</p>`));
+      for (const field of item.changedFields) {
+        assert.ok(row.includes(`<li><code>${field}</code></li>`));
+      }
     } else {
       assert.deepEqual(notice.changedFields, []);
       assert.ok(notice.text.includes("No comparison is available."));
-      assert.doesNotMatch(row, /Changed fields:/);
+      assert.match(row, /Changed fields: Field evidence unavailable\./);
     }
   }
 });
@@ -362,7 +372,7 @@ test("mixed skill and tool notices render together in order without cross-row le
   assert.doesNotMatch(rows[0], /local-mcp|Changed fields:/);
 
   assert.match(rows[1], /<h3>tool: lookup on server local-mcp<\/h3>/);
-  assert.ok(rows[1].includes("<p>Changed fields: description.</p>"));
+  assert.ok(rows[1].includes("<li><code>description</code></li>"));
   assert.doesNotMatch(rows[1], /<a\b|github\.com/);
 });
 
