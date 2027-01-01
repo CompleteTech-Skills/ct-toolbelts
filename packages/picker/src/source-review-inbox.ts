@@ -434,9 +434,6 @@ export function createSourceReviewInbox(
     snapshot: SourceReviewSnapshot,
     message: string,
   ): SourceReviewInboxStepResult {
-    recordedAcceptIds.clear();
-    deferredIds.clear();
-    trackedRevision = snapshot.state.list.revision;
     return {
       status: "superseded",
       revision: snapshot.state.list.revision,
