@@ -60,6 +60,7 @@ test("renders same-name tools on separate server rows without a comparison URL",
   const html = renderNodes([updateNoticesSection([first, second])]);
 
   assert.equal((html.match(/<h3>tool:/g) ?? []).length, 2);
+  assert.equal((html.match(/<ul>/g) ?? []).length, 3);
   assert.match(html, /search on server alpha/);
   assert.match(html, /search on server beta/);
   assert.match(html, /<li><code>description<\/code><\/li>/);
