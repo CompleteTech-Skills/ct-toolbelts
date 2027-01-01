@@ -45,7 +45,6 @@ function noticeDetail(notice: UpdateNotice, index: number): ViewNode {
       : [
           el("p", {}, el("a", { href: notice.changesUrl }, "Compare versions")),
         ]),
-    el("p", {}, el("a", { href: "#notice-list" }, "Return to all notices")),
   );
 }
 
@@ -85,31 +84,25 @@ export function noticeComparisonAvailability(
     ...category,
     notices: grouped[index]!,
   }));
+  const summaryHeadingId = "comparison-availability-heading";
   const summary = el(
     "section",
-    {},
-    el("h2", {}, "Update comparison availability"),
+    { "aria-labelledby": summaryHeadingId },
+    el("h2", { id: summaryHeadingId }, "Update comparison availability"),
     el(
       "ul",
       {},
       ...populated.map((category) =>
-        el(
-          "li",
-          {},
-          el(
-            "a",
-            { href: `#${category.id}` },
-            `${category.title}: ${category.notices.length}`,
-          ),
-        ),
+        el("li", {}, `${category.title}: ${category.notices.length}`),
       ),
     ),
   );
-  const details = populated.map((category) =>
-    el(
+  const details = populated.map((category) => {
+    const headingId = `${category.id}-heading`;
+    return el(
       "section",
-      { id: category.id },
-      el("h2", {}, category.title),
+      { id: category.id, "aria-labelledby": headingId },
+      el("h2", { id: headingId }, category.title),
       category.notices.length === 0
         ? el("p", {}, "No notices in this category.")
         : el(
@@ -119,9 +112,8 @@ export function noticeComparisonAvailability(
               noticeDetail(notice, index),
             ),
           ),
-      el("p", {}, el("a", { href: "#notice-list" }, "Return to all notices")),
-    ),
-  );
+    );
+  });
 
   return el(
     "section",
