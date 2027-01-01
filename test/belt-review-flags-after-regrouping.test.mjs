@@ -53,6 +53,16 @@ function approvalQuestionRows(html) {
   return rows;
 }
 
+function summaryItemRows(html) {
+  return [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((match) => match[1]);
+}
+
+function summaryItemRow(html, id) {
+  const rows = summaryItemRows(html).filter((row) => row.includes(`(${id})`));
+  assert.equal(rows.length, 1, `one summary row for ${id}`);
+  return rows[0];
+}
+
 test("successive regrouped reviews keep flags on stable items and questions unique", () => {
   const first = request([
     item("covered-id", "covered-skill", "Alpha", {
@@ -158,21 +168,23 @@ test("successive regrouped reviews keep flags on stable items and questions uniq
   const reassignmentHtml = renderNodes(
     beltReviewProviderReassignmentView(first, second).body,
   );
-  assert.match(
-    reassignmentHtml,
-    /\(moving-id\)[\s\S]*Provider not known → Alpha/,
-  );
-  assert.match(reassignmentHtml, /\(moving-id\)[\s\S]*Trust: Unverified/);
-  assert.match(reassignmentHtml, /\(moving-id\)[\s\S]*Flags: Initial warning/);
+  const movingProviderRow = summaryItemRow(reassignmentHtml, "moving-id");
+  assert.match(movingProviderRow, /Provider: Provider not known → Alpha/);
+  assert.match(movingProviderRow, /Version: v1\.0\.0/);
+  assert.match(movingProviderRow, /Trust: Unverified/);
+  assert.match(movingProviderRow, /Flags: Initial warning/);
   assert.equal(occurrences(reassignmentHtml, "(moving-id)"), 1);
-  assert.match(
-    reassignmentHtml,
-    /\(tool-id\)[\s\S]*Provider not known → Alpha[\s\S]*Flags: Server notice, Tool warning/,
-  );
+  const toolProviderRow = summaryItemRow(reassignmentHtml, "tool-id");
+  assert.match(toolProviderRow, /Provider: Provider not known → Alpha/);
+  assert.match(toolProviderRow, /Version: v1\.0\.0/);
+  assert.match(toolProviderRow, /Trust: Community/);
+  assert.match(toolProviderRow, /Flags: Server notice, Tool warning/);
   assert.equal(occurrences(reassignmentHtml, "(tool-id)"), 1);
-  assert.doesNotMatch(
-    reassignmentHtml,
-    /\(staying-id\)[\s\S]*Provider not known/,
+  assert.equal(
+    summaryItemRows(reassignmentHtml).filter((row) =>
+      row.includes("(staying-id)"),
+    ).length,
+    0,
   );
 
   const flags = compareBeltReviewFlags(first, second);
@@ -191,21 +203,21 @@ test("successive regrouped reviews keep flags on stable items and questions uniq
     ["version-id"],
   );
   const flagsHtml = renderNodes(beltReviewFlagChangesView(first, second).body);
-  assert.match(
-    flagsHtml,
-    /\(staying-id\)[\s\S]*Added flags: Beta-only warning[\s\S]*Trust unchanged: Community[\s\S]*Version unchanged: v1\.0\.0/,
-  );
-  assert.match(
-    flagsHtml,
-    /\(version-id\)[\s\S]*Trust unchanged: Verified[\s\S]*Version changed: v2\.4\.0 → v2\.4\.1/,
-  );
-  assert.match(
-    flagsHtml,
-    /\(tool-id\)[\s\S]*Added flags: Tool warning[\s\S]*Trust unchanged: Community[\s\S]*Version unchanged: v1\.0\.0/,
-  );
-  assert.doesNotMatch(
-    flagsHtml,
-    /\(moving-id\)[\s\S]*Added flags: Beta-only warning/,
+  const stayingFlagRow = summaryItemRow(flagsHtml, "staying-id");
+  assert.match(stayingFlagRow, /Added flags: Beta-only warning/);
+  assert.match(stayingFlagRow, /Trust unchanged: Community/);
+  assert.match(stayingFlagRow, /Version unchanged: v1\.0\.0/);
+  const versionFlagRow = summaryItemRow(flagsHtml, "version-id");
+  assert.match(versionFlagRow, /Trust unchanged: Verified/);
+  assert.match(versionFlagRow, /Version changed: v2\.4\.0 → v2\.4\.1/);
+  const toolFlagRow = summaryItemRow(flagsHtml, "tool-id");
+  assert.match(toolFlagRow, /Added flags: Tool warning/);
+  assert.match(toolFlagRow, /Trust unchanged: Community/);
+  assert.match(toolFlagRow, /Version unchanged: v1\.0\.0/);
+  assert.equal(
+    summaryItemRows(flagsHtml).filter((row) => row.includes("(moving-id)"))
+      .length,
+    0,
   );
 
   for (const comparisonHtml of [reassignmentHtml, flagsHtml]) {
