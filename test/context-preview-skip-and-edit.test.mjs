@@ -32,12 +32,12 @@ function memoryFile() {
       writeGate = value;
     },
     async read() {
+      if (readGate) await readGate;
       if (failReadAfterReplace) {
         failReadAfterReplace = false;
         throw new Error("synthetic read failure after replace");
       }
       if (failRead) throw new Error("synthetic read failure");
-      if (readGate) await readGate;
       return content;
     },
     async replace(next) {
@@ -148,6 +148,34 @@ test("an incoming report during edit is used when the selection resumes", async 
   assert.deepEqual(resumed[0].selectedItemIds, ids);
 });
 
+test("a report passed to edit is retained through its settings read", async () => {
+  const controller = createContextPreviewSkipAndEdit(
+    openContextSizes(memoryFile()),
+  );
+  const resumed = [];
+  await controller.suspend(request(), ids, (preview) => resumed.push(preview));
+  await controller.handle(skip());
+
+  const edited = await controller.edit(
+    request({
+      report: { totalWindow: 180_000, freeSpace: 8_000 },
+      phase: "mid-session",
+    }),
+  );
+  assert.deepEqual(edited.chosen, { tokens: 180_000, estimate: false });
+  assert.equal(edited.freeSpaceLabel, "Free space: 8000 tokens");
+
+  const result = await controller.handle({
+    ...save(64_000),
+    editId: [edited.view.editId],
+  });
+  assert.deepEqual(result.state.chosen, { tokens: 180_000, estimate: false });
+  assert.deepEqual(resumed.at(-1).state.chosen, {
+    tokens: 180_000,
+    estimate: false,
+  });
+});
+
 test("failed saves keep the preview suspended and preserve the edit for retry", async () => {
   const file = memoryFile();
   const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
@@ -198,6 +226,26 @@ test("refresh during the edit settings read is reconciled before the save", asyn
   assert.equal(result.state.estimate, false);
   assert.deepEqual(result.state.chosen, { tokens: 180_000, estimate: false });
   assert.equal(resumed.length, 1);
+});
+
+test("a report during the initial settings read waits for the flow and suppresses the question", async () => {
+  const file = memoryFile();
+  const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
+  const gate = deferred();
+  file.readGate = gate.promise;
+  const suspending = controller.suspend(request(), ids, () => {});
+  await Promise.resolve();
+  const updated = controller.refresh(
+    request({ report: { totalWindow: 180_000, freeSpace: 8_000 } }),
+  );
+  assert.equal(updated, undefined);
+  assert.equal(await controller.handle(skip()), null);
+
+  file.readGate = undefined;
+  gate.resolve();
+  const state = await suspending;
+  assert.equal(state.shouldPrompt, false);
+  assert.deepEqual(state.chosen, { tokens: 180_000, estimate: false });
 });
 
 test("a different incoming load cannot replace the retained preview selection", async () => {
@@ -274,6 +322,81 @@ test("failed resume callbacks can be retried without another settings write", as
   assert.equal(retried.resumed, true);
   assert.equal(calls, 2);
   assert.equal(file.writes, writes);
+});
+
+test("retrying a failed callback applies its latest report", async () => {
+  const controller = createContextPreviewSkipAndEdit(
+    openContextSizes(memoryFile()),
+  );
+  let calls = 0;
+  const states = [];
+  await controller.suspend(request(), ids, ({ state }) => {
+    states.push(state);
+    calls += 1;
+    if (calls === 1) throw new Error("synthetic callback failure");
+  });
+  await assert.rejects(controller.handle(skip()), /synthetic callback failure/);
+  const retried = await controller.handle(
+    skip(),
+    request({ report: { totalWindow: 180_000, freeSpace: 8_000 } }),
+  );
+  assert.equal(retried.resumed, true);
+  assert.deepEqual(retried.state.chosen, { tokens: 180_000, estimate: false });
+  assert.deepEqual(states.at(-1).chosen, { tokens: 180_000, estimate: false });
+});
+
+test("a report received during a settings write is retained for the callback", async () => {
+  const file = memoryFile();
+  const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
+  const resumed = [];
+  await controller.suspend(request(), ids, (preview) => resumed.push(preview));
+  const gate = deferred();
+  file.writeGate = gate.promise;
+  const submitting = controller.handle(skip());
+  await Promise.resolve();
+  const duringWrite = await controller.handle(
+    skip(),
+    request({
+      report: { totalWindow: 180_000, freeSpace: 8_000 },
+      phase: "mid-session",
+    }),
+  );
+  assert.equal(duringWrite.resumed, false);
+  file.writeGate = undefined;
+  gate.resolve();
+
+  const result = await submitting;
+  assert.equal(result.resumed, true);
+  assert.deepEqual(result.state.chosen, { tokens: 180_000, estimate: false });
+  assert.deepEqual(resumed[0].state.chosen, {
+    tokens: 180_000,
+    estimate: false,
+  });
+});
+
+test("a report arriving during a failed post-save reread is retained", async () => {
+  const file = memoryFile();
+  const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
+  const resumed = [];
+  await controller.suspend(request(), ids, (preview) => resumed.push(preview));
+  const gate = deferred();
+  file.readGate = gate.promise;
+  file.failReadAfterReplace = true;
+  const submitting = controller.handle(skip());
+  await Promise.resolve();
+  controller.refresh(
+    request({ report: { totalWindow: 180_000, freeSpace: 8_000 } }),
+  );
+  file.readGate = undefined;
+  gate.resolve();
+
+  const result = await submitting;
+  assert.equal(result.resumed, true);
+  assert.deepEqual(result.state.chosen, { tokens: 180_000, estimate: false });
+  assert.deepEqual(resumed[0].state.chosen, {
+    tokens: 180_000,
+    estimate: false,
+  });
 });
 
 test("a failed post-save reread resumes with the written state and remains editable", async () => {

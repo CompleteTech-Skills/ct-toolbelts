@@ -30,7 +30,7 @@ export type ContextPreviewSkipAndEdit = {
     values: ActionValues,
     latestRequest?: ContextPromptRequest,
   ): Promise<ContextPreviewSkipAndEditResult | null>;
-  refresh(request: ContextPromptRequest): ContextPromptState;
+  refresh(request: ContextPromptRequest): ContextPromptState | undefined;
 };
 
 type Preview = {
@@ -94,12 +94,15 @@ export function createContextPreviewSkipAndEdit(
         callbackPending: false,
       };
       preview = current;
-      const state = await flow.open(request);
+      await flow.open(request);
+      if (preview === current) {
+        if (current.request !== request) await flow.open(current.request);
+      }
       if (preview === current) {
         current.state = flow.refresh(current.request);
         current.promptOpen = current.state.shouldPrompt;
       }
-      return state;
+      return current.state ?? flow.refresh(current.request);
     },
 
     async edit(request) {
@@ -110,21 +113,28 @@ export function createContextPreviewSkipAndEdit(
       if (preview.busy) throw new Error("The context preview is being resumed");
       const current = preview;
       const next = request ? previewUpdate(current, request) : current.request;
+      current.request = next;
       const flow = createContextPromptFlow(store);
-      const state = await flow.edit(next);
+      await flow.edit(next);
       if (preview === current && !current.busy) {
-        const latest = current.request;
         current.flow = flow;
-        current.state = flow.refresh(latest);
+        current.state = flow.refresh(current.request);
         current.promptOpen = true;
         current.callbackPending = false;
       }
-      return preview === current ? current.state! : state;
+      return preview === current
+        ? current.state!
+        : flow.refresh(current.request);
     },
 
     refresh(request) {
       if (!preview)
         throw new Error("No context preview is available to refresh");
+      if (!preview.state) {
+        if (sameKey(preview.key, request.key))
+          preview.request = previewUpdate(preview, request);
+        return undefined;
+      }
       if (!sameKey(preview.key, request.key))
         return preview.flow.refresh(request);
       preview.request = previewUpdate(preview, request);
@@ -139,7 +149,15 @@ export function createContextPreviewSkipAndEdit(
       if (latestRequest && !sameKey(current.key, latestRequest.key)) {
         return { state: current.flow.refresh(latestRequest), resumed: false };
       }
-      if (current.busy) return { state: current.state!, resumed: false };
+      if (latestRequest) {
+        current.request = current.busy
+          ? withContextReport(current.request, latestRequest)
+          : previewUpdate(current, latestRequest);
+        if (current.state)
+          current.state = current.flow.refresh(current.request);
+      }
+      if (!current.state) return null;
+      if (current.busy) return { state: current.state, resumed: false };
       if (current.callbackPending) {
         current.busy = true;
         try {
@@ -158,8 +176,6 @@ export function createContextPreviewSkipAndEdit(
       if (!current.promptOpen || current.busy) {
         return { state: current.state!, resumed: false };
       }
-      if (latestRequest)
-        current.request = previewUpdate(current, latestRequest);
       const invalid = current.flow.validate(values);
       if (invalid) {
         current.state = invalid;
@@ -177,11 +193,15 @@ export function createContextPreviewSkipAndEdit(
         const request = current.request;
         if (!state.cancelled) {
           try {
-            current.state = await current.flow.open(request);
+            const opened = await current.flow.open(request);
+            if (preview !== current) return null;
+            current.state = current.flow.refresh(current.request);
+            // Keep the opened state when no newer request arrived during the read.
+            if (current.request === request) current.state = opened;
           } catch {
             // The answer is already written. Keep the state returned by
             // handle() so a transient read failure cannot strand the preview.
-            current.state = state;
+            current.state = current.flow.refresh(current.request);
           }
           if (preview !== current) return null;
         } else {
