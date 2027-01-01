@@ -182,7 +182,7 @@ test("treats empty filter objects and empty filter text as no eligible search", 
     entry({ id: "skill:b", name: "alpha beta" }),
   ];
 
-  for (const filters of [{}, { task: "" }]) {
+  for (const filters of [{}, { task: "" }, { useCase: "" }]) {
     const result = compareRankingTermRemoval(
       entries,
       { text: "alpha", filters },
