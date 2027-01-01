@@ -1,3 +1,11 @@
+import {
+  applyItemText,
+  createItemTextAccumulator,
+  estimateTokensFromCodePoints,
+  type ItemTextAccumulator,
+  type TextContentEffect,
+} from "./item-text-accumulator.ts";
+
 export type SeenEvent = (
   { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
 ) & {
@@ -59,37 +67,9 @@ const eventNames = new Set([
 
 type EstimatedItem = {
   item: UsageItem;
-  codePoints: number;
-  lastCodeUnit?: number;
-  represented: Set<string>;
-  parts: Map<string, Set<string>>;
+  textState: ItemTextAccumulator;
   codeMode: boolean;
-  currentText?: string;
-  currentOnly: boolean;
 };
-
-function countCodePoints(text: string): number {
-  let count = 0;
-  for (const _ of text) count += 1;
-  return count;
-}
-
-function appendText(estimate: EstimatedItem, text: string): void {
-  estimate.codePoints += countCodePoints(text);
-  if (text.length === 0) return;
-
-  const first = text.charCodeAt(0);
-  if (
-    estimate.lastCodeUnit !== undefined &&
-    estimate.lastCodeUnit >= 0xd800 &&
-    estimate.lastCodeUnit <= 0xdbff &&
-    first >= 0xdc00 &&
-    first <= 0xdfff
-  ) {
-    estimate.codePoints -= 1;
-  }
-  estimate.lastCodeUnit = text.charCodeAt(text.length - 1);
-}
 
 /** Report agent usage when available; otherwise estimate it from observed events. */
 export function contextUsage(input: {
@@ -157,18 +137,15 @@ export function contextUsage(input: {
           inContext: false,
           ...(event.kind === "tool" ? { definitionInContext: false } : {}),
         },
-        codePoints: 0,
-        represented: new Set(),
-        parts: new Map(),
+        textState: createItemTextAccumulator(),
         codeMode: event.codeMode ?? false,
-        currentOnly: false,
       };
       byServer.set(event.name, estimate);
       items.push(estimate);
     }
 
     const beforeTokens = estimate.item.tokens;
-    let contentEffect: UsageEventTrace["contentEffect"] = "none";
+    let contentEffect: TextContentEffect = "none";
 
     if (event.codeMode !== undefined) estimate.codeMode = event.codeMode;
     if (event.resident !== undefined) estimate.item.resident = event.resident;
@@ -192,69 +169,22 @@ export function contextUsage(input: {
       estimate.item.inContext = true;
     if (event.event === "unloaded") estimate.item.loaded = false;
 
+    contentEffect = applyItemText(estimate.textState, event);
     if (event.text !== undefined) {
-      const text = event.text;
       if (event.textMode === "current") {
-        contentEffect = "replaced";
-        const previous = estimate.currentText;
-        if (
-          estimate.currentOnly &&
-          previous !== undefined &&
-          text.length >= previous.length &&
-          text.startsWith(previous)
-        ) {
-          if (text.length > previous.length) {
-            appendText(estimate, text.slice(previous.length));
-            estimate.represented.add(text);
-            estimate.currentText = text;
-          }
-        } else {
-          estimate.codePoints = countCodePoints(text);
-          estimate.lastCodeUnit =
-            text.length === 0 ? undefined : text.charCodeAt(text.length - 1);
-          estimate.represented = new Set(
-            [...estimate.represented].filter((fragment) =>
-              text.includes(fragment),
-            ),
-          );
-          for (const [part, fragments] of estimate.parts) {
-            const retained = new Set(
-              [...fragments].filter((fragment) => text.includes(fragment)),
-            );
-            if (retained.size === 0) estimate.parts.delete(part);
-            else estimate.parts.set(part, retained);
-          }
-          estimate.represented.add(text);
-          estimate.currentText = text;
-          estimate.currentOnly = true;
-        }
-        estimate.item.inContext = text.length > 0;
-        if (event.kind === "tool" && text.length === 0) {
+        estimate.item.inContext = event.text.length > 0;
+        if (event.kind === "tool" && event.text.length === 0) {
           estimate.item.definitionInContext = false;
         }
-      } else if (event.part !== undefined) {
-        let fragments = estimate.parts.get(event.part);
-        if (fragments === undefined) {
-          fragments = new Set();
-          estimate.parts.set(event.part, fragments);
-        }
-        if (!fragments.has(text)) {
-          contentEffect = "added";
-          appendText(estimate, text);
-          fragments.add(text);
-          estimate.represented.add(text);
-          estimate.currentOnly = false;
-        } else contentEffect = "repeated";
-      } else if (!estimate.represented.has(text)) {
-        contentEffect = "added";
-        appendText(estimate, text);
-        estimate.represented.add(text);
-        estimate.currentOnly = false;
-      } else contentEffect = "repeated";
-      estimate.item.tokens = Math.ceil(estimate.codePoints / 4);
+      }
+      estimate.item.tokens = estimateTokensFromCodePoints(
+        estimate.textState.codePoints,
+      );
     }
     if (event.resident === true) {
-      estimate.item.residentTokens = estimate.item.tokens;
+      estimate.item.residentTokens = estimateTokensFromCodePoints(
+        estimate.textState.residentCodePoints ?? 0,
+      );
     } else if (event.resident === false) {
       delete estimate.item.residentTokens;
     }

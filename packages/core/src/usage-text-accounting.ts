@@ -1,4 +1,10 @@
 import type { SeenEvent } from "./estimated-usage.ts";
+import {
+  applyItemText,
+  createItemTextAccumulator,
+  estimateTokensFromCodePoints,
+  type ItemTextAccumulator,
+} from "./item-text-accumulator.ts";
 
 export type UsageTextCheckpoint = (
   { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
@@ -18,43 +24,11 @@ export type UsageTextAccounting = {
   checkpoints: UsageTextCheckpoint[];
 };
 
-type ItemText = {
-  codePoints: number;
-  lastCodeUnit?: number;
-  represented: Set<string>;
-  parts: Map<string, Set<string>>;
-  residentCodePoints?: number;
-  currentText?: string;
-  currentOnly: boolean;
-};
-
-function countCodePoints(text: string): number {
-  let count = 0;
-  for (const _point of text) count += 1;
-  return count;
-}
-
-function appendText(item: ItemText, text: string): void {
-  item.codePoints += countCodePoints(text);
-  if (text.length === 0) return;
-  const first = text.charCodeAt(0);
-  if (
-    item.lastCodeUnit !== undefined &&
-    item.lastCodeUnit >= 0xd800 &&
-    item.lastCodeUnit <= 0xdbff &&
-    first >= 0xdc00 &&
-    first <= 0xdfff
-  ) {
-    item.codePoints -= 1;
-  }
-  item.lastCodeUnit = text.charCodeAt(text.length - 1);
-}
-
 /** Replay estimated usage events into per-event Unicode character estimates. */
 export function accountUsageText(
   events: readonly SeenEvent[],
 ): UsageTextAccounting {
-  const items = new Map<string, ItemText>();
+  const items = new Map<string, ItemTextAccumulator>();
   const checkpoints: UsageTextCheckpoint[] = [];
 
   for (const [position, event] of events.entries()) {
@@ -65,75 +39,12 @@ export function accountUsageText(
     ]);
     let item = items.get(key);
     if (item === undefined) {
-      item = {
-        codePoints: 0,
-        represented: new Set(),
-        parts: new Map(),
-        currentOnly: false,
-      };
+      item = createItemTextAccumulator();
       items.set(key, item);
     }
 
-    if (event.text !== undefined) {
-      if (event.textMode === "current") {
-        const previous = item.currentText;
-        if (
-          item.currentOnly &&
-          previous !== undefined &&
-          event.text.length >= previous.length &&
-          event.text.startsWith(previous)
-        ) {
-          if (event.text.length > previous.length) {
-            appendText(item, event.text.slice(previous.length));
-            item.represented.add(event.text);
-            item.currentText = event.text;
-          }
-        } else {
-          item.codePoints = countCodePoints(event.text);
-          item.lastCodeUnit =
-            event.text.length === 0
-              ? undefined
-              : event.text.charCodeAt(event.text.length - 1);
-          item.represented = new Set(
-            [...item.represented].filter((fragment) =>
-              event.text!.includes(fragment),
-            ),
-          );
-          for (const [part, fragments] of item.parts) {
-            const retained = new Set(
-              [...fragments].filter((fragment) =>
-                event.text!.includes(fragment),
-              ),
-            );
-            if (retained.size === 0) item.parts.delete(part);
-            else item.parts.set(part, retained);
-          }
-          item.represented.add(event.text);
-          item.currentText = event.text;
-          item.currentOnly = true;
-        }
-      } else if (event.part !== undefined) {
-        let fragments = item.parts.get(event.part);
-        if (fragments === undefined) {
-          fragments = new Set();
-          item.parts.set(event.part, fragments);
-        }
-        if (!fragments.has(event.text)) {
-          appendText(item, event.text);
-          fragments.add(event.text);
-          item.represented.add(event.text);
-          item.currentOnly = false;
-        }
-      } else if (!item.represented.has(event.text)) {
-        appendText(item, event.text);
-        item.represented.add(event.text);
-        item.currentOnly = false;
-      }
-    }
-
-    if (event.resident === true) item.residentCodePoints = item.codePoints;
-    else if (event.resident === false) item.residentCodePoints = undefined;
-    const estimatedTokens = Math.ceil(item.codePoints / 4);
+    applyItemText(item, event);
+    const estimatedTokens = estimateTokensFromCodePoints(item.codePoints);
     const checkpoint = {
       position,
       name: event.name,
@@ -141,12 +52,12 @@ export function accountUsageText(
       estimatedCodePoints: item.codePoints,
       estimatedTokens,
       estimatedCharactersUntilNextToken:
-        4 * Math.ceil(item.codePoints / 4) - item.codePoints + 1,
+        4 * estimatedTokens - item.codePoints + 1,
       residentEstimatedCodePoints: item.residentCodePoints,
       residentEstimatedTokens:
         item.residentCodePoints === undefined
           ? undefined
-          : Math.ceil(item.residentCodePoints / 4),
+          : estimateTokensFromCodePoints(item.residentCodePoints),
     };
     if (event.kind === "tool") {
       checkpoints.push({
