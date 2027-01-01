@@ -117,6 +117,7 @@ export function createContextPreviewSkipAndEdit(
         current.flow = flow;
         current.state = flow.refresh(latest);
         current.promptOpen = true;
+        current.callbackPending = false;
       }
       return preview === current ? current.state! : state;
     },
@@ -138,15 +139,21 @@ export function createContextPreviewSkipAndEdit(
       if (latestRequest && !sameKey(current.key, latestRequest.key)) {
         return { state: current.flow.refresh(latestRequest), resumed: false };
       }
+      if (current.busy) return { state: current.state!, resumed: false };
       if (current.callbackPending) {
-        if (preview !== current) return null;
-        const state = current.state!;
-        await current.callback({
-          selectedItemIds: [...current.selectedItemIds],
-          state,
-        });
-        current.callbackPending = false;
-        return { state, resumed: true };
+        current.busy = true;
+        try {
+          const state = current.state!;
+          await current.callback({
+            selectedItemIds: [...current.selectedItemIds],
+            state,
+          });
+          if (preview !== current) return null;
+          current.callbackPending = false;
+          return { state, resumed: true };
+        } finally {
+          current.busy = false;
+        }
       }
       if (!current.promptOpen || current.busy) {
         return { state: current.state!, resumed: false };

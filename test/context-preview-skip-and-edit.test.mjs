@@ -317,3 +317,50 @@ test("cancel resumes from the dismissed edit state without another settings read
   assert.equal(result.state.cancelled, true);
   assert.equal(resumed.length, 2);
 });
+
+test("a new edit after a failed callback saves its submitted answer", async () => {
+  const file = memoryFile();
+  const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
+  const resumed = [];
+  await controller.suspend(request(), ids, (value) => {
+    resumed.push(value);
+    if (resumed.length === 1) throw new Error("synthetic callback failure");
+  });
+  await assert.rejects(controller.handle(skip()), /synthetic callback failure/);
+  const edit = await controller.edit();
+  const result = await controller.handle({
+    ...save(64_000),
+    editId: [edit.view.editId],
+  });
+  assert.equal(result.resumed, true);
+  assert.equal(file.writes, 2);
+  assert.deepEqual(result.state.saved, { state: "set", tokens: 64_000 });
+  assert.deepEqual(resumed[1].state.saved, { state: "set", tokens: 64_000 });
+});
+
+test("submissions cannot overlap an initial callback or a retry", async () => {
+  const file = memoryFile();
+  const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
+  const gates = [deferred(), deferred()];
+  const started = [deferred(), deferred()];
+  let calls = 0;
+  await controller.suspend(request(), ids, async () => {
+    const index = calls++;
+    started[index].resolve();
+    await gates[index].promise;
+    if (index === 0) throw new Error("synthetic callback failure");
+  });
+  const first = controller.handle(skip());
+  await started[0].promise;
+  assert.equal((await controller.handle(skip())).resumed, false);
+  assert.equal(calls, 1);
+  gates[0].resolve();
+  await assert.rejects(first, /synthetic callback failure/);
+  const retry = controller.handle(skip());
+  await started[1].promise;
+  assert.equal((await controller.handle(skip())).resumed, false);
+  assert.equal(calls, 2);
+  gates[1].resolve();
+  assert.equal((await retry).resumed, true);
+  assert.equal(file.writes, 1);
+});
