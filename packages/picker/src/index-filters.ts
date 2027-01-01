@@ -115,6 +115,47 @@ export function suggestRemoval(
     );
 }
 
+function filterLabel(name: FilterName): string {
+  return name === "kind" ? "type" : name;
+}
+
+function resultCountText(count: number): string {
+  return `${count} ${count === 1 ? "result" : "results"}`;
+}
+
+type FilterPairSuggestion = {
+  remove: readonly [FilterName, FilterName];
+  keep: FilterName;
+  keptValue: string;
+  found: number;
+};
+
+function suggestPairRemoval(
+  entries: readonly IndexEntry[],
+  filters: IndexFilters,
+): FilterPairSuggestion[] {
+  if (entries.length === 0) return [];
+  if (filterNames.some((name) => filters[name] === undefined)) return [];
+  if (applyIndexFilters(entries, filters).length !== 0) return [];
+  if (suggestRemoval(entries, filters).length !== 0) return [];
+  return filterNames
+    .flatMap((keep) => {
+      const keptValue = filters[keep];
+      if (keptValue === undefined) return [];
+      const remove = filterNames.filter((name) => name !== keep) as [
+        FilterName,
+        FilterName,
+      ];
+      const found = applyIndexFilters(entries, { [keep]: keptValue }).length;
+      return found > 0 ? [{ remove, keep, keptValue, found }] : [];
+    })
+    .sort(
+      (left, right) =>
+        right.found - left.found ||
+        filterNames.indexOf(left.keep) - filterNames.indexOf(right.keep),
+    );
+}
+
 function originText(origin: "stated" | "worked-out"): string {
   return origin === "worked-out"
     ? "worked out by Tool Belts"
@@ -264,6 +305,11 @@ export function indexFilterView(
 
   const suggestions = suggestRemoval(entries, filters);
   const first = suggestions[0];
+  const pairSuggestions =
+    matches.length === 0 && first === undefined
+      ? suggestPairRemoval(entries, filters)
+      : [];
+  const firstPair = pairSuggestions[0];
   const hasOnlyCategoryFilter =
     filters.category !== undefined &&
     filters.task === undefined &&
@@ -342,13 +388,31 @@ export function indexFilterView(
     );
   });
 
-  const announcement = `${matches.length} ${matches.length === 1 ? "result" : "results"}${first === undefined ? "" : `; remove the ${first.filter} filter (${first.found} results)`}`;
+  const announcement =
+    first !== undefined
+      ? `${matches.length} ${matches.length === 1 ? "result" : "results"}; remove the ${first.filter} filter (${first.found} results)`
+      : firstPair !== undefined
+        ? `0 results; remove the ${filterLabel(firstPair.remove[0])} and ${filterLabel(firstPair.remove[1])} filters, keeping ${filterLabel(firstPair.keep)} “${firstPair.keptValue}” (${resultCountText(firstPair.found)})`
+        : `${matches.length} ${matches.length === 1 ? "result" : "results"}`;
   const body = [form, browse];
   if (matches.length > 0) {
     body.push(el("section", {}, el("h2", {}, "Results"), ...resultNodes));
   } else {
     body.push(el("p", {}, "No results match these filters."));
     if (first === undefined) {
+      for (const pair of pairSuggestions) {
+        body.push(
+          actionForm(
+            "filter-index",
+            { [pair.keep]: pair.keptValue },
+            el(
+              "button",
+              { type: "submit" },
+              `Remove the ${filterLabel(pair.remove[0])} and ${filterLabel(pair.remove[1])} filters, keeping ${filterLabel(pair.keep)} “${pair.keptValue}” (${resultCountText(pair.found)})`,
+            ),
+          ),
+        );
+      }
       body.push(
         actionForm(
           "filter-index",
