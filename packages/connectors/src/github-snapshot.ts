@@ -88,15 +88,19 @@ export function createGitHubSnapshotReader(options: {
     throw new TypeError("Invalid GitHub snapshot limits");
 
   return async (identity) => {
+    const repositoryName = identity.repository;
+    const folder = identity.folder;
+    const commit = identity.commit;
     const match =
       /^(?:github\.com\/)?([a-z0-9][a-z0-9-]*)\/([a-z0-9_.-]+)$/i.exec(
-        identity.repository,
+        repositoryName,
       );
     if (!match) return fail("bad-response", "Invalid GitHub snapshot identity");
-    if (!/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(identity.commit))
+    if (!/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(commit))
       return fail("bad-response", "Invalid GitHub snapshot identity");
+    const commitLower = commit.toLowerCase();
     const [, owner, repository] = match;
-    const parts = identity.folder === "." ? [] : identity.folder.split("/");
+    const parts = folder === "." ? [] : folder.split("/");
     if (
       parts.some(
         (p) =>
@@ -200,7 +204,7 @@ export function createGitHubSnapshotReader(options: {
           "content-type": "application/x-git-upload-pack-request",
           "Git-Protocol": "version=2",
         },
-        commitRequest(identity.commit),
+        commitRequest(commit),
       );
       const rawResponse = await readBoundedBody(packResponse, 2 * 1024 * 1024);
       const packBytes = packFromResponse(rawResponse);
@@ -245,18 +249,18 @@ export function createGitHubSnapshotReader(options: {
       const commitHeader = new TextDecoder()
         .decode(commitBytes.subarray(0, 80))
         .match(/^tree ([a-f\d]+)\n/i);
-      if (!commitHeader || commitHeader[1]!.length !== identity.commit.length)
+      if (!commitHeader || commitHeader[1]!.length !== commit.length)
         return fail("bad-response", "Invalid GitHub commit object");
       const rootId = commitHeader[1]!.toLowerCase();
       const hash = await import("node:crypto");
-      const algorithm = identity.commit.length === 40 ? "sha1" : "sha256";
+      const algorithm = commit.length === 40 ? "sha1" : "sha256";
       const objectId = (type: string, bytes: Uint8Array) =>
         hash
           .createHash(algorithm)
           .update(`${type} ${bytes.length}\0`)
           .update(bytes)
           .digest("hex");
-      if (objectId("commit", commitBytes) !== identity.commit.toLowerCase())
+      if (objectId("commit", commitBytes) !== commitLower)
         fail("bad-response", "GitHub commit does not match requested pin");
       const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
       const treeBytes = (entries: TreeEntry[]) =>
@@ -336,7 +340,7 @@ export function createGitHubSnapshotReader(options: {
       const entries: SkillFolderEntry[] = [];
       const verifiedBlobs = new Map<string, Uint8Array>();
       let downloaded = 0;
-      const rawBase = `https://raw.githubusercontent.com/${encodeURIComponent(owner!)}/${encodeURIComponent(repository!)}/${encodeURIComponent(identity.commit.toLowerCase())}`;
+      const rawBase = `https://raw.githubusercontent.com/${encodeURIComponent(owner!)}/${encodeURIComponent(repository!)}/${encodeURIComponent(commitLower)}`;
       for (const item of files) {
         const cached = verifiedBlobs.get(item.sha);
         if (cached !== undefined) {
@@ -396,7 +400,9 @@ export function createGitHubSnapshotReader(options: {
         });
       }
       return {
-        ...identity,
+        repository: repositoryName,
+        folder,
+        commit,
         complete: true,
         git: { commit: b64(commitBytes), trees },
         entries,
