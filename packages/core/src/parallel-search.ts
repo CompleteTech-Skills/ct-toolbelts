@@ -329,6 +329,7 @@ export function searchAllSources<I, R>(
       }
       try {
         const sourceInput = copyInput ? copyInput(input) : input;
+        if (finished) return;
         Promise.resolve(
           Reflect.apply(entry.search!, entry.target, [
             sourceInput,
