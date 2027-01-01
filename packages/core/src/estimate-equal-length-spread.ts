@@ -37,14 +37,75 @@ function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+type Reading = {
+  id: string;
+  measuredTokens: number;
+  context: string;
+  index: number;
+};
+
+type Extremes = { min: Reading; max: Reading };
+type Pair = { left: Reading; right: Reading; gap: number };
+
 type GroupAccumulator = {
   source: string;
   codePointLength: number;
   estimatedTokens: number;
   observationCount: number;
   missingCount: number;
-  texts: Map<string, Array<{ id: string; measuredTokens: number }>>;
+  texts: Map<string, Extremes | null>;
 };
+
+// Equal counts favor the smallest ID, then the first reading encountered.
+function mergeExtremes(first: Extremes, second: Extremes): Extremes {
+  const minOrder =
+    first.min.measuredTokens - second.min.measuredTokens ||
+    compareText(first.min.id, second.min.id);
+  const maxOrder =
+    second.max.measuredTokens - first.max.measuredTokens ||
+    compareText(first.max.id, second.max.id);
+  return {
+    min: minOrder <= 0 ? first.min : second.min,
+    max: maxOrder <= 0 ? first.max : second.max,
+  };
+}
+
+function betterPair(best: Pair | null, left: Reading, right: Reading): Pair {
+  const gap = Math.abs(left.measuredTokens - right.measuredTokens);
+  if (!best) return { left, right, gap };
+
+  // Reused IDs can tie even with different ranges. Preserve the original
+  // traversal order of text pairs, then readings within each text.
+  const order =
+    best.gap - gap ||
+    compareText(left.id, best.left.id) ||
+    compareText(right.id, best.right.id) ||
+    compareText(left.context, best.left.context) ||
+    compareText(right.context, best.right.context) ||
+    left.index - best.left.index ||
+    right.index - best.right.index;
+  return order < 0 ? { left, right, gap } : best;
+}
+
+function greatestPair(texts: Map<string, Extremes | null>): Pair | null {
+  const measured = [...texts.values()]
+    .filter((extremes) => extremes !== null)
+    .sort((a, b) => compareText(a.min.context, b.min.context));
+  let earlier: Extremes | null = null;
+  let best: Pair | null = null;
+  for (const current of measured) {
+    if (earlier) {
+      // Only opposite extremes can maximize the gap. Merge afterwards so
+      // neither comparison can pair two readings of the same text.
+      best = betterPair(best, earlier.min, current.max);
+      best = betterPair(best, earlier.max, current.min);
+      earlier = mergeExtremes(earlier, current);
+    } else {
+      earlier = current;
+    }
+  }
+  return best;
+}
 
 /**
  * Compare measured token counts for distinct supplied texts with equal code point
@@ -77,20 +138,25 @@ export function estimateEqualLengthSpread(
     }
 
     group.observationCount += 1;
-    let textMeasurements = group.texts.get(observation.context);
-    if (!textMeasurements) {
-      textMeasurements = [];
-      group.texts.set(observation.context, textMeasurements);
-    }
-
+    const { context } = observation;
+    const extremes = group.texts.get(context);
     if (comparison.status === "unknown") {
       group.missingCount += 1;
-    } else {
-      textMeasurements.push({
-        id: comparison.id,
-        measuredTokens: comparison.measuredTokens,
-      });
+      if (extremes === undefined) group.texts.set(context, null);
+      return;
     }
+
+    const point = {
+      id: comparison.id,
+      measuredTokens: comparison.measuredTokens,
+      context,
+      index,
+    };
+    const current = { min: point, max: point };
+    group.texts.set(
+      context,
+      extremes ? mergeExtremes(extremes, current) : current,
+    );
   });
 
   return [...groups.values()]
@@ -100,85 +166,28 @@ export function estimateEqualLengthSpread(
         left.codePointLength - right.codePointLength,
     )
     .map((group) => {
-      const measuredTexts = [...group.texts.entries()]
-        .filter(([, measurements]) => measurements.length > 0)
-        .sort(([left], [right]) => compareText(left, right));
-      const measuredCount = measuredTexts.reduce(
-        (count, [, measurements]) => count + measurements.length,
-        0,
-      );
-      const distinctMeasuredTexts = measuredTexts.length;
-
+      const pair = greatestPair(group.texts);
       let measuredRange: EqualLengthMeasuredRange | null = null;
       let greatestPairwiseGap: GreatestEqualLengthPairwiseGap | null = null;
 
-      if (distinctMeasuredTexts >= 2) {
-        const points = measuredTexts.flatMap(
-          ([, measurements]) => measurements,
-        );
-        let greatestLeft: (typeof points)[number] | null = null;
-        let greatestRight: (typeof points)[number] | null = null;
-        for (
-          let leftIndex = 0;
-          leftIndex < measuredTexts.length;
-          leftIndex += 1
-        ) {
-          for (
-            let rightIndex = leftIndex + 1;
-            rightIndex < measuredTexts.length;
-            rightIndex += 1
-          ) {
-            for (const left of measuredTexts[leftIndex][1]) {
-              for (const right of measuredTexts[rightIndex][1]) {
-                const gap = Math.abs(
-                  left.measuredTokens - right.measuredTokens,
-                );
-                const candidate = {
-                  gap,
-                  leftObservationId: left.id,
-                  rightObservationId: right.id,
-                };
-                if (
-                  greatestPairwiseGap === null ||
-                  gap > greatestPairwiseGap.gap ||
-                  (gap === greatestPairwiseGap.gap &&
-                    (compareText(
-                      candidate.leftObservationId,
-                      greatestPairwiseGap.leftObservationId,
-                    ) < 0 ||
-                      (candidate.leftObservationId ===
-                        greatestPairwiseGap.leftObservationId &&
-                        compareText(
-                          candidate.rightObservationId,
-                          greatestPairwiseGap.rightObservationId,
-                        ) < 0)))
-                ) {
-                  greatestPairwiseGap = candidate;
-                  greatestLeft = left;
-                  greatestRight = right;
-                }
-              }
-            }
-          }
-        }
-
-        if (greatestLeft !== null && greatestRight !== null) {
-          const minimum =
-            greatestLeft.measuredTokens <= greatestRight.measuredTokens
-              ? greatestLeft
-              : greatestRight;
-          const maximum =
-            greatestLeft.measuredTokens <= greatestRight.measuredTokens
-              ? greatestRight
-              : greatestLeft;
-          measuredRange = {
-            min: minimum.measuredTokens,
-            max: maximum.measuredTokens,
-            spread: maximum.measuredTokens - minimum.measuredTokens,
-            minObservationId: minimum.id,
-            maxObservationId: maximum.id,
-          };
-        }
+      if (pair) {
+        const { left, right, gap } = pair;
+        const [min, max] =
+          left.measuredTokens <= right.measuredTokens
+            ? [left, right]
+            : [right, left];
+        measuredRange = {
+          min: min.measuredTokens,
+          max: max.measuredTokens,
+          spread: gap,
+          minObservationId: min.id,
+          maxObservationId: max.id,
+        };
+        greatestPairwiseGap = {
+          gap,
+          leftObservationId: left.id,
+          rightObservationId: right.id,
+        };
       }
 
       return {
@@ -187,7 +196,7 @@ export function estimateEqualLengthSpread(
         estimatedTokens: group.estimatedTokens,
         observationCount: group.observationCount,
         distinctTextCount: group.texts.size,
-        measuredCount,
+        measuredCount: group.observationCount - group.missingCount,
         missingCount: group.missingCount,
         measuredRange,
         greatestPairwiseGap,
