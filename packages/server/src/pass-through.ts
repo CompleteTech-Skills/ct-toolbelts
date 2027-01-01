@@ -298,7 +298,8 @@ export function createPassThrough(deps: {
         if (
           loaded.get(name) !== current ||
           dirty.has(current.server) ||
-          refreshes.has(current.server)
+          refreshes.has(current.server) ||
+          (revisions.get(current.server) ?? 0) !== revision
         )
           continue;
         try {
