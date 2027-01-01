@@ -1,6 +1,6 @@
 /** Read-only controller joining an exact trust warning to scope comparison and back. */
 
-import { trustWarning, type TrustLevel } from "../../core/src/trust-levels.ts";
+import { trustWarning } from "../../core/src/trust-levels.ts";
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 import {
   compareTrustScopesSideBySide,
@@ -19,6 +19,13 @@ export type TrustComparisonWarningState = {
 
 export const TRUST_COMPARISON_INSPECT_ACTION = "inspect-trust-comparison";
 export const TRUST_COMPARISON_BACK_ACTION = "return-to-trust-warning";
+
+const unsafeTextPattern =
+  /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+
+function cleanText(value: string): string {
+  return value.replace(unsafeTextPattern, "");
+}
 
 function proposalFor(
   proposals: TrustScopeSideBySideProposals,
@@ -55,7 +62,7 @@ export function trustComparisonWarningReturn(
 function warningView(state: TrustComparisonWarningState): PickerView {
   const warning = trustWarning(
     state.proposed.scope,
-    state.proposed.subjectName,
+    cleanText(state.proposed.subjectName),
   );
   const warningNode: ViewNode =
     warning.level === "none"
@@ -68,7 +75,7 @@ function warningView(state: TrustComparisonWarningState): PickerView {
       el(
         "p",
         {},
-        `${state.proposed.scope} trust: ${state.proposed.subjectName} (${state.proposed.subjectId})`,
+        `${state.proposed.scope} trust: ${cleanText(state.proposed.subjectName)} (${cleanText(state.proposed.subjectId)})`,
       ),
       warningNode,
       el(
@@ -105,7 +112,7 @@ export function renderTrustComparisonWarningReturn(
       el(
         "p",
         {},
-        `Current proposed scope: ${state.proposed.scope} trust for ${state.proposed.subjectName} (${state.proposed.subjectId}).`,
+        `Current proposed scope: ${state.proposed.scope} trust for ${cleanText(state.proposed.subjectName)} (${cleanText(state.proposed.subjectId)}).`,
       ),
       ...comparison.body.slice(1),
       el(
@@ -119,7 +126,7 @@ export function renderTrustComparisonWarningReturn(
         el("button", { type: "submit" }, "Return to this proposed scope"),
       ),
     ],
-    announcement: `${comparison.announcement ?? ""} Current proposed scope: ${state.proposed.scope} trust for ${state.proposed.subjectName}.`,
+    announcement: `${comparison.announcement ?? ""} Current proposed scope: ${state.proposed.scope} trust for ${cleanText(state.proposed.subjectName)}.`,
   };
 }
 

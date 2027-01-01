@@ -167,3 +167,37 @@ test("replacement evidence removes obsolete listings and warnings, and repeated 
     /Anyone can be listed on skillsmp\./,
   );
 });
+
+test("cleans proposal display text throughout warning, comparison, and return while retaining identity", () => {
+  for (const scope of ["skill", "provider", "source"]) {
+    const all = proposals();
+    all[scope] = {
+      ...all[scope],
+      subjectName: "Lint\u202Egnp\u0007.exe",
+      subjectId: "id\u202E\u0007",
+    };
+    const state = trustComparisonWarningReturn(all, [], all[scope]);
+    const comparison = inspectTrustComparison(state);
+    const returned = returnToTrustWarning(comparison);
+    for (const current of [state, comparison, returned]) {
+      const view = renderTrustComparisonWarningReturn(current);
+      const page = renderPage(view);
+      assert.doesNotMatch(page, /[\u202E\u0007]/);
+      assert.doesNotMatch(view.announcement, /[\u202E\u0007]/);
+      assert.match(page, /Lintgnp\.exe/);
+      assert.match(page, /\(id\)/);
+      assert.equal(current.proposed.subjectName, "Lint\u202Egnp\u0007.exe");
+      assert.equal(current.proposed.subjectId, "id\u202E\u0007");
+    }
+    if (scope !== "skill") {
+      assert.match(
+        renderTrustComparisonWarningReturn(state).announcement,
+        /Lintgnp\.exe/,
+      );
+    }
+    assert.match(
+      renderTrustComparisonWarningReturn(comparison).announcement,
+      /trust for Lintgnp\.exe\./,
+    );
+  }
+});
