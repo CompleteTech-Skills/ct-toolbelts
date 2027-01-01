@@ -451,20 +451,30 @@ export function searchView(s: SearchState): PickerView {
           ),
         );
       }
-      const uncheckedSelectionIds = (s.selectedIds ?? []).filter(
-        (id) => !s.rows.some((row) => row.id === id),
-      );
+      let uncheckedCount = 0;
       if (
         (!s.pendingSources || s.pendingSources.length === 0) &&
         s.skipped.length > 0 &&
-        uncheckedSelectionIds.length > 0
+        s.selectedIds !== undefined &&
+        s.selectedIds.length > 0
       ) {
+        const rowIds = new Set<string>();
+        for (const row of s.rows) {
+          rowIds.add(row.id);
+        }
+        for (const id of s.selectedIds) {
+          if (!rowIds.has(id)) {
+            uncheckedCount += 1;
+          }
+        }
+      }
+      if (uncheckedCount > 0) {
         const skippedNames = s.skipped.map((entry) => entry.source).join(", ");
         body.push(
           el(
             "p",
             { "aria-label": "Selections could not be checked" },
-            `${countLabel(uncheckedSelectionIds.length, "selected item", "selected items")} could not be checked because these sources were skipped: ${skippedNames}.`,
+            `${countLabel(uncheckedCount, "selected item", "selected items")} could not be checked because these sources were skipped: ${skippedNames}.`,
           ),
         );
       }
@@ -472,7 +482,7 @@ export function searchView(s: SearchState): PickerView {
       return {
         title: TITLE,
         body,
-        announcement: `${allFailed ? "All sources failed. " : ""}${counts}${s.pendingSources && s.pendingSources.length > 0 ? ` ${countLabel(s.pendingSources.length, "source still searching", "sources still searching")}.` : ""}${s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0 ? ` ${countLabel(s.unresolvedSelectionIds.length, "selected item", "selected items")} no longer available.` : ""}${(!s.pendingSources || s.pendingSources.length === 0) && s.skipped.length > 0 && uncheckedSelectionIds.length > 0 ? ` ${countLabel(uncheckedSelectionIds.length, "selected item", "selected items")} could not be checked because sources were skipped: ${s.skipped.map((entry) => entry.source).join(", ")}.` : ""}`,
+        announcement: `${allFailed ? "All sources failed. " : ""}${counts}${s.pendingSources && s.pendingSources.length > 0 ? ` ${countLabel(s.pendingSources.length, "source still searching", "sources still searching")}.` : ""}${s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0 ? ` ${countLabel(s.unresolvedSelectionIds.length, "selected item", "selected items")} no longer available.` : ""}${uncheckedCount > 0 ? ` ${countLabel(uncheckedCount, "selected item", "selected items")} could not be checked because sources were skipped: ${s.skipped.map((entry) => entry.source).join(", ")}.` : ""}`,
       };
     }
   }
