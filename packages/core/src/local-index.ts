@@ -213,10 +213,22 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
     tail = operation.catch(() => undefined);
     return operation;
   };
-  const validate = (entries: readonly IndexEntry[]): IndexEntry[] => {
+  const validate = (
+    scope: string,
+    entries: readonly IndexEntry[],
+  ): IndexEntry[] => {
     if (!Array.isArray(entries))
       throw new TypeError("entries must be an array");
-    return entries.map((entry) => checkIndexEntry(entry));
+    const checked: IndexEntry[] = [];
+    for (let index = 0; index < entries.length; index++) {
+      if (!Object.hasOwn(entries, index)) {
+        throw new TypeError(
+          `missing entry in scope ${scope} at position ${index}`,
+        );
+      }
+      checked.push(checkIndexEntry(entries[index]));
+    }
+    return checked;
   };
   const changeMany = async (
     replacements: readonly ScopeReplacement[],
@@ -241,7 +253,7 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
       if (seen.has(scope))
         throw new TypeError(`duplicate scope in batch: ${scope}`);
       seen.add(scope);
-      prepared.push({ scope, checked: validate(entries) });
+      prepared.push({ scope, checked: validate(scope, entries) });
     }
     if (prepared.length === 0) return;
     const operation = tail.then(async () => {
