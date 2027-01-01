@@ -454,14 +454,8 @@ function focusElement(node, doc) {
     return false;
   }
 }
-document.addEventListener("submit", async (event) => {
+async function requestPickerUpdate(event) {
   const form = event.target;
-  if (!(form instanceof HTMLFormElement)) return;
-  event.preventDefault();
-  const requestId = ++latestRequest;
-  cancelAnnouncementTimer();
-  const focusedId = document.activeElement instanceof HTMLElement ? document.activeElement.id : "";
-  const announcement = document.getElementById("announcement");
   const locked = [];
   try {
     const data = new FormData(form, event.submitter);
@@ -480,7 +474,21 @@ document.addEventListener("submit", async (event) => {
       headers: { "Accept": "application/json" }
     });
     if (!response.ok) throw new Error("Picker request failed");
-    const update = await response.json();
+    return await response.json();
+  } finally {
+    for (const control of locked) control.disabled = false;
+  }
+}
+document.addEventListener("submit", async (event) => {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement)) return;
+  event.preventDefault();
+  const requestId = ++latestRequest;
+  cancelAnnouncementTimer();
+  const focusedId = document.activeElement instanceof HTMLElement ? document.activeElement.id : "";
+  const announcement = document.getElementById("announcement");
+  try {
+    const update = await requestPickerUpdate(event);
     if (requestId !== latestRequest) return;
     const main = document.getElementById("main");
     if (!main || typeof update.title !== "string" || typeof update.main !== "string") throw new Error("Invalid picker response");
@@ -502,8 +510,6 @@ document.addEventListener("submit", async (event) => {
     if (requestId === latestRequest) {
       scheduleAnnouncement(announcement, "The request failed. Reopen the picker from the agent.", requestId);
     }
-  } finally {
-    for (const control of locked) control.disabled = false;
   }
 });`;
 
