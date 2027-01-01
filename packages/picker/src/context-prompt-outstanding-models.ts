@@ -69,19 +69,27 @@ function validateObservation(observation: ContextModelObservation): void {
 export async function reviewOutstandingContextModels(
   input: ReviewOutstandingContextModelsInput,
 ): Promise<readonly OutstandingContextModel[]> {
+  const store = input.store;
+  const personPresent = input.personPresent ?? true;
   const latest = new Map<string, ContextModelObservation>();
   for (const observation of input.observations) {
-    validateObservation(observation);
-    const copy = {
-      key: Object.freeze({ ...observation.key }),
-      report: Object.freeze({ ...observation.report }),
+    const copy: ContextModelObservation = {
+      key: Object.freeze({
+        agent: observation?.key?.agent,
+        model: observation?.key?.model,
+      }),
+      report: Object.freeze({
+        totalWindow: observation?.report?.totalWindow,
+        freeSpace: observation?.report?.freeSpace,
+      }),
     };
+    validateObservation(copy);
     latest.set(pairId(copy.key), copy);
   }
 
   const rows = await Promise.all(
     [...latest.values()].map(async ({ key, report }) => {
-      const saved = copyAnswer(await input.store.get(key));
+      const saved = copyAnswer(await store.get(key));
       const reportedSize = report.totalWindow;
       const status: OutstandingContextStatus =
         reportedSize !== null
@@ -103,9 +111,12 @@ export async function reviewOutstandingContextModels(
       const editRequest =
         saved.state === "set"
           ? Object.freeze({
-              key: Object.freeze({ ...key }),
-              report: Object.freeze({ ...report }),
-              personPresent: input.personPresent ?? true,
+              key: Object.freeze({ agent: key.agent, model: key.model }),
+              report: Object.freeze({
+                totalWindow: report.totalWindow,
+                freeSpace: report.freeSpace,
+              }),
+              personPresent,
             })
           : null;
 
