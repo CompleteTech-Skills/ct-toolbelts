@@ -176,6 +176,26 @@ test("reports filter-only remainder and no eligible matches distinctly", () => {
   assert.deepEqual(noFilter.removals[0].lostIds, ["skill:a", "skill:c"]);
 });
 
+test("treats empty filter objects and empty filter text as no eligible search", () => {
+  const entries = [
+    entry({ id: "skill:a", name: "alpha" }),
+    entry({ id: "skill:b", name: "alpha beta" }),
+  ];
+
+  for (const filters of [{}, { task: "" }]) {
+    const result = compareRankingTermRemoval(
+      entries,
+      { text: "alpha", filters },
+      "skill:a",
+      "skill:b",
+    );
+
+    assert.equal(result.removals[0].remainder, "no-eligible-search");
+    assert.equal(result.removals[0].effect, "lost-match");
+    assert.deepEqual(result.removals[0].lostIds, ["skill:a", "skill:b"]);
+  }
+});
+
 test("matches fresh full searches when input entries are reordered and IDs are off page", () => {
   const entries = Array.from({ length: 7 }, (_, index) =>
     entry({

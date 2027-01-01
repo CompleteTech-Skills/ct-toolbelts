@@ -1,5 +1,6 @@
 import {
   explainRankingOrder,
+  hasEffectiveQueryText,
   queryTermCoverage,
   searchTermKey,
   type IndexQuery,
@@ -38,6 +39,11 @@ export function compareRankingTermRemoval(
   const words = queryTermCoverage(entries, query).map(({ term }) => term);
   const baseline = explainRankingOrder(entries, query, firstId, secondId);
   const filters = query.filters;
+  const hasEffectiveFilter =
+    filters?.kind !== undefined ||
+    filters?.category !== undefined ||
+    hasEffectiveQueryText(filters?.task) ||
+    hasEffectiveQueryText(filters?.useCase);
 
   const removals = words.map((word): RankingTermRemoval => {
     const removedKey = searchTermKey(word);
@@ -48,9 +54,9 @@ export function compareRankingTermRemoval(
     const remainder: RankingTermRemovalRemainder =
       remainingWords.length > 0
         ? "text"
-        : filters === undefined
-          ? "no-eligible-search"
-          : "filter-only";
+        : hasEffectiveFilter
+          ? "filter-only"
+          : "no-eligible-search";
 
     if (remainder === "no-eligible-search") {
       return {
