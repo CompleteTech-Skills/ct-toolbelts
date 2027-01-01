@@ -71,38 +71,60 @@ export function compareOtherInventories(
   for (const key of keys) {
     const oldItems = [...(before.get(key) ?? [])];
     const newItems = [...(after.get(key) ?? [])];
-    const matchedNew = new Set<number>();
     const oldRemaining: OtherItem[] = [];
+    const newRemaining: OtherItem[] = [];
+    let oldIndex = 0;
+    let newIndex = 0;
 
-    // Exact sizes establish the least ambiguous matches when labels repeat.
-    for (const oldItem of oldItems) {
-      const match = newItems.findIndex(
-        (newItem, index) =>
-          !matchedNew.has(index) && newItem.tokens === oldItem.tokens,
-      );
-      if (match < 0) oldRemaining.push(oldItem);
-      else matchedNew.add(match);
+    // Both groups are sorted by size, so an exact-size merge is linear.
+    while (oldIndex < oldItems.length && newIndex < newItems.length) {
+      const oldItem = oldItems[oldIndex]!;
+      const newItem = newItems[newIndex]!;
+      const sizeOrder = compareLabel(oldItem, newItem);
+      if (sizeOrder === 0) {
+        oldIndex += 1;
+        newIndex += 1;
+      } else if (oldItem.tokens === null) {
+        newRemaining.push(newItem);
+        newIndex += 1;
+      } else if (newItem.tokens === null || oldItem.tokens < newItem.tokens) {
+        oldRemaining.push(oldItem);
+        oldIndex += 1;
+      } else {
+        newRemaining.push(newItem);
+        newIndex += 1;
+      }
+    }
+    oldRemaining.push(...oldItems.slice(oldIndex));
+    newRemaining.push(...newItems.slice(newIndex));
+
+    const estimatedNew = new Array<boolean>(newRemaining.length).fill(false);
+    const estimatedOld = new Array<boolean>(oldRemaining.length).fill(false);
+    let nextKnown = 0;
+    for (let index = 0; index < oldRemaining.length; index += 1) {
+      if (oldRemaining[index]!.tokens !== null) continue;
+      while (
+        nextKnown < newRemaining.length &&
+        (estimatedNew[nextKnown] || newRemaining[nextKnown]!.tokens === null)
+      ) {
+        nextKnown += 1;
+      }
+      if (nextKnown < newRemaining.length) {
+        newlyEstimated.push(newRemaining[nextKnown]!);
+        estimatedNew[nextKnown] = true;
+        estimatedOld[index] = true;
+        nextKnown += 1;
+      }
     }
 
-    const newRemaining = newItems.filter((_, index) => !matchedNew.has(index));
-    const stillOld: OtherItem[] = [];
-    const stillNew = [...newRemaining];
-
-    // A null-to-number transition is a new estimate for a repeated label.
-    for (const oldItem of oldRemaining) {
-      const match =
-        oldItem.tokens === null
-          ? stillNew.findIndex((newItem) => newItem.tokens !== null)
-          : -1;
-      if (match < 0) stillOld.push(oldItem);
-      else newlyEstimated.push(stillNew.splice(match, 1)[0]!);
-    }
+    const oldToPair = oldRemaining.filter((_, index) => !estimatedOld[index]);
+    const newToPair = newRemaining.filter((_, index) => !estimatedNew[index]);
 
     // Remaining occurrences still represent the same kind/name labels; size
     // revisions do not establish inventory churn. Only surplus occurrences do.
-    const pairedCount = Math.min(stillOld.length, stillNew.length);
-    removed.push(...stillOld.slice(pairedCount));
-    added.push(...stillNew.slice(pairedCount));
+    const pairedCount = Math.min(oldToPair.length, newToPair.length);
+    removed.push(...oldToPair.slice(pairedCount));
+    added.push(...newToPair.slice(pairedCount));
   }
 
   added.sort(compareLabel);
