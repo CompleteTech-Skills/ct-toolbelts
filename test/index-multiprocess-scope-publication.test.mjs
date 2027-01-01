@@ -102,7 +102,7 @@ function startWorker(data) {
 
 function searchOrder(entries) {
   return searchIndex(entries, {
-    text: "private archive records",
+    text: "index scopes",
     limit: 10,
   }).hits.map(({ id }) => id);
 }
@@ -214,7 +214,9 @@ test("independent workers publish complete scope replacements and retain a disjo
     reopened.all().map(({ id, version }) => [id, version]),
     replay.all().map(({ id, version }) => [id, version]),
   );
-  assert.deepEqual(searchOrder(reopened.all()), searchOrder(replay.all()));
+  const expectedSearchOrder = ["belt:personal", "tool:personal"];
+  assert.deepEqual(searchOrder(reopened.all()), expectedSearchOrder);
+  assert.deepEqual(searchOrder(replay.all()), expectedSearchOrder);
 });
 
 test("fresh reader observes the partial pair from a controlled split publication", async (t) => {
