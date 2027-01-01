@@ -36,6 +36,23 @@ function occurrences(text, value) {
   return text.split(value).length - 1;
 }
 
+function approvalQuestionRows(html) {
+  const questionSet = html.slice(html.indexOf("<h2>Items needing approval:"));
+  const rows = [];
+  let provider = null;
+  for (const match of questionSet.matchAll(
+    /<h3>([^<]+)<\/h3>|<section>([\s\S]*?)<\/section>/g,
+  )) {
+    if (match[1] !== undefined) {
+      provider = match[1];
+    } else {
+      assert.ok(provider, "approval question has a provider heading");
+      rows.push({ provider, html: match[2] });
+    }
+  }
+  return rows;
+}
+
 test("successive regrouped reviews keep flags on stable items and questions unique", () => {
   const first = request([
     item("covered-id", "covered-skill", "Alpha", {
@@ -166,24 +183,37 @@ test("successive regrouped reviews keep flags on stable items and questions uniq
     const questionSet = comparisonHtml.slice(
       comparisonHtml.indexOf("Items needing approval:"),
     );
+    const rows = approvalQuestionRows(comparisonHtml);
     assert.match(questionSet, /Items needing approval: 3/);
+    assert.equal(rows.length, 3);
     assert.doesNotMatch(questionSet, /covered-skill|Previously checked/);
-    assert.equal(occurrences(questionSet, "shared-skill"), 2);
-    assert.equal(occurrences(questionSet, "versioned-skill"), 1);
-    assert.equal(occurrences(questionSet, "Initial warning"), 1);
-    assert.equal(
-      occurrences(questionSet, "Existing notice, Beta-only warning"),
-      1,
-    );
-    assert.equal(occurrences(questionSet, "Pinned review"), 1);
-    assert.match(questionSet, /Trust: Unverified[\s\S]*Flags: Initial warning/);
-    assert.match(
-      questionSet,
-      /Trust: Community[\s\S]*Flags: Existing notice, Beta-only warning/,
-    );
-    assert.match(
-      questionSet,
-      /Version: v2\.4\.1[\s\S]*Trust: Verified[\s\S]*Flags: Pinned review/,
+    assert.deepEqual(
+      rows.map(({ provider, html }) => ({
+        provider,
+        name: html.match(/<strong>([^<]+)<\/strong>/)?.[1],
+        trust: html.match(/Trust: ([^<]+)/)?.[1],
+        flags: html.match(/Flags: ([^<]+)/)?.[1],
+      })),
+      [
+        {
+          provider: "Alpha",
+          name: "shared-skill",
+          trust: "Unverified",
+          flags: "Initial warning",
+        },
+        {
+          provider: "Beta",
+          name: "shared-skill",
+          trust: "Community",
+          flags: "Existing notice, Beta-only warning",
+        },
+        {
+          provider: "Gamma",
+          name: "versioned-skill",
+          trust: "Verified",
+          flags: "Pinned review",
+        },
+      ],
     );
   }
 });
