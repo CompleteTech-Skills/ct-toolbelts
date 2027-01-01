@@ -393,14 +393,17 @@ export function searchView(s: SearchState): PickerView {
     }
     case "results": {
       const body: ViewNode[] = [searchForm(s.text)];
-      const allFailed = s.allSourcesFailed === true && s.skipped.length > 0;
-      if (s.pendingSources && s.pendingSources.length > 0) {
+      const pendingSources = s.pendingSources ?? [];
+      const hasPending = pendingSources.length > 0;
+      const allFailed =
+        !hasPending && s.allSourcesFailed === true && s.skipped.length > 0;
+      if (hasPending) {
         body.push(
           el(
             "section",
             { "aria-label": "Sources still searching" },
             el("h2", {}, "Still searching"),
-            el("p", {}, s.pendingSources.join(", ")),
+            el("p", {}, pendingSources.join(", ")),
           ),
         );
       }
@@ -426,8 +429,19 @@ export function searchView(s: SearchState): PickerView {
       if (s.rows.length === 0 && s.selectedIds !== undefined) {
         body.push(renderSelectionSummary([]));
       }
+      const provisionalNoResults = hasPending && s.rows.length === 0;
       if (s.rows.length === 0) {
-        if (!allFailed) {
+        if (provisionalNoResults) {
+          body.push(
+            el(
+              "p",
+              {},
+              s.skipped.length > 0
+                ? "No results yet from the sources that responded. Still searching remaining sources."
+                : "No results yet. Still searching remaining sources.",
+            ),
+          );
+        } else if (!allFailed) {
           body.push(
             el(
               "p",
@@ -441,13 +455,16 @@ export function searchView(s: SearchState): PickerView {
       } else {
         body.push(...renderRows(s.rows, s.selectedIds));
       }
-      if (s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0) {
+      const unresolvedSelectionIds = hasPending
+        ? []
+        : (s.unresolvedSelectionIds ?? []);
+      if (unresolvedSelectionIds.length > 0) {
         body.push(
           el(
             "p",
             { class: "error", "aria-label": "Unresolved selections" },
             "Selected items no longer available: ",
-            s.unresolvedSelectionIds.join(", "),
+            unresolvedSelectionIds.join(", "),
           ),
         );
       }
@@ -455,7 +472,7 @@ export function searchView(s: SearchState): PickerView {
         (id) => !s.rows.some((row) => row.id === id),
       );
       if (
-        (!s.pendingSources || s.pendingSources.length === 0) &&
+        !hasPending &&
         s.skipped.length > 0 &&
         uncheckedSelectionIds.length > 0
       ) {
@@ -472,7 +489,7 @@ export function searchView(s: SearchState): PickerView {
       return {
         title: TITLE,
         body,
-        announcement: `${allFailed ? "All sources failed. " : ""}${counts}${s.pendingSources && s.pendingSources.length > 0 ? ` ${countLabel(s.pendingSources.length, "source still searching", "sources still searching")}.` : ""}${s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0 ? ` ${countLabel(s.unresolvedSelectionIds.length, "selected item", "selected items")} no longer available.` : ""}${(!s.pendingSources || s.pendingSources.length === 0) && s.skipped.length > 0 && uncheckedSelectionIds.length > 0 ? ` ${countLabel(uncheckedSelectionIds.length, "selected item", "selected items")} could not be checked because sources were skipped: ${s.skipped.map((entry) => entry.source).join(", ")}.` : ""}`,
+        announcement: `${allFailed ? "All sources failed. " : ""}${provisionalNoResults ? "No results yet. " : ""}${counts}${hasPending ? ` ${countLabel(pendingSources.length, "source still searching", "sources still searching")}.` : ""}${unresolvedSelectionIds.length > 0 ? ` ${countLabel(unresolvedSelectionIds.length, "selected item", "selected items")} no longer available.` : ""}${!hasPending && s.skipped.length > 0 && uncheckedSelectionIds.length > 0 ? ` ${countLabel(uncheckedSelectionIds.length, "selected item", "selected items")} could not be checked because sources were skipped: ${s.skipped.map((entry) => entry.source).join(", ")}.` : ""}`,
       };
     }
   }
