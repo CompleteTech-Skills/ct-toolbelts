@@ -135,18 +135,19 @@ function matchesDestinationFile(
   return (includeAliases ? file.toLowerCase() : file) === `${id}.json`;
 }
 
+// Only readOrThrow distinguishes a missing file from an unreadable one.
+type DestinationRead = LibraryEntry | "missing" | "unreadable";
+type IdRead = DestinationRead | "missing-or-unreadable";
+
 async function checkDestination(
   next: LibraryEntry,
   { reader, entries, unreadable, caseSensitiveFilenames }: DiscoveryListing,
-): Promise<LibraryEntry | undefined> {
+): Promise<DestinationRead> {
   if (reader) {
-    // get() treats malformed files as missing, but they block create-only saves.
     try {
-      return await reader.readOrThrow(next.id);
+      return (await reader.readOrThrow(next.id)) ?? "missing";
     } catch {
-      throw new DestinationUnavailable(
-        "The saved destination could not be confirmed because it could not be read.",
-      );
+      return "unreadable";
     }
   }
   const existing = entries.find(
@@ -174,7 +175,7 @@ async function checkDestination(
       "The saved destination could not be confirmed. The listing may omit files with different capitalization.",
     );
   }
-  return undefined;
+  return "missing";
 }
 
 // Check both answers before projecting either write. Only a valid copy
@@ -186,7 +187,11 @@ async function previewWrites(
   const { offer, proposedName } = input;
   const reviewed = offer.entry;
   const parsed = parse(reviewed.text, reviewed.origin);
-  const reads = new Map([[reviewed.id, current]]);
+  const reads = new Map<string, IdRead>();
+  reads.set(
+    reviewed.id,
+    current === null ? "unreadable" : (current ?? "missing-or-unreadable"),
+  );
 
   function prepare(
     text: string,
@@ -211,15 +216,21 @@ async function previewWrites(
 
   const library: BeltUpdateLibrary = {
     async get(id) {
-      return reads.get(id) ?? undefined;
+      const read = reads.get(id);
+      return typeof read === "object" ? read : undefined;
     },
     async put(text, origin) {
       const next = prepare(text, origin);
       if ("status" in next) return next;
-      const existing = await checkDestination(next, input);
-      reads.set(next.id, existing);
-      if (existing) return { status: "exists", entry: existing };
-      return { status: "stored", entry: next };
+      const destination = await checkDestination(next, input);
+      reads.set(next.id, destination);
+      if (destination === "unreadable") {
+        throw new DestinationUnavailable(
+          "The saved destination could not be confirmed because it could not be read.",
+        );
+      }
+      if (destination === "missing") return { status: "stored", entry: next };
+      return { status: "exists", entry: destination };
     },
     async replaceIfUnchanged(id, expectedText, text, origin) {
       if (!validId.test(id)) return { status: "changed" };
@@ -275,45 +286,47 @@ async function previewWrites(
   return { update, saveAsNew, reads };
 }
 
-// An alias may be readable by ID but absent from list(). Only an exact
-// filename error or known case-sensitive storage rules out that explanation.
 function agreesWithReads(
   listing: Awaited<ReturnType<BeltLibraryReader["list"]>>,
-  reads: ReadonlyMap<string, LibraryEntry | undefined | null>,
+  reads: ReadonlyMap<string, IdRead>,
   caseSensitiveFilenames?: boolean,
 ): boolean {
   for (const [id, current] of reads) {
     const listed = listing.entries.find((entry) => entry.id === id);
+    if (typeof current === "string") {
+      if (listed) return false;
+      // get() returns undefined for both a malformed and an absent original.
+      if (current === "missing-or-unreadable") continue;
+      const unreadable = listing.unreadable.some((file) =>
+        matchesDestinationFile(file, id, caseSensitiveFilenames === false),
+      );
+      if (unreadable !== (current === "unreadable")) return false;
+      continue;
+    }
+    // An alias can be readable by ID yet omitted or rejected by list().
     if (listed && !matchesReview(current, listed)) return false;
     if (
-      current &&
-      (listing.unreadable.includes(`${id}.json`) ||
-        (!listed && caseSensitiveFilenames))
+      listing.unreadable.includes(`${id}.json`) ||
+      (!listed && caseSensitiveFilenames)
     )
       return false;
   }
   return true;
 }
 
-// Replacing a hidden original doesn't add it to the listing. A new copy
-// claims its canonical filename, clearing any obsolete error at that path.
+// File errors have already been checked against both reads. Only the
+// entries change per choice, and replacing a hidden original keeps it hidden.
 function projectedSnapshot(listing: DiscoveryListing, outcome: PreviewResult) {
   const entries = [...listing.entries];
-  let unreadable = listing.unreadable ?? [];
   if ("entry" in outcome) {
     const { entry } = outcome;
     const index = entries.findIndex((item) => item.id === entry.id);
     if (index !== -1) entries[index] = entry;
     else if (outcome.status === "saved") entries.push(entry);
-    const includeAliases =
-      outcome.status === "saved" && listing.caseSensitiveFilenames === false;
-    unreadable = unreadable.filter(
-      (file) => !matchesDestinationFile(file, entry.id, includeAliases),
-    );
   }
   return readLibrarySearchSnapshot({
     async list() {
-      return { entries, unreadable };
+      return { entries, unreadable: listing.unreadable ?? [] };
     },
   });
 }
@@ -355,10 +368,24 @@ async function discoveryBelt(
 }
 
 /** Compare both answers against the same library listing, without a writable handle. */
-export async function previewBeltUpdateDiscovery(
-  input: DiscoveryInput,
-): Promise<BeltUpdateDiscoveryImpact> {
-  const { offer, proposedName, reader, caseSensitiveFilenames } = input;
+export async function previewBeltUpdateDiscovery({
+  offer: requestedOffer,
+  proposedName,
+  reader,
+  caseSensitiveFilenames,
+  entries,
+  unreadable,
+}: DiscoveryInput): Promise<BeltUpdateDiscoveryImpact> {
+  // Capture the form data before the caller can reuse it during a read.
+  const offer = structuredClone(requestedOffer);
+  const input = {
+    offer,
+    proposedName,
+    reader,
+    caseSensitiveFilenames,
+    entries: entries.map((entry) => ({ ...entry })),
+    unreadable: unreadable?.slice(),
+  };
   const { name, version, origin, id } = offer.entry;
   let fresh = await refreshListing(reader);
   const current = await readOriginal(id, input);
@@ -367,7 +394,7 @@ export async function previewBeltUpdateDiscovery(
   if (fresh && !agreesWithReads(fresh, writes.reads, caseSensitiveFilenames)) {
     fresh = await refreshListing(reader);
   }
-  const listing = fresh ? { ...input, ...fresh } : input;
+  const listing = fresh ?? input;
   const listed = listing.entries.find((entry) => entry.id === id);
   const searchBasis = !reader
     ? "supplied"

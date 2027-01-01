@@ -357,6 +357,74 @@ for (const choice of ["update", "save-as-new"]) {
   });
 }
 
+test("overlapping previews check the proposed name each view displays", async (t) => {
+  const base = entry("saved", curated);
+  const offer = await sessionOffer(base);
+  const { library } = await fileLibrary(t, base);
+  const taken = entry("saved", { name: "taken" });
+  assert.equal((await library.put(taken.text, taken.origin)).status, "stored");
+  const input = {
+    offer,
+    ...(await library.list()),
+    reader: library,
+    proposedName: "first",
+  };
+  const first = previewBeltUpdateDiscovery(input);
+  input.proposedName = taken.name;
+  const second = previewBeltUpdateDiscovery(input);
+  const [free, occupied] = await Promise.all([first, second]);
+  const { actual } = await answerAndRefresh(
+    library,
+    offer,
+    "save-as-new",
+    "first",
+  );
+  assert.equal(free.proposedName, actual.entry.name);
+  assert.equal(free.saveAsNew.status, actual.status);
+  assert.equal(free.saveAsNew.result.name, actual.entry.name);
+  assert.equal(free.saveAsNew.result.version, actual.entry.version);
+  assert.doesNotMatch(
+    renderNodes(beltUpdateDiscoveryView(free).body),
+    /already taken/i,
+  );
+  assert.equal(occupied.proposedName, taken.name);
+  assert.equal(occupied.saveAsNew.status, "name-taken");
+  assert.match(
+    renderNodes(beltUpdateDiscoveryView(occupied).body),
+    /taken is already taken/i,
+  );
+});
+
+test("both answers keep the reviewed offer and supplied listing from the start of a preview", async () => {
+  const base = entry("saved", curated);
+  const other = entry("imported", { name: "another", version: "3.0.0" });
+  const nextOffer = await sessionOffer(other);
+  const input = {
+    offer: await sessionOffer(base),
+    entries: [base],
+    unreadable: [],
+    caseSensitiveFilenames: true,
+    proposedName,
+  };
+  const expected = await previewBeltUpdateDiscovery(input);
+  const pending = previewBeltUpdateDiscovery(input);
+  input.offer = nextOffer;
+  input.entries = [other];
+  assert.deepEqual(await pending, expected);
+
+  const second = previewBeltUpdateDiscovery(input);
+  input.offer.entry.version = "4.0.0";
+  input.offer.items.length = 0;
+  input.entries.length = 0;
+  input.unreadable.push("other.json");
+  const impact = await second;
+  assert.equal(impact.reviewed.version, "3.0.0");
+  assert.equal(impact.update.result.version, "3.1.0");
+  assert.equal(impact.saveAsNew.original.name, "another");
+  assert.equal(impact.saveAsNew.status, "saved");
+  assert.equal(impact.saveAsNew.pickerRefresh, "refreshed");
+});
+
 test("only a saved name conflicts, and a refused copy leaves the update independent", async () => {
   const base = entry("imported", curated);
   const offer = await sessionOffer(base);
@@ -451,6 +519,58 @@ for (const choice of ["update", "save-as-new"]) {
   });
 }
 
+for (const alias of [false, true]) {
+  test(`a copy file that becomes unreadable after listing blocks refresh at ${alias ? "a case alias" : "its exact name"}`, async (t) => {
+    const base = entry("saved", curated);
+    const offer = await sessionOffer(base);
+    const { library, root } = await fileLibrary(
+      t,
+      base,
+      alias ? caseInsensitiveFs : undefined,
+    );
+    const index = await openLocalIndex({ async read() {}, async replace() {} });
+    const refresh = () => refreshLibraryBeltIndex({ library, index });
+    assert.equal((await refresh()).status, "refreshed");
+    const { id } = entry("saved", { name: proposedName });
+    const file = `${alias ? id.toUpperCase() : id}.json`;
+    let listings = 0;
+    const impact = await previewBeltUpdateDiscovery({
+      offer,
+      ...(await library.list()),
+      proposedName,
+      caseSensitiveFilenames: !alias,
+      reader: {
+        get: library.get,
+        async list() {
+          listings++;
+          return library.list();
+        },
+        async readOrThrow(destination) {
+          await writeFile(join(root, file), "{}");
+          return library.readOrThrow(destination);
+        },
+      },
+    });
+    assert.equal(impact.saveAsNew.status, "unavailable");
+    const actual = await answerBeltUpdate({
+      offer,
+      library,
+      belt: JSON.parse(base.text),
+      answer: { choice: "update" },
+    });
+    assert.equal(actual.status, "updated");
+    assert.equal(impact.update.status, actual.status);
+    assert.deepEqual(await searchVersions(library), versions([actual.entry]));
+    const { status } = await refresh();
+    assert.equal(status, "preserved");
+    assert.deepEqual(versions(index.all()), versions([base]));
+    assert.equal(impact.update.pickerRefresh, status);
+    assert.equal(impact.saveAsNew.pickerRefresh, status);
+    assert.equal(impact.searchBasis, "live");
+    assert.equal(listings, 2);
+  });
+}
+
 test("a rejected record also preserves picker filters with no unreadable filenames", async () => {
   const base = entry("saved", curated);
   const other = entry("imported", { name: "other" });
@@ -506,54 +626,92 @@ test("only an unreadable file at the saved destination blocks the copy", async (
   assert.deepEqual(await library.list(), listing);
 });
 
-for (const { scenario, alias, otherError } of [
-  { scenario: "at its exact filename" },
-  { scenario: "at a case alias on case-insensitive storage", alias: true },
-  { scenario: "while retaining unrelated errors", otherError: true },
-]) {
-  test(`a successful copy clears an obsolete error ${scenario}`, async (t) => {
-    const base = entry("saved", curated);
-    const offer = await sessionOffer(base);
-    const { library, root } = await fileLibrary(
-      t,
-      base,
-      alias ? caseInsensitiveFs : undefined,
-    );
-    const { id } = entry("saved", { name: proposedName });
-    const file = `${alias ? id.toUpperCase() : id}.json`;
-    await writeFile(join(root, file), "{");
-    if (otherError) await writeFile(join(root, "other.json"), "{}");
-    const listing = await library.list();
-    assert.ok(listing.unreadable.includes(file));
-    const impact = await previewBeltUpdateDiscovery({
-      offer,
-      ...listing,
-      proposedName,
-      caseSensitiveFilenames: !alias,
-      reader: {
-        get: library.get,
-        async list() {
-          return listing;
+for (const choice of ["update", "save-as-new"]) {
+  for (const { scenario, alias, otherError } of [
+    { scenario: "at its exact filename" },
+    { scenario: "at a case alias on case-insensitive storage", alias: true },
+    { scenario: "while retaining unrelated errors", otherError: true },
+  ]) {
+    test(`${choice} reconciles a removed copy file ${scenario}`, async (t) => {
+      const base = entry("saved", curated);
+      const offer = await sessionOffer(base);
+      const { library, root } = await fileLibrary(
+        t,
+        base,
+        alias ? caseInsensitiveFs : undefined,
+      );
+      const { id } = entry("saved", { name: proposedName });
+      const file = `${alias ? id.toUpperCase() : id}.json`;
+      await writeFile(join(root, file), "{");
+      if (otherError) await writeFile(join(root, "other.json"), "{}");
+      const listing = await library.list();
+      assert.ok(listing.unreadable.includes(file));
+      let listings = 0;
+      const impact = await previewBeltUpdateDiscovery({
+        offer,
+        ...listing,
+        proposedName,
+        caseSensitiveFilenames: !alias,
+        reader: {
+          get: library.get,
+          async list() {
+            listings++;
+            return library.list();
+          },
+          async readOrThrow(destination) {
+            await rm(join(root, file));
+            return library.readOrThrow(destination);
+          },
         },
-        async readOrThrow(destination) {
-          await rm(join(root, file));
-          return library.readOrThrow(destination);
-        },
-      },
+      });
+      const { actual, index, refresh } = await answerAndRefresh(
+        library,
+        offer,
+        choice,
+      );
+      const projected = choice === "update" ? impact.update : impact.saveAsNew;
+      assert.equal(projected.status, actual.status);
+      assert.equal(projected.resultListed, true);
+      const expected = versions(
+        [actual.entry, projected.original].filter(Boolean),
+      );
+      assert.deepEqual(await searchVersions(library), expected);
+      assert.equal(refresh.status, otherError ? "preserved" : "refreshed");
+      if (!otherError) assert.deepEqual(versions(index.all()), expected);
+      assert.equal(impact.update.pickerRefresh, refresh.status);
+      assert.equal(impact.saveAsNew.pickerRefresh, refresh.status);
+      assert.equal(impact.searchBasis, "live");
+      assert.equal(listings, 2);
+      assert.ok(listing.unreadable.includes(file));
     });
-    const { actual, refresh } = await answerAndRefresh(
-      library,
-      offer,
-      "save-as-new",
-    );
-    assert.equal(impact.saveAsNew.status, actual.status);
-    assert.equal(impact.saveAsNew.resultListed, true);
-    assert.equal(refresh.status, otherError ? "preserved" : "refreshed");
-    assert.equal(impact.saveAsNew.pickerRefresh, refresh.status);
-    assert.equal(impact.update.pickerRefresh, "preserved");
-    assert.ok(listing.unreadable.includes(file));
-  });
+  }
 }
+
+test("an unreadable original looks missing to get but still prevents a picker refresh", async (t) => {
+  const base = entry("saved", curated);
+  const offer = await sessionOffer(base);
+  const { library, root } = await fileLibrary(t, base);
+  await writeFile(join(root, `${base.id}.json`), "{}");
+  assert.equal(await library.get(base.id), undefined);
+  const impact = await previewBeltUpdateDiscovery({
+    offer,
+    ...(await library.list()),
+    proposedName,
+    caseSensitiveFilenames: true,
+    reader: library,
+  });
+  const { actual, refresh } = await answerAndRefresh(
+    library,
+    offer,
+    "save-as-new",
+  );
+  assert.equal(impact.update.status, "changed");
+  assert.equal(impact.saveAsNew.status, actual.status);
+  assert.equal(refresh.status, "preserved");
+  assert.equal(impact.searchBasis, "live");
+  assert.equal(impact.update.pickerRefresh, refresh.status);
+  assert.equal(impact.saveAsNew.pickerRefresh, refresh.status);
+});
 
 test("a case-insensitive save cannot claim a differently cased unreadable file", async (t) => {
   const base = entry("imported", curated);
@@ -834,16 +992,40 @@ test("both choices check the shared retry against both IDs and any remaining err
   const taken = entry("saved", { name: proposedName });
   const offer = await sessionOffer(base);
   const failedCopy = { entries: [base], unreadable: [`${taken.id}.json`] };
+  const alias = {
+    entries: [base],
+    unreadable: [`${taken.id.toUpperCase()}.json`],
+  };
+  const clean = { entries: [base], unreadable: [] };
   for (const {
     first,
     retry = first,
     caseSensitiveFilenames,
+    copy = "name-taken",
     refresh = "unconfirmed",
   } of [
     { first: failedCopy },
+    { first: clean, caseSensitiveFilenames: true },
+    { first: clean, copy: "unavailable", caseSensitiveFilenames: true },
     {
-      first: { entries: [base], unreadable: [] },
+      first: clean,
+      retry: alias,
+      copy: "unavailable",
       caseSensitiveFilenames: true,
+    },
+    {
+      first: clean,
+      retry: { entries: [base], unreadable: ["other.json"] },
+      copy: "unavailable",
+    },
+    { first: failedCopy, copy: "saved" },
+    { first: alias, copy: "saved", caseSensitiveFilenames: false },
+    {
+      first: failedCopy,
+      retry: alias,
+      copy: "saved",
+      caseSensitiveFilenames: true,
+      refresh: "preserved",
     },
     {
       first: failedCopy,
@@ -872,16 +1054,18 @@ test("both choices check the shared retry against both IDs and any remaining err
         },
         async readOrThrow(id) {
           assert.equal(id, taken.id);
-          return taken;
+          if (copy === "unavailable") throw new Error("internal read detail");
+          return copy === "saved" ? undefined : taken;
         },
       },
     });
     assert.equal(impact.update.status, "updated");
-    assert.equal(impact.saveAsNew.status, "name-taken");
+    assert.equal(impact.saveAsNew.status, copy);
     assert.equal(listings, 2);
     assert.equal(impact.update.pickerRefresh, refresh);
     assert.equal(impact.saveAsNew.pickerRefresh, refresh);
     const html = renderNodes(beltUpdateDiscoveryView(impact).body);
+    assert.doesNotMatch(html, /internal read detail/i);
     if (refresh === "preserved") {
       assert.equal(impact.searchBasis, "live");
       assert.match(html, /previous results/i);
@@ -1204,6 +1388,21 @@ test("a failed original lookup leaves the update unconfirmed and the copy indepe
     html,
     /fresh offer|later edits|internal read detail|remains available/i,
   );
+  const clean = { entries: [], unreadable: [] };
+  const conflicting = await previewBeltUpdateDiscovery({
+    offer,
+    ...clean,
+    proposedName,
+    reader: {
+      ...reader,
+      async list() {
+        return clean;
+      },
+    },
+  });
+  assert.equal(conflicting.searchBasis, "unconfirmed");
+  assert.equal(conflicting.update.pickerRefresh, "unconfirmed");
+  assert.equal(conflicting.saveAsNew.pickerRefresh, "unconfirmed");
 });
 
 test("a replacement must match the destination ID even when the reviewed text is current", async () => {
