@@ -573,6 +573,77 @@ function allOfObjectSchemaType(
   return `{ ${rendered.join("; ")} }`;
 }
 
+function objectUnionSchemaType(
+  value: Record<string, unknown>,
+  unionKey: "anyOf" | "oneOf",
+  depth: number,
+  state: SchemaState,
+  countNodeBudget: boolean,
+  hasNestedResource: boolean,
+): string {
+  const options = value[unionKey];
+  const properties = value.properties;
+  const required = value.required;
+  const allowedKeys = new Set([
+    "type",
+    "properties",
+    "required",
+    "additionalProperties",
+    unionKey,
+    "$id",
+    "$defs",
+    "definitions",
+    "$schema",
+    "title",
+    "description",
+    "$comment",
+    "default",
+    "examples",
+    "deprecated",
+    "readOnly",
+    "writeOnly",
+  ]);
+  if (
+    value.type !== "object" ||
+    (properties !== undefined &&
+      (properties === null ||
+        typeof properties !== "object" ||
+        Array.isArray(properties))) ||
+    (required !== undefined &&
+      (!Array.isArray(required) ||
+        required.some((name) => typeof name !== "string"))) ||
+    (value.additionalProperties !== undefined &&
+      value.additionalProperties !== true) ||
+    Object.hasOwn(value, unionKey === "anyOf" ? "oneOf" : "anyOf") ||
+    Object.keys(value).some((key) => !allowedKeys.has(key)) ||
+    !Array.isArray(options) ||
+    options.length === 0 ||
+    options.length > maxSchemaNodes
+  )
+    return unknown();
+  const commonSchema = { ...value };
+  delete commonSchema.anyOf;
+  delete commonSchema.oneOf;
+  const commonProperties = {
+    ...(properties as Record<string, unknown> | undefined),
+  };
+  for (const name of (required as string[] | undefined) ?? [])
+    if (!Object.hasOwn(commonProperties, name)) commonProperties[name] = {};
+  commonSchema.properties = commonProperties;
+  const common = schemaType(
+    commonSchema,
+    depth,
+    state,
+    countNodeBudget,
+    hasNestedResource,
+  );
+  const branches = options.map((item) =>
+    schemaType(item, depth + 1, state, countNodeBudget, hasNestedResource),
+  );
+  const branchUnion = [...new Set(branches)].join(" | ");
+  return `${hasTopLevelUnion(common) ? `(${common})` : common} & (${branchUnion})`;
+}
+
 function schemaType(
   schema: unknown,
   depth: number,
@@ -617,8 +688,21 @@ function schemaType(
         ? unknown()
         : [...new Set(literals)].join(" | ");
     }
-    for (const unionKey of ["anyOf", "oneOf"]) {
+    for (const unionKey of ["anyOf", "oneOf"] as const) {
       if (Object.hasOwn(value, unionKey)) {
+        if (
+          value.type === "object" &&
+          (value.properties !== undefined ||
+            (Array.isArray(value.required) && value.required.length > 0))
+        )
+          return objectUnionSchemaType(
+            value,
+            unionKey,
+            depth,
+            state,
+            countNodeBudget,
+            hasNestedResource,
+          );
         const options = value[unionKey];
         if (
           !Array.isArray(options) ||
