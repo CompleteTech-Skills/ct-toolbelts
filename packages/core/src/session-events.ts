@@ -535,18 +535,22 @@ export function nodeEventFiles(
           try {
             await releaseLock(recovery, recoveryOwner);
           } catch (error) {
-            // The action's finally block cannot release a lock if setup fails.
+            // Roll back the primary lock if we cannot release the recovery gate.
             if (acquired) await releaseLock(lock, owner).catch(() => undefined);
             throw error;
           }
           if (liveOwner)
             await new Promise((resolve) => setTimeout(resolve, 10));
         }
+        let result;
         try {
-          return await action();
-        } finally {
-          await releaseLock(lock, owner);
+          result = await action();
+        } catch (error) {
+          await releaseLock(lock, owner).catch(() => undefined);
+          throw error;
         }
+        await releaseLock(lock, owner);
+        return result;
       } finally {
         if (localLocks.get(path) === current) localLocks.delete(path);
         release();
