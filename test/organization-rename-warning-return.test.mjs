@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { organizationRenameWarningReturn } from "../packages/picker/src/organization-rename-warning-return.ts";
+import { renderUpdate } from "../packages/picker/src/picker-view.ts";
 
 const repository = "github.com/acme/tools";
 
@@ -113,11 +114,18 @@ test("a same-label login follows the connected folder when its owner moved", () 
 });
 
 test("unresolved current ownership after refresh returns to the list without a warning", () => {
-  const result = organizationRenameWarningReturn({
-    previous: snapshot("old-org"),
-    current: snapshot(null, "unchecked", [
+  const current = {
+    ...snapshot(null, "unchecked", [
       { name: "New label", repository, folder: "skills/one" },
     ]),
+    organizations: [
+      { login: "other-org", membership: "unchecked" },
+      { login: "old-org", membership: "unchecked" },
+    ],
+  };
+  const result = organizationRenameWarningReturn({
+    previous: snapshot("old-org"),
+    current,
     selectedLogin: "old-org",
   });
   assert.equal(result.status, "returned-to-list");
@@ -126,6 +134,7 @@ test("unresolved current ownership after refresh returns to the list without a w
   assert.equal(result.warning, null);
   assert.equal(result.navigation.selectedLogin, null);
   assert.match(result.view.announcement, /ambiguous|unresolved/i);
+  assert.doesNotMatch(renderUpdate(result.view).main, /Current:/);
 });
 
 test("multiple supplied owner transitions are ambiguous and return to the list", () => {
@@ -160,4 +169,6 @@ test("multiple supplied owner transitions are ambiguous and return to the list",
   assert.equal(result.previousLogin, null);
   assert.equal(result.currentLogin, null);
   assert.equal(result.warning, null);
+  assert.equal(result.navigation.selectedLogin, null);
+  assert.doesNotMatch(renderUpdate(result.view).main, /Current:/);
 });

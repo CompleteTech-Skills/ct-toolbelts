@@ -119,6 +119,7 @@ export function organizationRenameWarningReturn(input: {
 
   const navigation = startOrganizationWarningNavigation(currentOrganizations, {
     ...(currentLogin === null ? {} : { selectedLogin: currentLogin }),
+    ...(currentLogin === null ? { autoSelect: false } : {}),
   });
   const warning =
     currentLogin !== null &&
