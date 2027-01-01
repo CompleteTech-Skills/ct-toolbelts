@@ -177,3 +177,33 @@ test("unexpected decoded query does not consume or poison valid replay", async (
   });
   assert.equal(replay.remainingCount, 0);
 });
+
+test("literal percent and plus queries select distinct fixtures in either order", async () => {
+  const queries = [
+    ["C%2B", "literal-percent-two-b"],
+    ["C+", "c-plus"],
+  ];
+
+  for (const order of [queries, [...queries].reverse()]) {
+    const replay = createReplayFetch(
+      {
+        exchanges: queries.map(([query, id]) =>
+          exchange(requestUrl(query, 1, []), id),
+        ),
+      },
+      { mode: "sequential", trackCompletion: true },
+    );
+
+    for (const [query, id] of order) {
+      const response = await replay(requestUrl(query, 1, []), {
+        method: "GET",
+        headers: {},
+        redirect: "error",
+      });
+      assert.deepEqual(JSON.parse(await response.text()), { id, more: false });
+    }
+
+    assert.equal(replay.remainingCount, 0);
+    replay.assertComplete?.();
+  }
+});
