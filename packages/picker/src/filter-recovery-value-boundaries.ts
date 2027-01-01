@@ -17,6 +17,7 @@ import type { LocalIndex } from "../../core/src/local-index.ts";
 import type { LocalQuerySession } from "../../core/src/local-query-pages.ts";
 import { explainQueryPhraseFieldBoundaries } from "../../core/src/query-phrase-field-boundaries.ts";
 import {
+  handleFilteredNavigation,
   startFilteredNavigation,
   type FilteredNavigationState,
 } from "./filtered-result-navigation.ts";
@@ -106,12 +107,9 @@ function cloneTask(task: Task): Task {
 function inspectSplitTaskEntry(
   scored: ScoredEntry,
   taskFilter: string,
-  session?: LocalQuerySession,
 ): SplitTaskCandidate | null {
   if (!scored.hiddenBy.includes("task")) return null;
-  // A refresh can replace the metadata under an existing ID.
-  const entry = session ? session.details(scored.entry.id) : scored.entry;
-  if (!entry || !isDeepStrictEqual(entry, scored.entry)) return null;
+  const { entry } = scored;
   const taskField = entry.tasks;
   if (!taskField || taskField.value.length < 2) return null;
 
@@ -175,18 +173,18 @@ function summarizeOrigins(candidates: readonly SplitTaskCandidate[]): string {
 }
 
 function buildSection(
-  candidates: readonly SplitTaskCandidate[],
+  recovery: Omit<FilterRecoveryValueBoundaries, "section">,
+  matches: readonly SplitTaskCandidate[],
   text: string,
   filters: IndexFilters,
-  preservedFilters: IndexFilters,
   terms: string,
-  label: string,
-  announcement: string,
 ): ViewElement {
+  const { candidates, preservedFilters, label, announcement } = recovery;
   const heading = "Why the task filter hides matches";
+  // A new or changed namesake can make even a single listed row ambiguous.
   const names = new Map<string, number>();
-  for (const candidate of candidates) {
-    const key = nameKey(candidate.name);
+  for (const match of matches) {
+    const key = nameKey(match.name);
     names.set(key, (names.get(key) ?? 0) + 1);
   }
 
@@ -261,9 +259,19 @@ function buildFromEvidence(
   const ranked = rankIndexEntries(entries, { text, filters });
   if (ranked.visible.length > 0) return null;
 
-  const candidates = ranked.hidden
-    .map((scored) => inspectSplitTaskEntry(scored, task, session))
-    .filter((item): item is SplitTaskCandidate => item !== null);
+  // The summary covers the current index. A row also needs the whole
+  // entry to agree with the previous session, even if its ID is unchanged.
+  const matches: SplitTaskCandidate[] = [];
+  const unchanged: SplitTaskCandidate[] = [];
+  for (const scored of ranked.hidden) {
+    const match = inspectSplitTaskEntry(scored, task);
+    if (!match) continue;
+    matches.push(match);
+    if (session && isDeepStrictEqual(session.details(match.id), scored.entry)) {
+      unchanged.push(match);
+    }
+  }
+  const candidates = session ? unchanged : matches;
   if (candidates.length === 0) return null;
 
   const restoredCount = searchIndex(entries, {
@@ -275,44 +283,37 @@ function buildFromEvidence(
   const countText = resultCountText(restoredCount);
   const label = `Remove task filter (${countText})`;
   const matchWord =
-    candidates.length === 1
+    matches.length === 1
       ? "1 hidden match has"
-      : `${candidates.length} hidden matches have`;
-  const blockedCount = candidates.filter(
-    (c) => c.stillHiddenBy.length > 0,
-  ).length;
-  const blockedSentence =
-    blockedCount > 0
-      ? blockedCount === candidates.length
-        ? " Another active filter still excludes it."
-        : ` Another active filter still excludes ${blockedCount} of them.`
-      : "";
+      : `${matches.length} hidden matches have`;
+  const blockedCount = matches.filter((c) => c.stillHiddenBy.length > 0).length;
   const blockedNotice =
-    blockedCount > 1 && blockedCount === candidates.length
-      ? " Another active filter still excludes them."
-      : blockedSentence;
+    blockedCount === 0
+      ? ""
+      : blockedCount === matches.length
+        ? ` Another active filter still excludes ${blockedCount === 1 ? "it" : "them"}.`
+        : ` Another active filter still excludes ${blockedCount} of them.`;
+  const detailNotice =
+    candidates.length === matches.length
+      ? ""
+      : ` Showing details for ${candidates.length} unchanged ${candidates.length === 1 ? "match" : "matches"}. New or changed matches are omitted from the list.`;
   // Every candidate covers the same terms in query order. The original
   // filter label can also contain words that search ignored.
   const terms = new Intl.ListFormat("en").format(
     candidates[0].matchedWords.map((word) => `“${word}”`),
   );
-  const announcement = `No results match all active filters. ${matchWord} the required terms split across separate indexed tasks.${blockedNotice} For the task filter “${task}”, one indexed task must match all the search terms (${terms}). ${summarizeOrigins(candidates)} Removing the task filter previews ${countText}.`;
+  const announcement = `No results match all active filters. ${matchWord} the required terms split across separate indexed tasks.${blockedNotice} For the task filter “${task}”, one indexed task must match all the search terms (${terms}). ${summarizeOrigins(matches)}${detailNotice} Removing the task filter previews ${countText}.`;
 
-  return {
+  const recovery = {
     candidates,
     preservedFilters,
     restoredCount,
     label,
     announcement,
-    section: buildSection(
-      candidates,
-      text,
-      filters,
-      preservedFilters,
-      terms,
-      label,
-      announcement,
-    ),
+  };
+  return {
+    ...recovery,
+    section: buildSection(recovery, matches, text, filters, terms),
   };
 }
 
@@ -359,6 +360,30 @@ function keepTaskSelected(view: PickerView, task: string): PickerView {
   return { ...view, body: view.body.map(visit) };
 }
 
+function refreshPage(
+  state: FilteredNavigationState,
+  index: Pick<LocalIndex, "all">,
+): FilteredNavigationState {
+  const { text, filters, limit, offset } = state;
+  if (offset > 0) {
+    // Navigation keeps a valid offset and clamps it if the index shrank.
+    const page = handleFilteredNavigation(
+      index,
+      {
+        action: ["filter-index"],
+        text: [text],
+        task: [filters.task ?? ""],
+        category: [filters.category ?? ""],
+        kind: [filters.kind ?? ""],
+        offset: [String(offset)],
+      },
+      { limit },
+    );
+    if (page.ok) return page.state;
+  }
+  return startFilteredNavigation(index, { text, filters, limit });
+}
+
 /**
  * Read the same local index used for submission once per render. Only explain
  * unchanged session entries, but count every current hit after task removal.
@@ -370,25 +395,15 @@ export function filterRecoveryValueBoundariesView(
   index: Pick<LocalIndex, "all">,
 ): FilteredNavigationState {
   const { text, filters, result, session, selectedEntry } = state;
-  if (
-    selectedEntry ||
-    !result ||
-    result.total > 0 ||
-    !session ||
-    !filters.task
-  ) {
+  if (selectedEntry || !result || !session || !filters.task) {
     return state;
   }
 
   // An array from an older caller may predate a refresh.
   if (typeof index.all !== "function") return state;
   const snapshot = index.all();
-  // The last hidden match may have disappeared. Refresh the surrounding
-  // navigation even when there is no longer a split task to explain.
-  const current = startFilteredNavigation(
-    { all: () => snapshot },
-    { text, filters, limit: state.limit },
-  );
+  // A visible result may have disappeared since the previous render.
+  const current = refreshPage(state, { all: () => snapshot });
   const view = keepTaskSelected(current.view, filters.task);
   const recovery =
     current.result?.total === 0 && current.result.hidden.total > 0
