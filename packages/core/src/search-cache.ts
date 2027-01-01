@@ -1,3 +1,4 @@
+import { isUnconfirmedHomeListing } from "../../connectors/src/connector-contract.ts";
 import {
   openLockFile,
   retryWindowsFileOperation,
@@ -406,8 +407,16 @@ export function createSearchCache(options: {
       memory.delete(key);
     }
     if (removed) await persist(state, true);
-    if (saved && now - saved.fetchedAt < policy.keepMs)
-      return { ...saved.answer, fetchedAt: saved.fetchedAt, fromCache: true };
+    if (saved && now - saved.fetchedAt < policy.keepMs) {
+      const { answer, fetchedAt } = saved;
+      // A legacy display cannot be used as an identity, even by consumers
+      // that bypass batch ingestion. Keep the hit, its age and the reservation.
+      const results =
+        source === "skills.sh"
+          ? answer.results.filter((item) => !isUnconfirmedHomeListing(item))
+          : answer.results;
+      return { ...answer, results, fetchedAt, fromCache: true };
+    }
     if (pending) return undefined;
 
     const blockedUntil = state.blocks[source];

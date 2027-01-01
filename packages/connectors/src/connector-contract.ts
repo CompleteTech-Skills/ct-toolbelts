@@ -12,6 +12,8 @@ export type SourceScore = {
 export type SourceListing = {
   source: string;
   name: string;
+  /** Full cleaned name for shared home results at or beyond the display boundary. */
+  identityName?: string;
   listingUrl: string;
   description?: string;
   provider?: string;
@@ -71,7 +73,7 @@ export class UnexpectedRequestError extends Error {
   }
 }
 
-const stripUnsafe = (value: string): string =>
+export const stripUnsafe = (value: string): string =>
   value.replace(
     /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u206f\ufeff]/g,
     "",
@@ -116,15 +118,55 @@ export function checkSearchInput(input: SearchInput): SearchInput {
 function cleanString(value: unknown, maxLength?: number): string | undefined {
   if (typeof value !== "string") return undefined;
   const clean = stripUnsafe(value).trim();
-  if (maxLength === undefined || clean.length <= maxLength) return clean;
+  return maxLength === undefined ? clean : displayPrefix(clean, maxLength);
+}
+
+function displayPrefix(clean: string, maxLength: number): string {
+  if (clean.length <= maxLength) return clean;
   const prefix = clean.slice(0, maxLength);
   return /[\uD800-\uDBFF]$/.test(prefix) ? prefix.slice(0, -1) : prefix;
+}
+
+/** Reuse a carried name only if it produced this display prefix. */
+export function fullListingName(name: string, identityName?: unknown): string {
+  const clean = stripUnsafe(name).trim();
+  const full = cleanString(identityName);
+  return full &&
+    full.length > 200 &&
+    displayPrefix(full, 200).trimEnd() === clean
+    ? full
+    : clean;
+}
+
+// Older connectors kept only the display, sometimes stopping one code unit
+// early for a surrogate pair. Check before trimming any trailing whitespace.
+export function unconfirmedHomeDisplay(
+  name: string,
+  identityName?: unknown,
+): boolean {
+  return (
+    name.length >= 199 &&
+    name.length <= 200 &&
+    (typeof identityName !== "string" ||
+      cleanString(identityName) !== identityName ||
+      displayPrefix(identityName, 200) !== name)
+  );
+}
+
+export function isUnconfirmedHomeListing(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    value.listingUrl === "https://skills.sh/" &&
+    !(value.repo && value.path) &&
+    typeof value.name === "string" &&
+    unconfirmedHomeDisplay(value.name, value.identityName)
+  );
 }
 
 export function checkListing(value: unknown): SourceListing | null {
   if (!isRecord(value)) return null;
   const source = cleanString(value.source);
-  const name = cleanString(value.name, 200);
+  const name = cleanString(value.name);
   const listingUrl = cleanString(value.listingUrl);
   if (
     !source ||
@@ -172,9 +214,14 @@ export function checkListing(value: unknown): SourceListing | null {
     }
     scores.push(score);
   }
+  const sharedHome =
+    source === "skills.sh" && parsedUrl.href === "https://skills.sh/";
+  const fullName = sharedHome
+    ? fullListingName(name, value.identityName)
+    : name;
   const result: SourceListing = {
     source,
-    name,
+    name: displayPrefix(fullName, 200),
     listingUrl: parsedUrl.href,
     scores,
   };
@@ -204,6 +251,21 @@ export function checkListing(value: unknown): SourceListing | null {
           .every((part) => part !== "" && part !== "." && part !== "..")))
   ) {
     result.path = path;
+  }
+  if (sharedHome && !(result.repo && result.path)) {
+    // Only the source has the original name. Rechecking a bounded display
+    // cannot establish that it was complete.
+    if (
+      typeof value.name === "string" &&
+      unconfirmedHomeDisplay(value.name, value.identityName)
+    )
+      return null;
+    // An input longer than the display limit is itself the raw name.
+    if (
+      name.length > 200 ||
+      (fullName.length >= 199 && value.identityName === fullName)
+    )
+      result.identityName = fullName;
   }
   const contentHash = cleanString(value.contentHash);
   if (contentHash !== undefined && /^[a-fA-F0-9]{64}$/.test(contentHash))

@@ -1,12 +1,18 @@
 import {
   checkIndexEntry,
+  isLegacyHomePrefix,
+  legacyHomeMatcher,
+  trimmedHomeDisplays,
+  upgradeLegacyListing,
   type FieldOrigin,
   type IndexEntry,
 } from "./index-entry.ts";
 import {
-  openLocalIndex,
+  privateHomeDisplays,
+  readIndexSnapshot,
   type IndexFile,
   type LocalIndex,
+  type ScopedEntry,
 } from "./local-index.ts";
 
 export type LedgerScopeInput = {
@@ -17,7 +23,7 @@ export type LedgerScopeInput = {
 };
 
 export type BuildIndexRefreshStorageLedgerOptions = {
-  running: Pick<LocalIndex, "all">;
+  running: Pick<LocalIndex, "all" | "scopedEntries">;
   file: Pick<IndexFile, "read">;
   scopes?: readonly LedgerScopeInput[];
 };
@@ -77,7 +83,6 @@ export type IndexRefreshStorageLedger = {
   unexpectedLosses: string[];
 };
 
-type ScopedRecord = { scope: string; entry: IndexEntry };
 type SuppliedRecord = {
   scope: string;
   entry: IndexEntry;
@@ -136,38 +141,6 @@ function uniqueSorted(values: readonly string[]): string[] {
   return [...new Set(values)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-function readStoredRecords(text: string | undefined): ScopedRecord[] {
-  if (text === undefined) return [];
-  const parsed: unknown = JSON.parse(text);
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return [];
-  }
-  const records = (parsed as { records?: unknown }).records;
-  if (!Array.isArray(records)) return [];
-  const result: ScopedRecord[] = [];
-  for (const record of records) {
-    try {
-      if (
-        record === null ||
-        typeof record !== "object" ||
-        Array.isArray(record)
-      ) {
-        continue;
-      }
-      const candidate = record as { scope?: unknown; entry?: unknown };
-      if (typeof candidate.scope !== "string" || candidate.scope.length === 0) {
-        continue;
-      }
-      const entry = checkIndexEntry(candidate.entry);
-      if (!entry.mayBeSaved) continue;
-      result.push({ scope: candidate.scope, entry });
-    } catch {
-      // Match openLocalIndex: skip damaged records while keeping valid ones.
-    }
-  }
-  return result;
-}
-
 function compareOrigins(
   running: IndexEntry,
   recovered: IndexEntry,
@@ -222,8 +195,8 @@ function validateScopeInputs(
 }
 
 /**
- * Build a read-only comparison between a running local index and a fresh reader
- * opened against an isolated snapshot of the underlying IndexFile.
+ * Compare the running index with entries recovered from an isolated snapshot
+ * of the underlying IndexFile without writing to storage.
  *
  * Private entries are counted separately without revealing any of their fields,
  * identifiers, or scope names.
@@ -254,13 +227,10 @@ export async function buildIndexRefreshStorageLedger(
   }
 
   const supplied = validateScopeInputs(options.scopes);
-  const runningEntries = options.running
-    .all()
-    .map((entry) => checkIndexEntry(entry));
-  const runningById = new Map<string, IndexEntry>();
-  for (const entry of runningEntries) {
-    runningById.set(entry.id, entry);
-  }
+  const captured = options.running.all().map(checkIndexEntry);
+  const runningRecords = options.running
+    .scopedEntries?.()
+    .map((record) => ({ ...record }));
 
   let capturedText: string | undefined;
   let storageReadable = true;
@@ -272,30 +242,71 @@ export async function buildIndexRefreshStorageLedger(
     storageReadError = error instanceof Error ? error.message : String(error);
   }
 
-  const isolatedFile: IndexFile = {
-    read: async () => capturedText,
-    replace: async () => {
-      throw new Error("Index refresh storage ledger is read-only");
-    },
+  const {
+    entries: reopened,
+    records: storedRecords,
+    parseFailed,
+  } = readIndexSnapshot(capturedText);
+  if (parseFailed) {
+    storageReadable = false;
+    storageReadError = "Storage content could not be parsed";
+  }
+  // A long name may be present in just one snapshot. Use the same evidence
+  // to recognize its old display in all three, including supplied IDs.
+  const displays = trimmedHomeDisplays([
+    ...captured,
+    ...reopened,
+    ...supplied.map(({ entry }) => entry),
+  ]);
+  const privateIds = new Set<string>();
+  const prefixes = new Set<string>();
+  // Resolve privacy from the observation that supplied it. Another snapshot
+  // may prove the exact ID exists without proving this display was complete.
+  const protect = (entry: IndexEntry, record?: ScopedEntry) => {
+    for (const id of record?.privateHomeIds ?? []) privateIds.add(id);
+    if (!entry.private) return;
+    const display = record?.privateHomeDisplay ?? entry.privateHomeDisplay;
+    if (display === false) privateIds.add(entry.id);
+    const own = upgradeLegacyListing(entry, record?.fullHomeName, displays);
+    for (const name of privateHomeDisplays(own, display)) prefixes.add(name);
   };
-  const recoveredIndex = await openLocalIndex(isolatedFile);
-  const recoveredById = new Map<string, IndexEntry>();
-  for (const entry of recoveredIndex.all()) {
-    recoveredById.set(entry.id, entry);
-  }
+  const scoped: ScopedEntry[] = [
+    ...supplied,
+    ...storedRecords,
+    ...(runningRecords ?? []),
+  ];
+  for (const record of scoped) protect(record.entry, record);
+  if (!runningRecords) for (const entry of captured) protect(entry);
 
-  let storedRecords: ScopedRecord[] = [];
-  if (storageReadable && capturedText !== undefined) {
-    try {
-      storedRecords = readStoredRecords(capturedText);
-    } catch {
-      storageReadable = false;
-      storageReadError = "Storage content could not be parsed";
+  // For recovery counts an exact file ID can match a plain snapshot. This
+  // doesn't change the evidence on either entry.
+  const normalize = (entries: IndexEntry[], records?: ScopedEntry[]) => {
+    const exact = new Set<string>();
+    for (const record of records ?? storedRecords) {
+      if (record.fullHomeName) exact.add(record.entry.id);
+      else if (records) {
+        record.entry = upgradeLegacyListing(record.entry, false, displays);
+      }
     }
+    return entries.map((entry) =>
+      exact.has(entry.id)
+        ? entry
+        : upgradeLegacyListing(entry, false, displays),
+    );
+  };
+  const runningEntries = normalize(captured, runningRecords);
+  const recovered = normalize(reopened, storedRecords);
+  const runningById = new Map(runningEntries.map((entry) => [entry.id, entry]));
+  const recoveredById = new Map(recovered.map((entry) => [entry.id, entry]));
+  for (const record of supplied) {
+    const { entry } = record;
+    if (!runningById.has(entry.id) && !recoveredById.has(entry.id))
+      record.entry = upgradeLegacyListing(entry, false, displays);
   }
 
-  const storedById = new Map<string, ScopedRecord[]>();
+  const storedById = new Map<string, ScopedEntry[]>();
   for (const record of storedRecords) {
+    if (!record.recovered) continue;
     const list = storedById.get(record.entry.id) ?? [];
     list.push(record);
     storedById.set(record.entry.id, list);
@@ -308,14 +319,18 @@ export async function buildIndexRefreshStorageLedger(
     suppliedById.set(record.entry.id, list);
   }
 
-  const privateScopes = new Set([
-    ...supplied
-      .filter((record) => record.entry.private)
-      .map((record) => record.scope),
-    ...storedRecords
-      .filter((record) => record.entry.private)
-      .map((record) => record.scope),
-  ]);
+  // Withhold unresolved rows even when the original display was public.
+  for (const { entry } of scoped) {
+    if (entry.private || isLegacyHomePrefix(entry)) privateIds.add(entry.id);
+  }
+  for (const entry of [...runningEntries, ...recovered]) {
+    if (entry.private || isLegacyHomePrefix(entry)) privateIds.add(entry.id);
+  }
+  const matches = legacyHomeMatcher(prefixes);
+  const isPrivate = (id: string) => privateIds.has(id) || matches(id);
+  const privateScopes = new Set(
+    scoped.filter(({ entry }) => isPrivate(entry.id)).map(({ scope }) => scope),
+  );
 
   const publicScopes = (scopes: readonly string[]): string[] =>
     scopes.filter((scope) => !privateScopes.has(scope));
@@ -336,12 +351,6 @@ export async function buildIndexRefreshStorageLedger(
     const recoveredEntry = recoveredById.get(id);
     const suppliedForId = suppliedById.get(id) ?? [];
     const storedForId = storedById.get(id) ?? [];
-
-    const isPrivate =
-      runningEntry?.private === true ||
-      recoveredEntry?.private === true ||
-      suppliedForId.some((item) => item.entry.private) ||
-      storedForId.some((item) => item.entry.private);
 
     const expectedScopes = uniqueSorted(
       suppliedForId
@@ -402,7 +411,7 @@ export async function buildIndexRefreshStorageLedger(
       }
     }
 
-    if (isPrivate) {
+    if (isPrivate(id)) {
       recordCount(privateCounts, status);
       continue;
     }

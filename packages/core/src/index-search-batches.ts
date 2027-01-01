@@ -1,7 +1,13 @@
-import type { SourceListing } from "../../connectors/src/connector-contract.ts";
+import {
+  unconfirmedHomeDisplay,
+  type SourceListing,
+} from "../../connectors/src/connector-contract.ts";
 import type { CombinedSearchResults } from "./combined-search-results.ts";
 import {
   entryFromListing,
+  listingEntryId,
+  MISSING_HOME_NAME,
+  usesHomeName,
   type IndexEntry,
   type ListingForIndex,
 } from "./index-entry.ts";
@@ -82,10 +88,16 @@ function collectUnique(values: readonly (string | undefined)[]): string[] {
 
 function groupedResults(
   combined: CombinedSearchResults,
-): MergedListing<SourceListing>[] {
+  rejected: SearchEntriesResult["rejected"],
+): Map<string, MergedListing<SourceListing>> {
   const grouped = new Map<string, MergedListing<SourceListing>>();
   for (const merged of combined.results) {
-    const identity = listingIdentity(merged);
+    const fields = listingFields(merged);
+    if (!fields) {
+      rejected.push({ skill: merged.name, reason: MISSING_HOME_NAME });
+      continue;
+    }
+    const identity = listingEntryId(fields);
     const first = grouped.get(identity);
     if (first === undefined) {
       grouped.set(identity, { ...merged, listings: [...merged.listings] });
@@ -94,20 +106,52 @@ function groupedResults(
       first.foundOn = [...new Set([...first.foundOn, ...merged.foundOn])];
     }
   }
-  return [...grouped.values()];
+  return grouped;
 }
 
-function listingIdentity(merged: MergedListing<SourceListing>): string {
+// Group before validating labels so limits and version agreement apply to
+// the combined listings, and a rejected group cannot discard its neighbors.
+function listingFields(
+  merged: MergedListing<SourceListing>,
+): ListingForIndex | undefined {
+  const linked = merged.listings.find(
+    (item) => nonEmpty(item.listingUrl) !== undefined,
+  );
+  const name =
+    nonEmpty(merged.name) ??
+    merged.listings
+      .map((item) => nonEmpty(item.name))
+      .find((name) => name !== undefined);
+  const sources = [
+    ...(Array.isArray(merged.foundOn) ? merged.foundOn : []),
+    ...merged.listings.map((item) => item.source),
+  ]
+    .map(nonEmpty)
+    .filter((source) => source !== undefined);
+  const result: ListingForIndex = {
+    name: name ?? "",
+    listingUrl: nonEmpty(linked?.listingUrl) ?? "",
+    sources,
+  };
+  if (linked?.identityName && nonEmpty(linked.name) === name) {
+    result.identityName = linked.identityName;
+  }
   const repo = nonEmpty(merged.origin?.repo);
   const path = nonEmpty(merged.origin?.path);
-  return repo !== undefined && path !== undefined
-    ? JSON.stringify(["repo", repo, path])
-    : JSON.stringify([
-        "url",
-        merged.listings
-          .map((item) => nonEmpty(item.listingUrl))
-          .find((url) => url !== undefined),
-      ]);
+  if (repo !== undefined) {
+    result.repo = repo;
+    if (path !== undefined) result.path = path;
+  }
+  // Invalidate old cached displays before grouping. The connector may have
+  // stopped one unit early for a surrogate pair, or ended on whitespace.
+  if (
+    typeof linked?.name === "string" &&
+    usesHomeName(result) &&
+    unconfirmedHomeDisplay(linked.name, result.identityName)
+  ) {
+    return undefined;
+  }
+  return result;
 }
 
 /**
@@ -129,27 +173,17 @@ export function mergedSkillToListing(
     throw new TypeError("merged skill must contain at least one listing");
   }
 
-  const listingUrl = merged.listings
-    .map((item) => nonEmpty(item.listingUrl))
-    .find((url): url is string => url !== undefined);
-  if (listingUrl === undefined) {
+  const result = listingFields(merged);
+  if (!result) throw new TypeError(MISSING_HOME_NAME);
+  if (!result.listingUrl) {
     throw new TypeError("merged skill must have a non-empty listingUrl");
   }
-
-  const name =
-    nonEmpty(merged.name) ??
-    merged.listings
-      .map((item) => nonEmpty(item.name))
-      .find((item): item is string => item !== undefined);
-  if (name === undefined) {
+  if (!result.name) {
     throw new TypeError("merged skill must have a non-empty name");
   }
 
-  const sources = collectUnique([
-    ...(Array.isArray(merged.foundOn) ? merged.foundOn : []),
-    ...merged.listings.map((item) => item.source),
-  ]);
-  if (sources.length === 0) {
+  result.sources = collectUnique(result.sources);
+  if (result.sources.length === 0) {
     throw new TypeError("merged skill must have at least one source");
   }
 
@@ -178,19 +212,6 @@ export function mergedSkillToListing(
     ),
   );
 
-  const result: ListingForIndex = {
-    name,
-    listingUrl,
-    sources,
-  };
-  if (merged.origin !== null && merged.origin !== undefined) {
-    const repo = nonEmpty(merged.origin.repo);
-    if (repo !== undefined) {
-      result.repo = repo;
-      const originPath = nonEmpty(merged.origin.path);
-      if (originPath !== undefined) result.path = originPath;
-    }
-  }
   if (description !== undefined) result.description = description;
   if (provider !== undefined) result.provider = provider;
   if (version !== undefined) result.version = version;
@@ -225,14 +246,9 @@ function searchEntriesFromResults(
   }
   const entries: IndexEntry[] = [];
   const rejected: SearchEntriesResult["rejected"] = [];
-  for (const merged of groupedResults(combined)) {
+  for (const merged of groupedResults(combined, rejected).values()) {
     try {
-      entries.push(
-        entryFromListing(mergedSkillToListing(merged), {
-          mayBeSaved: checked.mayBeSaved,
-          private: checked.private,
-        }),
-      );
+      entries.push(entryFromListing(mergedSkillToListing(merged), checked));
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
       rejected.push({

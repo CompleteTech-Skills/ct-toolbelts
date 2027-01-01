@@ -1,5 +1,6 @@
 import { entryFromListing, listingTextPrefix } from "./index-entry.ts";
 import type { IndexEntry, ListingForIndex } from "./index-entry.ts";
+import { listingEntryId } from "./index-entry.ts";
 
 export type RepresentationStatus =
   "absent" | "preserved" | "shortened" | "omitted" | "rejected";
@@ -129,18 +130,6 @@ const LIST_FIELDS: readonly AuditedListField[] = [
 
 const MAX_LIST_COUNT = 20;
 const MAX_LIST_ITEM_LENGTH = 120;
-
-function computeEntryId(listing: ListingForIndex): string {
-  if (
-    typeof listing.repo === "string" &&
-    listing.repo.length > 0 &&
-    typeof listing.path === "string" &&
-    listing.path.length > 0
-  ) {
-    return `skill:${JSON.stringify(["repo", listing.repo, listing.path])}`;
-  }
-  return `skill:${JSON.stringify(["url", listing.listingUrl])}`;
-}
 
 function readEntryText(
   entry: IndexEntry,
@@ -376,7 +365,7 @@ function auditRejectedListing(
   listing: ListingForIndex,
   error: unknown,
 ): EntryRepresentationAudit {
-  const entryId = computeEntryId(listing);
+  const entryId = listingEntryId(listing);
   const fields: FieldAudit[] = [];
   const rejectedLists: RejectedListRecord[] = [];
 
