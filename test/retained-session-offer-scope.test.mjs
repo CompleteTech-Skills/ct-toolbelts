@@ -75,6 +75,33 @@ test("incomplete sizes keep visible and hidden estimates separate", () => {
   assert.match(html, /Outside the current view: about 50 tokens \(estimate\)/);
 });
 
+test("visible subtotal uses the latest snapshot size when size is unavailable", () => {
+  const html = renderScope(
+    [item("a", "alpha", 100)],
+    [item("a", "alpha", null)],
+    { supported: true },
+  );
+
+  assert.match(
+    html,
+    /Visible retained items: no token sizes known; 1 item size unavailable/,
+  );
+  assert.match(html, /tool: alpha[\s\S]*?Token size unavailable/);
+  assert.doesNotMatch(html, /Visible retained items: about 100 tokens/);
+});
+
+test("visible subtotal uses the latest snapshot size when a size becomes known", () => {
+  const html = renderScope(
+    [item("a", "alpha", null)],
+    [item("a", "alpha", 100)],
+    { supported: true },
+  );
+
+  assert.match(html, /Visible retained items: about 100 tokens \(estimate\)/);
+  assert.match(html, /tool: alpha[\s\S]*?about 100 tokens/);
+  assert.doesNotMatch(html, /Visible retained items: no token sizes known/);
+});
+
 test("items reloaded before the latest review are not counted as retained", () => {
   const html = renderScope(
     [item("reloaded", "alpha", 100)],

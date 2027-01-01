@@ -109,8 +109,8 @@ export function retainedSessionOfferScope(
 ): ViewElement {
   const snapshotById = checkedById(retainedSnapshot);
   const visibleById = checkedById(visibleItems);
-  const visible = [...visibleById.values()].filter((item) =>
-    snapshotById.has(item.id),
+  const visible = [...snapshotById.values()].filter((item) =>
+    visibleById.has(item.id),
   );
   const outside = [...snapshotById.values()].filter(
     (item) => !visibleById.has(item.id),
