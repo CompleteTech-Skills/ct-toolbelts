@@ -1,5 +1,6 @@
 import type { LoadScore, LoadScoreInput } from "../../core/src/load-score.ts";
 import {
+  DEFAULT_SCORE_SETTINGS,
   openScoreSettings,
   scoreWithSettings,
   type ScoreSettings,
@@ -157,6 +158,7 @@ export function createScorePreferencesFlow(
             return buildState(current, observation, checked.problems, captured);
           }
 
+          const preview = buildState(checked.settings, observation);
           let saved;
           try {
             saved = await store.save(checked.settings);
@@ -173,10 +175,11 @@ export function createScorePreferencesFlow(
           }
 
           current = { ...saved.settings };
-          return buildState(current, observation);
+          return preview;
         }
 
         if (action === "reset-levels") {
+          const preview = buildState(DEFAULT_SCORE_SETTINGS, observation);
           let defaults: ScoreSettings;
           try {
             defaults = await store.restoreDefaults();
@@ -187,7 +190,7 @@ export function createScorePreferencesFlow(
           }
 
           current = { ...defaults };
-          return buildState(current, observation);
+          return preview;
         }
 
         return buildState(current, observation, [
