@@ -71,14 +71,18 @@ export function reportEstimateRepeatRevisionSeparation(
       const withinTextDisagreement = revisions.some(
         (revision) => (revision.measuredRange?.spread ?? 0) > 0,
       );
-      const measuredRevisions = revisions.flatMap((revision) =>
-        revision.measuredRange === null ? [] : [revision.measuredRange],
-      );
-      const acrossRevisionDisagreement = measuredRevisions.some((left, index) =>
-        measuredRevisions
-          .slice(index + 1)
-          .some((right) => rangesDisagree(left, right)),
-      );
+      let firstKnownRange: MeasuredTokenRange | null = null;
+      let acrossRevisionDisagreement = false;
+      for (const revision of revisions) {
+        const range = revision.measuredRange;
+        if (range === null) continue;
+        if (firstKnownRange === null) {
+          firstKnownRange = range;
+        } else if (rangesDisagree(firstKnownRange, range)) {
+          acrossRevisionDisagreement = true;
+          break;
+        }
+      }
       const disagreement: EstimateRevisionDisagreement =
         withinTextDisagreement && acrossRevisionDisagreement
           ? "both"
