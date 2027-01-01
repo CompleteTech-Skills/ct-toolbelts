@@ -295,9 +295,8 @@ function computeSpaceBreakdown(
   if (raw === null) {
     return { percentUsed: null, spaceContribution: null, leader: null };
   }
-  const unadjustedCount = BigInt(score.itemCount);
-  const percentNumerator =
-    2n * raw.numerator - unadjustedCount * raw.denominator;
+  const adjustedCount = BigInt(score.itemCount);
+  const percentNumerator = 2n * raw.numerator - adjustedCount * raw.denominator;
   // Round each result independently so underflow or overflow in one
   // cannot affect the other or the comparison.
   const factor = decimalFraction(multiplier);
