@@ -15,6 +15,10 @@ export type ScoreSettingsUnitMistakes = {
   readonly submittedValues: ActionValues;
 };
 
+const DECIMAL_COMMA = /\d,\d{1,2}(?!\d)/;
+const GROUPING_SEPARATOR = /\d[,\u00a0\u202f ]\d{3}(?!\d)/;
+const COMBINED_GROUPING_SEPARATOR = /\d[,\u00a0\u202f .'\u2019_]\d{3}(?!\d)/;
+
 function unitMistake(
   field: (typeof FIELDS)[number],
   raw: string,
@@ -25,10 +29,13 @@ function unitMistake(
   if (/[x×]/i.test(raw)) {
     return `${field.label} includes a multiplier symbol. Enter the plain decimal value, for example ${field.example}, without the x or ×.`;
   }
-  if (/\d,\d{1,2}(?!\d)/.test(raw)) {
+  if (DECIMAL_COMMA.test(raw) && COMBINED_GROUPING_SEPARATOR.test(raw)) {
+    return `${field.label} mixes digit grouping with a decimal comma. Remove the grouping separators and use a period for the decimal point to enter an ungrouped plain decimal number, for example ${field.example} or "1.5".`;
+  }
+  if (DECIMAL_COMMA.test(raw)) {
     return `${field.label} uses a comma for the decimal point. Enter a period for the decimal point, for example "1.5".`;
   }
-  if (/\d[,\u00a0\u202f ]\d{3}(?!\d)/.test(raw)) {
+  if (GROUPING_SEPARATOR.test(raw)) {
     return `${field.label} includes a grouping separator. Enter the digits without grouping, for example ${field.example}.`;
   }
   return null;
