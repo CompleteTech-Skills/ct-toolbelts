@@ -313,14 +313,131 @@ function inferCategory(entry: IndexEntry): Category | undefined {
   return winner.category;
 }
 
+const releaseHistoryHeadingPattern =
+  /^(?:changelog|change\s+log|release\s+notes|release\s+history|version\s+history|revision\s+history|what['’]?s\s+new|recent\s+changes|history|changes)$/iu;
+const capabilitiesHeadingPattern =
+  /^(?:capabilities|current\s+capabilities|core\s+capabilities|key\s+capabilities|features|key\s+features|core\s+features|tasks|supported\s+tasks|what\s+it\s+does|overview|summary)$/iu;
+const versionSubheadingPattern =
+  /^(?:v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?|unreleased|\d{4}-\d{2}-\d{2})(?:\s*[-–—:(].*)?$/iu;
+const inlineReleaseHistoryPattern =
+  /(?:^|[.!?]\s+)(?:changelog|change\s+log|release\s+notes|release\s+history|version\s+history|revision\s+history)\s*:/iu;
+const bulletPrefixPattern = /^\s*(?:[-*+]|\u2022)\s+/u;
+
+function parseSectionHeading(
+  line: string,
+): { level?: number; text: string } | undefined {
+  const atx = /^\s*(#{1,6})\s+(.+?)\s*#*$/u.exec(line);
+  if (atx) {
+    const raw = (atx[2] ?? "")
+      .replace(/^\*\*(.+)\*\*$/u, "$1")
+      .replace(/^__(.+)__$/u, "$1")
+      .replace(/:\s*$/u, "")
+      .trim();
+    return { level: (atx[1] ?? "").length, text: raw };
+  }
+  const bold = /^\s*(?:\*\*|__)(.+?)(?:\*\*|__)\s*:?\s*$/u.exec(line);
+  if (bold) {
+    return { text: (bold[1] ?? "").replace(/:\s*$/u, "").trim() };
+  }
+  const label = /^\s*([A-Za-z][A-Za-z\s'’-]+?)\s*:\s*$/u.exec(line);
+  if (label) {
+    return { text: (label[1] ?? "").trim() };
+  }
+  return undefined;
+}
+
+function stripReleaseHistorySections(description: string): string {
+  const lines = description.split(/\r?\n/u);
+  let changed = false;
+  let inReleaseHistory = false;
+  let historyHeadingLevel: number | undefined;
+  const kept: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const heading = parseSectionHeading(line);
+
+    if (heading && releaseHistoryHeadingPattern.test(heading.text)) {
+      changed = true;
+      inReleaseHistory = true;
+      historyHeadingLevel = heading.level;
+      continue;
+    }
+
+    if (inReleaseHistory) {
+      if (heading && capabilitiesHeadingPattern.test(heading.text)) {
+        inReleaseHistory = false;
+        historyHeadingLevel = undefined;
+        continue;
+      }
+      if (
+        heading &&
+        heading.level !== undefined &&
+        (historyHeadingLevel === undefined ||
+          heading.level <= historyHeadingLevel) &&
+        !versionSubheadingPattern.test(heading.text)
+      ) {
+        inReleaseHistory = false;
+        historyHeadingLevel = undefined;
+      } else {
+        continue;
+      }
+    }
+
+    if (heading && capabilitiesHeadingPattern.test(heading.text)) {
+      changed = true;
+      continue;
+    }
+
+    if (heading && heading.level !== undefined) {
+      changed = true;
+      continue;
+    }
+
+    const inlineMatch = inlineReleaseHistoryPattern.exec(line);
+    if (inlineMatch) {
+      changed = true;
+      inReleaseHistory = true;
+      historyHeadingLevel = undefined;
+      const before = line.slice(0, inlineMatch.index);
+      const punct = /^[.!?]/u.exec(inlineMatch[0]);
+      const prefix = (before + (punct ? punct[0] : "")).trim();
+      if (prefix) kept.push(prefix);
+      continue;
+    }
+
+    if (trimmed) {
+      kept.push(line);
+    } else if (kept.length > 0 && kept[kept.length - 1] !== "") {
+      kept.push("");
+    }
+  }
+
+  if (!changed) return description;
+
+  return kept
+    .map((line) => {
+      if (!line) return "";
+      if (bulletPrefixPattern.test(line)) {
+        const cleaned = line.replace(bulletPrefixPattern, "").trim();
+        if (!cleaned) return "";
+        return /[.!?]$/u.test(cleaned) ? cleaned : `${cleaned}.`;
+      }
+      return line.trim();
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
 function splitTaskSentences(description: string): string[] {
+  const source = stripReleaseHistorySections(description);
   const sentences: string[] = [];
   let current = "";
   let depth = 0;
   let unbalanced = false;
 
-  for (let i = 0; i < description.length; i++) {
-    const ch = description[i]!;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]!;
     if (ch === "(") {
       if (depth === 0) current += " ";
       depth++;
@@ -340,14 +457,14 @@ function splitTaskSentences(description: string): string[] {
     if (ch === "." || ch === "!" || ch === "?") {
       let end = i;
       while (
-        end + 1 < description.length &&
-        (description[end + 1] === "." ||
-          description[end + 1] === "!" ||
-          description[end + 1] === "?")
+        end + 1 < source.length &&
+        (source[end + 1] === "." ||
+          source[end + 1] === "!" ||
+          source[end + 1] === "?")
       ) {
         end++;
       }
-      const next = description[end + 1];
+      const next = source[end + 1];
       if (next === undefined || /\s/u.test(next)) {
         if (!unbalanced) {
           const cleaned = current.replace(/\s+/gu, " ").trim();
@@ -358,7 +475,7 @@ function splitTaskSentences(description: string): string[] {
         i = end;
         continue;
       }
-      current += description.slice(i, end + 1);
+      current += source.slice(i, end + 1);
       i = end;
       continue;
     }
