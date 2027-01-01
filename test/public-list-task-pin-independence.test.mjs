@@ -63,11 +63,14 @@ function taskOwners(result) {
   );
 }
 
-function pinConsumers(states) {
+function pinConsumers(list) {
   const consumers = new Map();
-  for (const state of states) {
-    const key = JSON.stringify([REPO, state.skillPath, state.commit]);
-    consumers.set(key, [...(consumers.get(key) ?? []), state.name]);
+  for (const entry of list.belts) {
+    for (const item of entry.belt.items) {
+      if (item.kind !== "skill") continue;
+      const key = JSON.stringify([item.repo, item.path, item.commit]);
+      consumers.set(key, [...(consumers.get(key) ?? []), entry.belt.name]);
+    }
   }
   return Object.fromEntries(
     [...consumers]
@@ -129,7 +132,7 @@ test("task ownership and exact pin consumers change independently across public 
     "review api contracts": "bravo-review",
     "verify schema migrations": "charlie-verify",
   });
-  assert.deepEqual(pinConsumers(initialStates), {
+  assert.deepEqual(pinConsumers(initial.list), {
     [JSON.stringify([REPO, NAMESAKE_PATH, COMMIT_A])]: ["charlie-verify"],
     [JSON.stringify([REPO, SHARED_PATH, COMMIT_A])]: [
       "alpha-audit",
@@ -148,7 +151,7 @@ test("task ownership and exact pin consumers change independently across public 
     "review api contracts": "bravo-review",
     "verify schema migrations": "charlie-verify",
   });
-  assert.deepEqual(pinConsumers(taskMovedStates), pinConsumers(initialStates));
+  assert.deepEqual(pinConsumers(taskMoved.list), pinConsumers(initial.list));
   assert.deepEqual(inventoryPublicListPinChanges(initial.text, taskMoved), {
     status: "changed",
     isCurrent: false,
@@ -169,7 +172,7 @@ test("task ownership and exact pin consumers change independently across public 
     taskOwners(repinnedRoundtrip),
     taskOwners(taskMovedRoundtrip),
   );
-  assert.deepEqual(pinConsumers(repinnedStates), {
+  assert.deepEqual(pinConsumers(repinned.list), {
     [JSON.stringify([REPO, NAMESAKE_PATH, COMMIT_A])]: ["charlie-verify"],
     [JSON.stringify([REPO, SHARED_PATH, COMMIT_A])]: ["alpha-audit"],
     [JSON.stringify([REPO, SHARED_PATH, COMMIT_B])]: ["bravo-review"],
@@ -218,7 +221,7 @@ test("task ownership and exact pin consumers change independently across public 
     "review api contracts": "bravo-review",
     "verify schema migrations": "charlie-verify",
   });
-  assert.deepEqual(pinConsumers(removedStates), {
+  assert.deepEqual(pinConsumers(removed.list), {
     [JSON.stringify([REPO, NAMESAKE_PATH, COMMIT_A])]: ["charlie-verify"],
     [JSON.stringify([REPO, SHARED_PATH, COMMIT_B])]: ["bravo-review"],
   });
