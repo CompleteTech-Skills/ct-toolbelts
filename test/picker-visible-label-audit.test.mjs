@@ -35,6 +35,108 @@ test("allows distinguishing context around the full label across inline markup",
   assert.deepEqual(auditPickerVisibleLabels(picker), []);
 });
 
+test("keeps aria-hidden words in the visible label but out of referenced text", () => {
+  const picker = view(
+    el(
+      "button",
+      { "aria-label": "Delete belt" },
+      el("span", { "aria-hidden": "true" }, "Save belt"),
+    ),
+    el(
+      "a",
+      { href, id: "read", "aria-labelledby": "read" },
+      "Read ",
+      el("span", { "ARIA-HIDDEN": " True " }, el("strong", {}, "guide")),
+      el("span", { "aria-hidden": "true" }, " ↗"),
+      el("span", { hidden: true }, "Opens separately"),
+    ),
+  );
+  assert.deepEqual(auditPickerVisibleLabels(picker), [
+    {
+      rule: "label-in-name",
+      control: "button at body[0]",
+      source: "aria-label",
+      visibleText: "Save belt",
+      accessibleName: "Delete belt",
+    },
+    {
+      rule: "label-in-name",
+      control: "a#read",
+      source: "aria-labelledby",
+      visibleText: "Read guide",
+      accessibleName: "Read",
+    },
+  ]);
+});
+
+test("keeps symbols that form part of a visible name alongside a decorative icon", () => {
+  const picker = view(
+    el(
+      "a",
+      { href, "aria-label": "Read C" },
+      "Read C",
+      el("span", { "aria-hidden": "true" }, "++"),
+      el("span", { "aria-hidden": "true" }, " ↗"),
+    ),
+  );
+  assert.deepEqual(auditPickerVisibleLabels(picker), [
+    {
+      rule: "label-in-name",
+      control: "a at body[0]",
+      source: "aria-label",
+      visibleText: "Read C++",
+      accessibleName: "Read C",
+    },
+  ]);
+});
+
+test("excludes inline CSS-hidden text, controls and reference targets", () => {
+  const picker = view(
+    el(
+      "button",
+      { "aria-label": "Save" },
+      "Save",
+      el("span", { style: "display:none" }, " draft"),
+    ),
+    el(
+      "div",
+      { id: "label" },
+      "Save ",
+      el("span", { style: "color: red; VISIBILITY: hidden; " }, "draft "),
+      "belt",
+    ),
+    el("button", { "aria-labelledby": "label" }, "Save belt"),
+    el(
+      "div",
+      { style: "display: none !important" },
+      el("span", { id: "hidden" }, "Delete"),
+      el("button", { "aria-label": "Delete" }, "Save"),
+    ),
+    el("button", { "aria-labelledby": "hidden" }, "Save"),
+  );
+  assert.deepEqual(auditPickerVisibleLabels(picker), []);
+});
+
+test("separates blocks in visible and referenced labels without splitting inline words", () => {
+  const picker = view(
+    el(
+      "a",
+      { href, "aria-label": "Read guide" },
+      el("div", {}, "Read"),
+      el("div", {}, "guide"),
+    ),
+    el("a", { href, "aria-labelledby": "title" }, "Read guide now"),
+    el(
+      "div",
+      { id: "title" },
+      "Read",
+      el("p", {}, "gu", el("em", {}, "ide")),
+      "now",
+    ),
+  );
+  assert.deepEqual(auditPickerVisibleLabels(picker), []);
+});
+
 test("reports reordered and interrupted labels with the control and both texts", () => {
   const picker = view(
     el(
@@ -110,6 +212,67 @@ test("uses aria-labelledby in reference order ahead of aria-label, including for
       accessibleName: "belt View",
     },
   ]);
+});
+
+test("uses a self-reference's aria-label and falls back to text for blank labels", () => {
+  const picker = view(
+    el(
+      "button",
+      { id: "save", "aria-label": "Delete", "aria-labelledby": "save item" },
+      "Save",
+    ),
+    el("span", { id: "item", "aria-label": " \t " }, "Atlas"),
+  );
+  assert.deepEqual(auditPickerVisibleLabels(picker), [
+    {
+      rule: "label-in-name",
+      control: "button#save",
+      source: "aria-labelledby",
+      visibleText: "Save",
+      accessibleName: "Delete Atlas",
+    },
+  ]);
+});
+
+test("honors naming overrides in referenced content without chaining aria-labelledby", () => {
+  const picker = view(
+    el("button", { "aria-labelledby": "verb item" }, "Save belt"),
+    el(
+      "span",
+      { id: "verb", "aria-label": " Archive ", "aria-labelledby": "other" },
+      "Save",
+    ),
+    el("span", { id: "other" }, "Save"),
+    el("span", { id: "item" }, el("span", { "aria-label": "Atlas" }, "belt")),
+  );
+  assert.deepEqual(auditPickerVisibleLabels(picker), [
+    {
+      rule: "label-in-name",
+      control: "button at body[0]",
+      source: "aria-labelledby",
+      visibleText: "Save belt",
+      accessibleName: "Archive Atlas",
+    },
+  ]);
+});
+
+test("counts each referenced ID once per control in first-occurrence order", () => {
+  const picker = view(
+    el("span", { id: "verb" }, "Save"),
+    el("span", { id: "item" }, "belt"),
+    el("button", { "aria-labelledby": "verb item" }, "belt Save"),
+    el("button", { "aria-labelledby": "verb item\tverb" }, "belt Save"),
+  );
+  assert.deepEqual(
+    auditPickerVisibleLabels(picker).map(({ control, accessibleName }) => [
+      control,
+      accessibleName,
+    ]),
+    [
+      ["button at body[2]", "Save belt"],
+      ["button at body[3]", "Save belt"],
+    ],
+  );
 });
 
 test("leaves missing, ambiguous and unsupported references to the existing checks", () => {
