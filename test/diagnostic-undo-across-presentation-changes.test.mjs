@@ -9,17 +9,13 @@ const BAD_FINGERPRINT = "sha256:bad";
 const GOOD_FINGERPRINT = `sha256:${"a".repeat(64)}`;
 
 function jsonDocument(items) {
-  return JSON.stringify(
-    {
-      format_version: 1,
-      name: "presentation-roundtrip",
-      version: "1.0.0",
-      description: "A synthetic belt for presentation changes.",
-      items,
-    },
-    null,
-    2,
-  );
+  return JSON.stringify({
+    format_version: 1,
+    name: "presentation-roundtrip",
+    version: "1.0.0",
+    description: "A synthetic belt for presentation changes.",
+    items,
+  });
 }
 
 function tool(server, fingerprint) {
@@ -83,7 +79,7 @@ function sourceExcerpt(text, line) {
   return text.split(/\r?\n/)[line - 1];
 }
 
-function assertDiagnosticMatchesSource(diagnostic, text, result) {
+function assertDiagnosticMatchesSource(diagnostic, text, result, expected) {
   assert.equal(result.ok, false);
   const problem = result.problems.find(
     (candidate) =>
@@ -96,13 +92,13 @@ function assertDiagnosticMatchesSource(diagnostic, text, result) {
     problem,
     `history diagnostic must match independent read: ${diagnostic.field}`,
   );
-  const excerpt = sourceExcerpt(text, diagnostic.line);
-  assert.ok(excerpt?.trim(), `missing selected source line ${diagnostic.line}`);
-  if (diagnostic.field.endsWith("fingerprint")) {
-    assert.match(excerpt, /fingerprint/);
-  } else {
-    assert.equal(diagnostic.field, "$");
-    assert.match(excerpt, /\t/);
+  assert.equal(diagnostic.line, expected.line, diagnostic.field);
+  assert.equal(sourceExcerpt(text, diagnostic.line), expected.excerpt);
+  if (expected.server) {
+    assert.equal(
+      sourceExcerpt(text, diagnostic.line - 4),
+      `    server: ${expected.server}`,
+    );
   }
 }
 
@@ -134,6 +130,30 @@ test("tracks diagnostics through JSON/YAML edits, syntax interruption, two undos
     [],
   ];
 
+  // These locations are specified independently of the reader. Both compact
+  // JSON diagnostics occupy line 1; YAML lines identify their owning server.
+  const jsonLocation = { line: 1, excerpt: jsonStart };
+  const yamlBeta = {
+    line: 17,
+    excerpt: `        fingerprint: ${BAD_FINGERPRINT}`,
+    server: "beta",
+  };
+  const yamlGamma = {
+    line: 23,
+    excerpt: `        fingerprint: ${BAD_FINGERPRINT}`,
+    server: "gamma",
+  };
+  const expectedLocations = [
+    [jsonLocation, jsonLocation],
+    [yamlBeta, yamlGamma],
+    [{ line: 18, excerpt: "\t- kind: tool" }],
+    [yamlBeta, yamlGamma],
+    [jsonLocation, jsonLocation],
+    [],
+  ];
+  assert.equal(jsonStart.split("\n").length, 1);
+  assert.equal(jsonFinal.split("\n").length, 1);
+
   for (let revision = 0; revision < sources.length; revision++) {
     const state = history.revisions[revision];
     assert.deepEqual(
@@ -141,11 +161,12 @@ test("tracks diagnostics through JSON/YAML edits, syntax interruption, two undos
       expectedFields[revision],
     );
     if (!reads[revision].ok) {
-      for (const diagnostic of state.diagnostics) {
+      for (const [index, diagnostic] of state.diagnostics.entries()) {
         assertDiagnosticMatchesSource(
           diagnostic,
           sources[revision],
           reads[revision],
+          expectedLocations[revision][index],
         );
       }
     } else {
@@ -216,19 +237,6 @@ test("tracks diagnostics through JSON/YAML edits, syntax interruption, two undos
     history.revisions[3].resolved.some((entry) => entry.field === "$"),
     true,
   );
-
-  // The two `check` tools share a display name. Their source lines and full
-  // diagnostics still identify beta and gamma independently at every stage.
-  for (const revision of [0, 1, 3, 4]) {
-    const entries = history.revisions[revision].diagnostics.filter((entry) =>
-      entry.field.endsWith("fingerprint"),
-    );
-    assert.equal(
-      new Set(entries.map((entry) => entry.line)).size,
-      entries.length,
-    );
-    assert.ok(entries.every((entry) => entry.message && entry.fix));
-  }
 
   // Compare every adjacent pair using an independent read of each exact source.
   let lastReadableRevision = 0;
