@@ -227,6 +227,90 @@ async function checkManifestCoverage(projectRoot, files) {
   };
 }
 
+function normalizeMatrixValue(value) {
+  return value === undefined || value === null ? undefined : String(value);
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasPullRequestTrigger(on) {
+  if (typeof on === "string") return on === "pull_request";
+  if (Array.isArray(on)) return on.includes("pull_request");
+  if (isPlainObject(on)) {
+    return Object.prototype.hasOwnProperty.call(on, "pull_request");
+  }
+  return false;
+}
+
+function evaluateStaticMatrix(matrix) {
+  if (!isPlainObject(matrix)) return [];
+
+  const axisEntries = Object.entries(matrix).filter(
+    ([key, value]) =>
+      key !== "include" && key !== "exclude" && Array.isArray(value),
+  );
+
+  let combinations = [];
+  if (axisEntries.length > 0) {
+    combinations = [{}];
+    for (const [axis, values] of axisEntries) {
+      const next = [];
+      for (const combo of combinations) {
+        for (const value of values) {
+          next.push({ ...combo, [axis]: normalizeMatrixValue(value) });
+        }
+      }
+      combinations = next;
+    }
+  }
+
+  const excludes = Array.isArray(matrix.exclude) ? matrix.exclude : [];
+  if (excludes.length > 0) {
+    combinations = combinations.filter(
+      (combo) =>
+        !excludes.some((rule) => {
+          if (!isPlainObject(rule)) return false;
+          const entries = Object.entries(rule);
+          if (entries.length === 0) return false;
+          return entries.every(
+            ([key, value]) => combo[key] === normalizeMatrixValue(value),
+          );
+        }),
+    );
+  }
+
+  const includes = Array.isArray(matrix.include) ? matrix.include : [];
+  for (const rule of includes) {
+    if (!isPlainObject(rule)) continue;
+    const normalizedRule = Object.fromEntries(
+      Object.entries(rule).map(([key, value]) => [
+        key,
+        normalizeMatrixValue(value),
+      ]),
+    );
+    const ruleEntries = Object.entries(normalizedRule);
+    let matched = false;
+    for (const combo of combinations) {
+      const sharedKeysMatch = ruleEntries.every(
+        ([key, value]) =>
+          !Object.prototype.hasOwnProperty.call(combo, key) ||
+          combo[key] === value,
+      );
+      if (sharedKeysMatch) {
+        Object.assign(combo, normalizedRule);
+        matched = true;
+      }
+    }
+    if (!matched) {
+      combinations.push(normalizedRule);
+    }
+  }
+
+  return combinations;
+}
+
 async function checkToolchainConsistency(projectRoot) {
   const manifest = JSON.parse(
     await readFile(join(projectRoot, "package.json"), "utf8"),
@@ -238,6 +322,11 @@ async function checkToolchainConsistency(projectRoot) {
     await readFile(join(projectRoot, ".github/workflows/checks.yml"), "utf8"),
   );
   const problems = [];
+  if (!hasPullRequestTrigger(workflow?.on)) {
+    problems.push("workflow is missing pull_request trigger");
+  }
+  const matrix = workflow?.jobs?.check?.strategy?.matrix;
+  const combinations = evaluateStaticMatrix(matrix);
   const declaredFloor = manifest.engines?.node?.match(
     /^>=(\d+)\.(\d+)\.(\d+)$/,
   );
@@ -251,9 +340,12 @@ async function checkToolchainConsistency(projectRoot) {
     if (!supportsNode(floor) || supportsNode(previous)) {
       problems.push(`runtime predicate does not match manifest floor ${floor}`);
     }
-    const nodeVersions = workflow.jobs?.check?.strategy?.matrix?.node ?? [];
-    const normalizedVersions = nodeVersions.map((version) => String(version));
-    const lowest = normalizedVersions
+    const activeNodes = [
+      ...new Set(
+        combinations.map((combo) => combo.node).filter((node) => node != null),
+      ),
+    ];
+    const lowest = activeNodes
       .map((version) => /^(\d+)\.(?:(\d+)\.(\d+)|x)$/.exec(version))
       .filter(Boolean)
       .sort(
@@ -272,12 +364,12 @@ async function checkToolchainConsistency(projectRoot) {
 
   const requiredOs = ["ubuntu-latest", "macos-latest", "windows-latest"];
   const requiredNodes = ["22.19.0", "24.x"];
-  const matrix = workflow.jobs?.check?.strategy?.matrix ?? {};
-  const matrixOs = (matrix.os ?? []).map(String);
-  const matrixNodes = (matrix.node ?? []).map(String);
   for (const os of requiredOs) {
     for (const node of requiredNodes) {
-      if (!matrixOs.includes(os) || !matrixNodes.includes(node)) {
+      const hasPairing = combinations.some(
+        (combo) => combo.os === os && combo.node === node,
+      );
+      if (!hasPairing) {
         problems.push(`workflow missing pairing ${os} / Node ${node}`);
       }
     }
@@ -471,6 +563,189 @@ test("toolchain pins and pull request matrix are consistent", async (t) => {
         ),
         problems.join("\n"),
       );
+      assert.ok(
+        problems.some((problem) =>
+          problem.includes("macos-latest / Node 24.x"),
+        ),
+        problems.join("\n"),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test(
+    "reports a pairing removed by exclude while both axes list all entries",
+    async () => {
+      const workflow = {
+        name: "Checks",
+        on: { pull_request: null },
+        jobs: {
+          check: {
+            strategy: {
+              matrix: {
+                os: ["ubuntu-latest", "macos-latest", "windows-latest"],
+                node: ["22.19.0", "24.x"],
+                exclude: [{ os: "macos-latest", node: "22.19.0" }],
+              },
+            },
+            steps: [{ name: "Run checks", run: "npm run check" }],
+          },
+        },
+      };
+      const dir = await createSyntheticRepo({ workflow });
+      try {
+        const problems = await checkToolchainConsistency(dir);
+        assert.deepEqual(problems, [
+          "workflow missing pairing macos-latest / Node 22.19.0",
+        ]);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  await t.test(
+    "reports all pairings for a whole excluded platform",
+    async () => {
+      const workflow = {
+        name: "Checks",
+        on: { pull_request: null },
+        jobs: {
+          check: {
+            strategy: {
+              matrix: {
+                os: ["ubuntu-latest", "macos-latest", "windows-latest"],
+                node: ["22.19.0", "24.x"],
+                exclude: [{ os: "windows-latest" }],
+              },
+            },
+            steps: [{ name: "Run checks", run: "npm run check" }],
+          },
+        },
+      };
+      const dir = await createSyntheticRepo({ workflow });
+      try {
+        const problems = await checkToolchainConsistency(dir);
+        assert.deepEqual(problems, [
+          "workflow missing pairing windows-latest / Node 22.19.0",
+          "workflow missing pairing windows-latest / Node 24.x",
+        ]);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  await t.test(
+    "accepts excluded pairings restored via explicit include",
+    async () => {
+      const workflow = {
+        name: "Checks",
+        on: { pull_request: null },
+        jobs: {
+          check: {
+            strategy: {
+              matrix: {
+                os: ["ubuntu-latest", "macos-latest", "windows-latest"],
+                node: ["22.19.0", "24.x"],
+                exclude: [{ os: "macos-latest", node: "22.19.0" }],
+                include: [{ os: "macos-latest", node: "22.19.0" }],
+              },
+            },
+            steps: [{ name: "Run checks", run: "npm run check" }],
+          },
+        },
+      };
+      const dir = await createSyntheticRepo({ workflow });
+      try {
+        const problems = await checkToolchainConsistency(dir);
+        assert.deepEqual(problems, [], problems.join("\n"));
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  await t.test(
+    "accepts complete combinations defined solely via include",
+    async () => {
+      const workflow = {
+        name: "Checks",
+        on: { pull_request: null },
+        jobs: {
+          check: {
+            strategy: {
+              matrix: {
+                include: [
+                  { os: "ubuntu-latest", node: "22.19.0" },
+                  { os: "ubuntu-latest", node: "24.x" },
+                  { os: "macos-latest", node: "22.19.0" },
+                  { os: "macos-latest", node: "24.x" },
+                  { os: "windows-latest", node: "22.19.0" },
+                  { os: "windows-latest", node: "24.x" },
+                ],
+              },
+            },
+            steps: [{ name: "Run checks", run: "npm run check" }],
+          },
+        },
+      };
+      const dir = await createSyntheticRepo({ workflow });
+      try {
+        const problems = await checkToolchainConsistency(dir);
+        assert.deepEqual(problems, [], problems.join("\n"));
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  await t.test("accepts reordered matrix axes and values", async () => {
+    const workflow = {
+      name: "Checks",
+      on: { pull_request: null },
+      jobs: {
+        check: {
+          strategy: {
+            matrix: {
+              node: ["24.x", "22.19.0"],
+              os: ["windows-latest", "macos-latest", "ubuntu-latest"],
+            },
+          },
+          steps: [{ name: "Run checks", run: "npm run check" }],
+        },
+      },
+    };
+    const dir = await createSyntheticRepo({ workflow });
+    try {
+      const problems = await checkToolchainConsistency(dir);
+      assert.deepEqual(problems, [], problems.join("\n"));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("reports a missing pull_request trigger", async () => {
+    const workflow = {
+      name: "Checks",
+      on: { push: null },
+      jobs: {
+        check: {
+          strategy: {
+            matrix: {
+              os: ["ubuntu-latest", "macos-latest", "windows-latest"],
+              node: ["22.19.0", "24.x"],
+            },
+          },
+          steps: [{ name: "Run checks", run: "npm run check" }],
+        },
+      },
+    };
+    const dir = await createSyntheticRepo({ workflow });
+    try {
+      const problems = await checkToolchainConsistency(dir);
+      assert.deepEqual(problems, ["workflow is missing pull_request trigger"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
