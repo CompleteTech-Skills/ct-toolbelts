@@ -170,11 +170,47 @@ test("counts references when the reviewed organization left the marked list", ()
   assert.doesNotMatch(text, /affected copies: none found/i);
 });
 
+test("removed owner return form goes to the overview as labeled", () => {
+  const input = {
+    previous: {
+      organizations: [{ login: "Acme", membership: "unchecked" }],
+      facts: [],
+    },
+    current: { organizations: [], facts: [] },
+    reviewing: "acme",
+  };
+  const view = organizationCheckPage(input).view;
+  function elements(nodes) {
+    return nodes.flatMap((node) =>
+      typeof node === "string" ? [] : [node, ...elements(node.children)],
+    );
+  }
+  const form = elements(view.body).find(
+    (node) =>
+      node.tag === "form" &&
+      node.children.some(
+        (child) =>
+          typeof child !== "string" &&
+          child.tag === "button" &&
+          child.children.includes("Return to organization overview"),
+      ),
+  );
+  assert.ok(form, "the removed owner's panel offers a return to the overview");
+  const values = Object.fromEntries(
+    form.children
+      .filter((child) => typeof child !== "string" && child.tag === "input")
+      .map((child) => [child.attrs.name, [child.attrs.value]]),
+  );
+  const result = readOrganizationCheckPage(values, input);
+  assert.equal(result.reviewedOrganization, null);
+  assert.doesNotMatch(renderUpdate(result.view).main, /Reviewing acme/i);
+});
+
 test("return action keeps the reviewed organization after the list is reordered", () => {
   const input = {
     previous: {
       organizations: [
-        { login: "acme", membership: "unchecked" },
+        { login: "Acme", membership: "unchecked" },
         { login: "other", membership: "unchecked" },
       ],
       facts: [],
@@ -182,13 +218,17 @@ test("return action keeps the reviewed organization after the list is reordered"
     current: {
       organizations: [
         { login: "other", membership: "unchecked" },
-        { login: "acme", membership: "unchecked" },
+        { login: "ACME", membership: "unchecked" },
       ],
       facts: [],
     },
     libraryEntries: [],
     ownerFacts: [],
   };
+  assert.match(
+    page({ ...input, reviewing: "acme" }),
+    /return to reviewing acme/i,
+  );
   const result = readOrganizationCheckPage(
     {
       action: ["organization-check-page-review"],

@@ -119,7 +119,15 @@ export function organizationAffectedCopies(
     actionForm(
       "organization-check-page-review",
       { organization: login },
-      el("button", { type: "submit" }, `Return to reviewing ${login}`),
+      el(
+        "button",
+        { type: "submit" },
+        input.organizations.some(
+          (entry) => normalizedLogin(entry.login) === login,
+        )
+          ? `Return to reviewing ${login}`
+          : "Return to organization overview",
+      ),
     ),
   );
   return el("section", {}, ...body);
