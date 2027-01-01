@@ -7,6 +7,22 @@ export async function checkBeltHealthBatch(
   belts: readonly Belt[],
   check: CommitMembershipCheck,
 ): Promise<BeltHealth[]> {
+  // The first check can change even the belts we haven't reached yet.
+  const snapshot = belts.map(({ format_version, name, version, items }) => ({
+    format_version,
+    name,
+    version,
+    items: items
+      .filter((item) => item.kind === "skill")
+      .map(({ kind, name, repo, path, commit }) => ({
+        kind,
+        name,
+        repo,
+        path,
+        commit,
+      })),
+  }));
+
   const observations = new Map<string, Promise<CommitMembership>>();
 
   const checkOnce: CommitMembershipCheck = (repo, commit) => {
@@ -21,7 +37,7 @@ export async function checkBeltHealthBatch(
   };
 
   const health: BeltHealth[] = [];
-  for (const belt of belts) {
+  for (const belt of snapshot) {
     health.push(await checkBeltHealth(belt, checkOnce));
   }
   return health;
