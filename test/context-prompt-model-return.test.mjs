@@ -32,6 +32,16 @@ function memoryStore() {
         values.set(id(key), "skipped");
         return true;
       },
+      async setIfUnasked(key, tokens) {
+        if (values.has(id(key))) return false;
+        values.set(id(key), tokens);
+        return true;
+      },
+      async skipIfUnasked(key) {
+        if (values.has(id(key))) return false;
+        values.set(id(key), "skipped");
+        return true;
+      },
     },
   };
 }
@@ -138,4 +148,47 @@ test("returns to interrupted pair questions with drafts and rechecks current ans
   assert.equal(returnedPi.draft, "");
   assert.deepEqual(returnedPi.currentPair, refreshed.currentPair);
   assert.equal(values.size, 1);
+});
+
+test("a form remains usable after its first save or skip loses", async () => {
+  for (const losingAction of ["save-context-size", "skip-context-size"]) {
+    const { store, values } = memoryStore();
+    const stale = createContextPromptModelReturn(store);
+    const winner = createContextPromptModelReturn(store);
+    const key = { agent: "codex", model: `model-${losingAction}` };
+    const prompt = request(key.agent, key.model);
+    await stale.open(prompt);
+    await winner.open(prompt);
+
+    await winner.handle({
+      action: ["save-context-size"],
+      agent: [key.agent],
+      model: [key.model],
+      tokens: ["48000"],
+    });
+    const lost = await stale.handle({
+      action: [losingAction],
+      agent: [key.agent],
+      model: [key.model],
+      ...(losingAction === "save-context-size" ? { tokens: ["32000"] } : {}),
+    });
+    assert.ok(lost.view);
+    assert.match(lost.problem ?? "", /not (saved|applied)/);
+
+    const resubmitted = await stale.handle({
+      action: [losingAction],
+      agent: [key.agent],
+      model: [key.model],
+      ...(losingAction === "save-context-size" ? { tokens: ["32000"] } : {}),
+    });
+    assert.equal(resubmitted.problem, null);
+    assert.equal(resubmitted.view, null);
+    assert.deepEqual(
+      await store.get(key),
+      losingAction === "save-context-size"
+        ? { state: "set", tokens: 32_000 }
+        : { state: "skipped" },
+    );
+    assert.equal(values.size, 1);
+  }
 });

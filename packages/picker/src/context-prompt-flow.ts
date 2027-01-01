@@ -307,7 +307,7 @@ export function createContextPromptFlow(
               const latest = await store.get(request.key);
               if (activeId === owner) {
                 currentSaved = latest;
-                editing = false;
+                editing = true;
                 preserveFirstAnswer = false;
               }
               const message =
@@ -347,7 +347,7 @@ export function createContextPromptFlow(
             const latest = await store.get(request.key);
             if (activeId === owner) {
               currentSaved = latest;
-              editing = false;
+              editing = true;
               preserveFirstAnswer = false;
             }
             const message =
