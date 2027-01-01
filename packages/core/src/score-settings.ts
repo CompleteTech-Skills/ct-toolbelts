@@ -139,6 +139,21 @@ export function checkScoreSettings(value: unknown): SettingsCheck {
   };
 }
 
+/** Classify a displayed score using validated settings and the displayed tenths. */
+export function scoreLevelForDisplayedScore(
+  display: string,
+  settings: ScoreSettings,
+): LoadScore["level"] {
+  const shown = displayToTenths(display);
+  return shown >= decimalToTenths(settings.strongWarning)
+    ? "strong-warning"
+    : shown >= decimalToTenths(settings.slowDown)
+      ? "slow-down"
+      : shown >= decimalToTenths(settings.warning)
+        ? "warning"
+        : "good";
+}
+
 export function scoreWithSettings(
   input: Omit<LoadScoreInput, "multiplier">,
   settings: ScoreSettings,
@@ -156,15 +171,7 @@ export function scoreWithSettings(
     return score;
   }
 
-  const shown = displayToTenths(score.display);
-  const level: LoadScore["level"] =
-    shown >= decimalToTenths(checked.settings.strongWarning)
-      ? "strong-warning"
-      : shown >= decimalToTenths(checked.settings.slowDown)
-        ? "slow-down"
-        : shown >= decimalToTenths(checked.settings.warning)
-          ? "warning"
-          : "good";
+  const level = scoreLevelForDisplayedScore(score.display, checked.settings);
 
   return { ...score, level };
 }

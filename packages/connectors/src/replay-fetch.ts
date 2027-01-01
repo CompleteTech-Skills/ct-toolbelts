@@ -19,12 +19,21 @@ function snapshotValue(
   const existing = seen.get(value);
   if (existing !== undefined) return existing;
   const snapshot: unknown[] | Record<string, unknown> = Array.isArray(value)
-    ? []
+    ? new Array<unknown>(value.length)
     : {};
   seen.set(value, snapshot);
   for (const [key, child] of Object.entries(value)) {
-    if (Array.isArray(snapshot)) snapshot.push(snapshotValue(child, seen));
-    else snapshot[key] = snapshotValue(child, seen);
+    if (Array.isArray(snapshot)) {
+      const index = Number(key);
+      if (
+        Number.isInteger(index) &&
+        index >= 0 &&
+        index < snapshot.length &&
+        String(index) === key
+      ) {
+        snapshot[index] = snapshotValue(child, seen);
+      }
+    } else snapshot[key] = snapshotValue(child, seen);
   }
   return snapshot;
 }
@@ -192,12 +201,14 @@ export function createReplayFetch(
     };
   };
   if (sequential && options?.trackCompletion === true) {
+    // Absent exchanges (sparse holes) are skipped by flatMap; only present
+    // exchanges are tracked, at their original one-based fixture positions.
     const remainingPositions = () =>
       exchanges.flatMap((_exchange, index) =>
         consumed.has(index) ? [] : [index + 1],
       );
     Object.defineProperties(fetch, {
-      remainingCount: { get: () => exchanges.length - consumed.size },
+      remainingCount: { get: () => remainingPositions().length },
       remainingPositions: { get: remainingPositions },
       assertComplete: {
         value: () => {

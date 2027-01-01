@@ -227,7 +227,7 @@ export function buildRetainedItemSizeShareView(
   }
 
   const summaryText = shareSummaryText(summary);
-  const disambiguate = duplicateNames(summary.contributors);
+  const disambiguate = duplicateNames(summary.retained);
   const sectionChildren: ViewElement[] = [
     el("h2", {}, "Retained context share"),
     el("p", {}, summaryText),

@@ -1,5 +1,6 @@
 import {
   checkScoreSettings,
+  scoreLevelForDisplayedScore,
   type ScoreSettings,
 } from "../../core/src/score-settings.ts";
 import type { LoadScore } from "../../core/src/load-score.ts";
@@ -14,7 +15,7 @@ export function spokenScoreWarning(
   const checked = checkScoreSettings(settings);
   const level =
     checked.ok && score.level !== null
-      ? levelForDisplayedScore(score.display, checked.settings)
+      ? scoreLevelForDisplayedScore(score.display, checked.settings)
       : score.level;
   const warning = describeScore({ ...score, level }, options);
   const parts = [`Load score ${warning.score}. Level: ${warning.label}.`];
@@ -43,31 +44,6 @@ export function spokenScoreWarning(
   }
 
   return parts.join(" ");
-}
-
-function levelForDisplayedScore(
-  display: string,
-  settings: ScoreSettings,
-): NonNullable<ReturnType<typeof describeScore>["level"]> {
-  const shownTenths = decimalTenths(display);
-  return shownTenths >= decimalTenths(settings.strongWarning.toString())
-    ? "strong-warning"
-    : shownTenths >= decimalTenths(settings.slowDown.toString())
-      ? "slow-down"
-      : shownTenths >= decimalTenths(settings.warning.toString())
-        ? "warning"
-        : "good";
-}
-
-function decimalTenths(value: string): bigint {
-  const [mantissa, exponentText] = value.toLowerCase().split("e");
-  const [whole, decimal = ""] = mantissa.split(".");
-  const exponent = Number(exponentText ?? 0);
-  const shift = exponent + 1 - decimal.length;
-  const digits = BigInt(whole + decimal);
-  return shift >= 0
-    ? digits * 10n ** BigInt(shift)
-    : digits / 10n ** BigInt(-shift);
 }
 
 function thresholdFor(
