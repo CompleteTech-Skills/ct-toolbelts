@@ -295,7 +295,7 @@ function computeSpaceBreakdown(
   if (raw === null) {
     return { percentUsed: null, spaceContribution: null, leader: null };
   }
-  const unadjustedCount = BigInt(score.itemCount) - BigInt(adjustment);
+  const unadjustedCount = BigInt(score.itemCount);
   const percentNumerator =
     2n * raw.numerator - unadjustedCount * raw.denominator;
   // Round each result independently so underflow or overflow in one
