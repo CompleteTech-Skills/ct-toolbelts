@@ -229,6 +229,27 @@ test("failed or partial reads give no comparison even when the selected id is pr
   assert.match(renderUpdate(partial.view).main, /incomplete/i);
 });
 
+test("failure to copy the unreadable list is a read failure even with no entries", async () => {
+  const selected = entry([server("alpha")]);
+  const unreadable = ["broken.json"];
+  Object.defineProperty(unreadable, 0, {
+    get() {
+      throw new Error("synthetic failure");
+    },
+  });
+  for (const listing of [
+    { entries: [], unreadable },
+    { entries: [selected] },
+  ]) {
+    const result = await review(selected, async () => listing);
+    assert.equal(result.status, "incomplete");
+    assert.equal(result.reason, "read-failed");
+    assert.deepEqual(result.unreadable, []);
+    assert.equal(result.changes, null);
+    assert.doesNotMatch(JSON.stringify(result), /synthetic failure/);
+  }
+});
+
 test("shared diagnostics keep their own field and scope when server positions change", async () => {
   const broken = { ...server("preview"), tools: [] };
   const selected = entry([broken, server("other", true)]);
@@ -391,6 +412,20 @@ test("the retained and current name and version must agree with their own text",
   );
 });
 
+test("retained and listed identities must be nonblank even when the text agrees", async () => {
+  const selected = entry([server("alpha")]);
+  for (const field of ["id", "name", "version"]) {
+    for (const blank of ["", "  "]) {
+      const broken = { ...selected, [field]: blank };
+      if (field !== "id")
+        broken.text = broken.text.replace(selected[field], blank);
+      const id = field === "id" ? "invalid-library-entry" : selected.id;
+      assertIncomplete(await compareCopies(broken, selected), id);
+      assertIncomplete(await compareCopies(selected, broken), id);
+    }
+  }
+});
+
 test("a contradictory name cannot hide the selection or its alternative", async () => {
   const selected = entry([server("alpha")]);
   const imported = entry([server("alpha", true)], "imported");
@@ -469,6 +504,55 @@ test("conflicting copies of one name and origin are incomplete in either order, 
       }
     }
   }
+});
+
+test("an unchosen namesake must parse and agree with its record in either order", async () => {
+  const selected = entry([server("alpha")]);
+  const corrected = entry([server("alpha", true)]);
+  const other = entry([server("beta", true)], "imported");
+  for (const chosen of [corrected, { ...corrected, id: "replacement" }]) {
+    for (const text of [
+      "",
+      other.text.replace(other.name, "different-belt"),
+      other.text.replace(other.version, "2.0.0"),
+    ]) {
+      const broken = { ...other, text };
+      for (const entries of [
+        [chosen, broken],
+        [broken, chosen],
+      ]) {
+        const result = await review(selected, async () => ({
+          entries,
+          unreadable: [],
+        }));
+        assertIncomplete(result, other.id);
+      }
+    }
+  }
+});
+
+test("both broken namesakes are reported with parse details for the chosen copy", async () => {
+  const selected = entry([server("alpha")]);
+  const other = entry([server("beta", true)], "imported");
+  const result = await review(selected, async () => ({
+    entries: [
+      { ...other, text: "" },
+      { ...selected, text: "" },
+    ],
+    unreadable: [],
+  }));
+  const html = assertIncomplete(result, other.id, selected.id);
+  assert.match(html, /Current copy.*Belt is empty.*Provide a belt mapping/);
+});
+
+test("an already partial listing also reports a broken namesake", async () => {
+  const selected = entry([server("alpha")]);
+  const other = entry([server("beta", true)], "imported");
+  const result = await review(selected, async () => ({
+    entries: [selected, { ...other, text: "" }],
+    unreadable: ["broken.json"],
+  }));
+  assertIncomplete(result, "broken.json", other.id);
 });
 
 test("without the selected id a same-origin alternative takes precedence in either order", async () => {
@@ -714,6 +798,76 @@ function assertMovedDuplicates({ changes, view }, from, to, first, suffixes) {
     assert.ok(!html.includes(previous.fix));
   }
 }
+
+async function duplicateCases() {
+  const [skill] = await mixedItems();
+  const alpha = { ...server("alpha"), package: "npm:preview@1.2.3" };
+  const [inspect] = alpha.tools;
+  return [
+    {
+      a: alpha,
+      b: { ...alpha, package: "npm:preview@2.0.0" },
+      copy: entry,
+      list: "items",
+      repeated: "Server name is repeated.",
+    },
+    {
+      a: skill,
+      b: { ...skill, commit: "d".repeat(40) },
+      copy: entry,
+      list: "items",
+      repeated: "Skill repository and path are repeated.",
+    },
+    {
+      a: inspect,
+      b: { ...inspect, fingerprint: `sha256:${"b".repeat(64)}` },
+      copy: (tools) => entry([{ ...alpha, tools }]),
+      list: "items[0].tools",
+      repeated: "Tool name is repeated on this server.",
+    },
+  ];
+}
+
+test("duplicate entries can move past a different value with the same identity", async () => {
+  for (const { a, b, copy, list, repeated } of await duplicateCases()) {
+    const reordered = Object.fromEntries(Object.entries(a).reverse());
+    const { changes, view } = await compareCopies(
+      copy([a, a, b]),
+      copy([b, a, reordered]),
+    );
+    assert.deepEqual(changes.resolved, []);
+    assert.deepEqual(changes.new, []);
+    const [duplicate, ...others] = changes.continuing;
+    assert.equal(duplicate.current.message, "Duplicate entry.");
+    assert.equal(duplicate.previous.field, list + "[1]");
+    assert.equal(duplicate.current.field, list + "[2]");
+    assert.ok(duplicate.current.fix.includes(list + "[1] (line "));
+    assert.ok(renderUpdate(view).main.includes(duplicate.current.fix));
+    assert.deepEqual(
+      others.map(({ current }) => current.message),
+      [repeated, repeated],
+    );
+  }
+});
+
+test("a different duplicate at the same index replaces only the whole-value warning", async () => {
+  for (const { a, b, copy, list, repeated } of await duplicateCases()) {
+    const { changes, view } = await compareCopies(
+      copy([a, b, a]),
+      copy([a, b, b]),
+    );
+    for (const issues of [changes.resolved, changes.new]) {
+      assert.deepEqual(fields(issues), [list + "[2]"]);
+      assert.equal(issues[0].message, "Duplicate entry.");
+    }
+    assert.deepEqual(
+      changes.continuing.map(({ current }) => current.message),
+      [repeated, repeated],
+    );
+    assert.ok(changes.new[0].fix.includes(list + "[1] (line "));
+    assert.ok(renderUpdate(view).main.includes(changes.new[0].fix));
+  }
+});
 
 test("moving another server ahead of duplicate servers keeps both warnings", async () => {
   const alpha = { ...server("alpha"), package: "npm:alpha@1.2.3" };
@@ -963,6 +1117,90 @@ test("tool names are matched within each occurrence of a repeated server", async
   );
   assert.equal(pair.previous.field, "items[0].tools[0].fingerprint");
   assert.equal(pair.current.field, "items[0].tools[1].fingerprint");
+});
+
+test("identical unnamed tools follow their value and occurrence before using position", async () => {
+  const alpha = server("alpha", true);
+  const unnamed = { fingerprint: alpha.tools[0].fingerprint };
+  const other = { fingerprint: `sha256:${"b".repeat(64)}` };
+  const publish = { ...unnamed, name: "publish" };
+  const copy = (tools) => entry([{ ...alpha, tools }]);
+  const { changes, view } = await compareCopies(
+    copy([unnamed, other, unnamed]),
+    copy([publish, unnamed, unnamed, other]),
+  );
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  const [duplicate, ...names] = changes.continuing;
+  assert.equal(duplicate.current.message, "Duplicate entry.");
+  assert.match(duplicate.current.fix, /tools\[1\]/);
+  assert.ok(renderUpdate(view).main.includes(duplicate.current.fix));
+  assert.deepEqual(
+    names.map(({ previous, current }) => [previous.field, current.field]),
+    [
+      ["items[0].tools[0].name", "items[0].tools[1].name"],
+      ["items[0].tools[2].name", "items[0].tools[2].name"],
+      ["items[0].tools[1].name", "items[0].tools[3].name"],
+    ],
+  );
+});
+
+test("moving an unnamed tool in one server cannot carry a warning between servers", async () => {
+  const alpha = server("alpha", true);
+  const beta = server("beta", true);
+  const gamma = server("gamma", true);
+  const tools = [{ fingerprint: alpha.tools[0].fingerprint }];
+  const { changes } = await compareCopies(
+    entry([{ ...alpha, tools }, beta, { ...gamma, tools }]),
+    entry([
+      alpha,
+      { ...beta, tools },
+      { ...gamma, tools: [...gamma.tools, ...tools] },
+    ]),
+  );
+  assert.equal(changes.continuing.length, 1);
+  assert.equal(changes.continuing[0].previous.field, "items[2].tools[0].name");
+  assert.equal(changes.continuing[0].current.field, "items[2].tools[1].name");
+  assert.deepEqual(fields(changes.resolved), ["items[0].tools[0].name"]);
+  assert.deepEqual(fields(changes.new), ["items[1].tools[0].name"]);
+});
+
+test("incomplete items keep their diagnostics when a server is inserted", async () => {
+  const [skill, tools] = await mixedItems();
+  const items = [
+    { ...skill, path: undefined },
+    { ...skill, repo: " " },
+    { ...tools, server: undefined, tools: [{ fingerprint: "bad" }] },
+    { name: "unknown" },
+    null,
+  ];
+  const { changes } = await compareCopies(
+    entry(items),
+    entry([server("alpha", true), ...items]),
+  );
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  assert.deepEqual(
+    changes.continuing.map(({ current }) => current.field),
+    [
+      "items[1].path",
+      "items[2].repo",
+      "items[3].server",
+      "items[3].tools[0].name",
+      "items[3].tools[0].fingerprint",
+      "items[4]",
+      "items[5]",
+    ],
+  );
+  for (const { previous, current } of changes.continuing) {
+    assert.equal(
+      current.field,
+      previous.field.replace(
+        /items\[(\d+)\]/,
+        (_, i) => `items[${Number(i) + 1}]`,
+      ),
+    );
+  }
 });
 
 test("a missing server name still keeps different tools at the same index separate", async () => {

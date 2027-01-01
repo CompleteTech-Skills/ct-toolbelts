@@ -58,23 +58,29 @@ function copyEntry({
   return { id, origin, name, version, storedAt, text };
 }
 
+function identityProblem({ id, name, version }: LibraryEntry) {
+  if (!usableIdentity(id)) return "invalid-library-entry";
+  if (!usableIdentity(name) || !usableIdentity(version)) return id;
+}
+
 async function snapshot(library: LibraryRevisionReader, prior: LibraryEntry) {
-  const { entries, unreadable } = await library.list();
-  const copies = entries.map(copyEntry);
+  const listing = await library.list();
+  const copies = listing.entries.map(copyEntry);
+  const unreadable = [...listing.unreadable];
   const review = await reviewLibraryPortability({
-    list: async () => ({ entries: copies, unreadable: [...unreadable] }),
+    list: async () => ({ entries: copies, unreadable }),
   });
   const invalid = new Set(review.unreadable);
+  const priorProblem = identityProblem(prior);
+  if (priorProblem) invalid.add(priorProblem);
   const byId = new Map<string, LibraryEntry>();
   const candidates: LibraryEntry[] = [];
   for (const entry of copies) {
-    const { id, name, origin, version } = entry;
-    if (!usableIdentity(id)) {
-      invalid.add("invalid-library-entry");
-      continue;
-    }
-    if (byId.has(id) || !usableIdentity(name) || !usableIdentity(version))
-      invalid.add(id);
+    const { id, name, origin } = entry;
+    const problem = identityProblem(entry);
+    if (problem) invalid.add(problem);
+    if (!usableIdentity(id)) continue;
+    if (byId.has(id)) invalid.add(id);
     byId.set(id, entry);
 
     // Only a namesake can be selected, even if a reader reused the ID.
@@ -89,17 +95,30 @@ async function snapshot(library: LibraryRevisionReader, prior: LibraryEntry) {
     } else candidates.push(entry);
   }
 
-  // A wrong label can hide a matching copy. Check the excluded records too,
-  // after ruling out duplicate IDs so each review belongs to its own text.
+  // Check every source, including namesakes. Keep source failures separate
+  // from listing errors so reconciliation can identify the copy whose parse
+  // error needs to be shown. Only namesakes need their parsed data retained.
+  const failedSources: string[] = [];
+  const checked = new Map<
+    string,
+    {
+      review: LibraryPortabilityEntryReview;
+      source: ReturnType<typeof copySource>;
+    }
+  >();
   for (const record of review.entries) {
-    if (record.name === prior.name || invalid.has(record.id)) continue;
     const entry = byId.get(record.id);
-    if (!entry || "error" in copySource(entry, record)) invalid.add(record.id);
+    if (!entry || invalid.has(record.id)) continue;
+    const source = copySource(entry, record);
+    if ("error" in source) failedSources.push(record.id);
+    if (record.name === prior.name)
+      checked.set(record.id, { review: record, source });
   }
   return {
     entries: candidates,
-    unreadable: [...invalid].sort(),
-    review,
+    unreadable: [...invalid],
+    failedSources,
+    checked,
   };
 }
 
@@ -110,11 +129,16 @@ const siteField = /^\.found_on\[(\d+)\]$/;
 
 type ListKey = [value: string, occurrence: number];
 
-type Item = {
+type Member = {
   key: ListKey;
+  valueKey: ListKey;
+  incomplete: boolean;
+};
+
+type Item = Member & {
   server: string | null;
   foundOn?: ListKey[];
-  tools?: (ListKey | null)[];
+  tools?: Member[];
 };
 
 function usableIdentity(value: unknown): value is string {
@@ -147,42 +171,59 @@ function listKeys(values: unknown): ListKey[] {
   });
 }
 
-function describeTools(tools: unknown[]) {
+function memberKeys(values: unknown[]) {
+  const valueKeys = listKeys(values);
   const nextKey = occurrenceCounter();
-  return tools.map((tool) => {
-    if (
-      !tool ||
-      typeof tool !== "object" ||
-      !("name" in tool) ||
-      !usableIdentity(tool.name)
-    )
-      return null;
-    return nextKey(tool.name);
+  return (index: number, ...identity: (string | null)[]): Member => {
+    const incomplete = identity.includes(null);
+    const id = JSON.stringify(identity);
+    return {
+      key: incomplete ? [id, index] : nextKey(id),
+      valueKey: valueKeys[index],
+      incomplete,
+    };
+  };
+}
+
+function describeTools(tools: unknown[]) {
+  const keys = memberKeys(tools);
+  return tools.map((tool, index) => {
+    const name =
+      tool &&
+      typeof tool === "object" &&
+      "name" in tool &&
+      usableIdentity(tool.name)
+        ? tool.name
+        : null;
+    return keys(index, name);
   });
 }
 
-function describeItems(items: unknown[]): (Item | null)[] {
-  const nextKey = occurrenceCounter();
+function describeItems(items: unknown[]): Item[] {
+  const keys = memberKeys(items);
   return items.map((item, index) => {
-    if (!item || typeof item !== "object" || !("kind" in item)) return null;
+    if (
+      !item ||
+      typeof item !== "object" ||
+      !("kind" in item) ||
+      (item.kind !== "skill" && item.kind !== "tool")
+    )
+      return { ...keys(index, null), server: null };
     if (item.kind === "skill") {
       const repo =
         "repo" in item && usableIdentity(item.repo) ? item.repo : null;
       const path =
         "path" in item && usableIdentity(item.path) ? item.path : null;
       return {
-        key: nextKey(
-          JSON.stringify(["skill", repo, path, repo && path ? null : index]),
-        ),
+        ...keys(index, "skill", repo, path),
         server: null,
         foundOn: "found_on" in item ? listKeys(item.found_on) : [],
       };
     }
-    if (item.kind !== "tool") return null;
     const server =
       "server" in item && usableIdentity(item.server) ? item.server : null;
     return {
-      key: nextKey(JSON.stringify(["tool", server ?? index])),
+      ...keys(index, "tool", server),
       server,
       tools: describeTools(
         "tools" in item && Array.isArray(item.tools) ? item.tools : [],
@@ -191,10 +232,27 @@ function describeItems(items: unknown[]): (Item | null)[] {
   });
 }
 
+// Reserve exact matches before falling back to the same position and partial
+// identity. Short shared keys keep nested issues independent of the item size.
+function pairIncomplete(previous: Member[], current: Member[]) {
+  const byValue = new Map<string, Member>();
+  for (const member of previous) {
+    if (member.incomplete) byValue.set(JSON.stringify(member.valueKey), member);
+  }
+  for (const [index, member] of current.entries()) {
+    if (!member.incomplete) continue;
+    const prior = byValue.get(JSON.stringify(member.valueKey));
+    if (prior) {
+      prior.key = ["matched", index];
+      member.key = prior.key;
+    }
+  }
+}
+
 type Revision = {
   issues: Issue[];
   tasks: ListKey[];
-  items: (Item | null)[];
+  items: Item[];
 };
 
 function revisionIssues(
@@ -220,7 +278,7 @@ function revisionIssues(
   return { issues: result, tasks, items };
 }
 
-function fieldKey(field: string, revision: Revision) {
+function fieldKey(field: string, revision: Revision, duplicate: boolean) {
   const task = taskField.exec(field);
   if (task) return ["tasks", revision.tasks[Number(task[1])]];
   const prefix = itemPrefix.exec(field);
@@ -230,12 +288,18 @@ function fieldKey(field: string, revision: Revision) {
   if (!item) return field;
 
   const relative = field.slice(prefix[0].length);
+  if (duplicate && !relative) return ["items", item.valueKey];
   const site = siteField.exec(relative);
   const siteKey = site && item.foundOn?.[Number(site[1])];
   if (siteKey) return [item.key, "found_on", siteKey];
   const tool = toolPrefix.exec(relative);
-  const toolKey = tool && item.tools?.[Number(tool[1])];
-  if (toolKey) return [item.key, toolKey, relative.slice(tool[0].length)];
+  const member = tool && item.tools?.[Number(tool[1])];
+  if (member)
+    return [
+      item.key,
+      duplicate ? member.valueKey : member.key,
+      relative.slice(tool[0].length),
+    ];
   return [item.key, relative];
 }
 
@@ -248,10 +312,22 @@ function issueKey(
     /^(Keep the first (?:entry|server|tool)) at \S+ \(line \d+\)/,
     "$1",
   );
-  return JSON.stringify([scope, fieldKey(field, revision), message, advice]);
+  // Only the reader's uniqueItems check compares entire entries. Repeated
+  // names and repository/path pairs still follow their own occurrences.
+  const key = fieldKey(field, revision, message === "Duplicate entry.");
+  return JSON.stringify([scope, key, message, advice]);
 }
 
 function compare(previous: Revision, current: Revision): Changes {
+  pairIncomplete(previous.items, current.items);
+  const previousItems = new Map(
+    previous.items.map((item) => [JSON.stringify(item.key), item]),
+  );
+  for (const item of current.items) {
+    const prior = previousItems.get(JSON.stringify(item.key));
+    if (prior?.tools && item.tools) pairIncomplete(prior.tools, item.tools);
+  }
+
   const remaining = new Map<string, Issue[]>();
   for (const issue of previous.issues) {
     const key = issueKey(issue, previous);
@@ -372,10 +448,23 @@ export async function reviewLibraryPortabilityRevisionReturn(
   }
 
   const unavailable = { changes: null, exportCleared: false } as const;
-  function incomplete(
-    unreadable: readonly string[],
-    ...details: ViewNode[]
-  ): LibraryPortabilityRevisionReturn {
+  if (selection.status === "incomplete" && selection.reason === "read-failed") {
+    return {
+      ...unavailable,
+      ...selection,
+      view: screen(
+        "The library could not be read. The comparison is incomplete.",
+      ),
+    };
+  }
+  const snapshotResult = await listing;
+  const ids = new Set([
+    ...snapshotResult.unreadable,
+    ...snapshotResult.failedSources,
+  ]);
+  const details: ViewNode[] = [];
+  function incomplete(): LibraryPortabilityRevisionReturn {
+    const unreadable = [...ids].sort();
     return {
       ...unavailable,
       status: "incomplete",
@@ -388,29 +477,23 @@ export async function reviewLibraryPortabilityRevisionReturn(
     };
   }
 
-  if (selection.status === "incomplete") {
-    if (selection.reason === "unreadable-records")
-      return incomplete(selection.unreadable);
-    return {
-      ...unavailable,
-      ...selection,
-      view: screen(
-        "The library could not be read. The comparison is incomplete.",
-      ),
-    };
-  }
+  if (selection.status === "incomplete") return incomplete();
   const previousReview = await reviewLibraryPortability({
     list: async () => ({ entries: [prior], unreadable: [] }),
   });
   const previous = previousReview.entries[0];
-  if (!previous) return incomplete(previousReview.unreadable);
+  if (!previous) {
+    ids.add(prior.id);
+    return incomplete();
+  }
   const before = copySource(prior, previous);
+  if ("error" in before) {
+    ids.add(prior.id);
+    details.push(el("p", {}, `Previous copy ${before.error}`));
+  }
+
   if (selection.status === "missing") {
-    if ("error" in before)
-      return incomplete(
-        [prior.id],
-        el("p", {}, `Previous copy ${before.error}`),
-      );
+    if (ids.size) return incomplete();
     return {
       ...unavailable,
       status: "missing",
@@ -422,31 +505,24 @@ export async function reviewLibraryPortabilityRevisionReturn(
     selection.status === "alternative"
       ? selection.alternative
       : selection.entry;
-  const { review } = await listing;
-  const current = review.entries.find((candidate) => candidate.id === entry.id);
-  if (!current) return incomplete([entry.id]);
+  const copy = snapshotResult.checked.get(entry.id);
+  if (!copy) {
+    ids.add(entry.id);
+    return incomplete();
+  }
+  const { review: current, source: after } = copy;
   const alternative =
     selection.status === "alternative" || entry.origin !== prior.origin;
-  const after = copySource(entry, current);
-  if ("error" in before || "error" in after) {
-    const ids = new Set<string>();
-    const details: ViewNode[] = [];
-    if ("error" in before) {
-      ids.add(prior.id);
-      details.push(el("p", {}, `Previous copy ${before.error}`));
-    }
-    if ("error" in after) {
-      ids.add(entry.id);
-      details.push(
-        el(
-          "p",
-          {},
-          `${alternative ? "Alternative" : "Current"} copy ${after.error}`,
-        ),
-      );
-    }
-    return incomplete([...ids], ...details);
+  if ("error" in after) {
+    details.push(
+      el(
+        "p",
+        {},
+        `${alternative ? "Alternative" : "Current"} copy ${after.error}`,
+      ),
+    );
   }
+  if (ids.size || "error" in before || "error" in after) return incomplete();
   if (alternative) {
     const { id, origin, name, version, storedAt } = entry;
     return {
