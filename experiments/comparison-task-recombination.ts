@@ -704,6 +704,22 @@ export async function runTaskRecombinationExperiment(
   };
 }
 
+function formatId(id: string): string {
+  // Keep the JSON string readable in a single Markdown code span, even in
+  // tables and renderers that collapse repeated spaces.
+  const literal = JSON.stringify(id)
+    .replace(/ {2,}/g, (spaces) => "\\u0020".repeat(spaces.length))
+    .replace(
+      /[|`<>&\u007f-\u009f]|[^\S ]/g,
+      (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+    );
+  return `\`${literal}\``;
+}
+
+function formatIds(ids: readonly string[]): string {
+  return ids.length === 0 ? "none" : ids.map(formatId).join(", ");
+}
+
 function formatEvidence(evidence: readonly FieldMatch[]): string {
   if (evidence.length === 0) return "none";
   return evidence.map((match) => `${match.field}:${match.word}`).join(", ");
@@ -748,7 +764,7 @@ export function taskRecombinationMarkdown(
     } else {
       for (const item of groupCases) {
         lines.push(
-          `| ${escapeCell(item.id)} | ${item.index.before.hit ? "yes" : "no"}/${item.index.after.hit ? "yes" : "no"} | ${item.index.before.tokens}/${item.index.after.tokens} | ${item.index.after.distractorRank ?? "—"} | ${item.plain.before.hit ? "yes" : "no"}/${item.plain.after.hit ? "yes" : "no"} | ${item.plain.before.tokens}/${item.plain.after.tokens} | ${item.plain.after.distractorRank ?? "—"} |`,
+          `| ${formatId(item.id)} | ${item.index.before.hit ? "yes" : "no"}/${item.index.after.hit ? "yes" : "no"} | ${item.index.before.tokens}/${item.index.after.tokens} | ${item.index.after.distractorRank ?? "—"} | ${item.plain.before.hit ? "yes" : "no"}/${item.plain.after.hit ? "yes" : "no"} | ${item.plain.before.tokens}/${item.plain.after.tokens} | ${item.plain.after.distractorRank ?? "—"} |`,
         );
       }
     }
@@ -763,7 +779,7 @@ export function taskRecombinationMarkdown(
     lines.push("", "## Distractor matches outside task fields", "");
     for (const item of incidental) {
       lines.push(
-        `- ${escapeCell(item.id)} — Index matches (${formatEvidence(item.distractorOtherEvidence)}). Plain-text matches (${formatEvidence(item.distractorPlainEvidence)}).`,
+        `- ${formatId(item.id)} — Index matches (${formatEvidence(item.distractorOtherEvidence)}). Plain-text matches (${formatEvidence(item.distractorPlainEvidence)}).`,
       );
     }
   }
@@ -774,20 +790,16 @@ export function taskRecombinationMarkdown(
   } else {
     for (const item of report.falloutCases) {
       lines.push(
-        `- ${escapeCell(item.id)} (${item.queryGroup})`,
-        `  - Index dropped [${item.indexDroppedIds.join(", ") || "none"}] (hit lost: ${item.indexHitLost ? "yes" : "no"}, distractor rank: ${item.distractorRankIndex ?? "—"}). Index task matches (${formatEvidence(item.distractorTaskEvidence)}). Other index matches (${formatEvidence(item.distractorOtherEvidence)}).`,
-        `  - Plain text dropped [${item.plainDroppedIds.join(", ") || "none"}] (hit lost: ${item.plainHitLost ? "yes" : "no"}, distractor rank: ${item.distractorRankPlain ?? "—"}). Plain-text matches (${formatEvidence(item.distractorPlainEvidence)}).`,
+        `- ${formatId(item.id)} (${item.queryGroup})`,
+        `  - Index dropped [${formatIds(item.indexDroppedIds)}] (hit lost: ${item.indexHitLost ? "yes" : "no"}, distractor rank: ${item.distractorRankIndex ?? "—"}). Index task matches (${formatEvidence(item.distractorTaskEvidence)}). Other index matches (${formatEvidence(item.distractorOtherEvidence)}).`,
+        `  - Plain text dropped [${formatIds(item.plainDroppedIds)}] (hit lost: ${item.plainHitLost ? "yes" : "no"}, distractor rank: ${item.distractorRankPlain ?? "—"}). Plain-text matches (${formatEvidence(item.distractorPlainEvidence)}).`,
       );
     }
   }
 
   lines.push("", "## Already missed before insertion", "");
-  lines.push(
-    `- index: ${report.alreadyMissedIds.index.length > 0 ? report.alreadyMissedIds.index.join(", ") : "none"}`,
-  );
-  lines.push(
-    `- plain: ${report.alreadyMissedIds.plain.length > 0 ? report.alreadyMissedIds.plain.join(", ") : "none"}`,
-  );
+  lines.push(`- index: ${formatIds(report.alreadyMissedIds.index)}`);
+  lines.push(`- plain: ${formatIds(report.alreadyMissedIds.plain)}`);
 
   lines.push("", "## Ineligible cases", "");
   if (report.ineligible.length === 0) {
@@ -795,7 +807,7 @@ export function taskRecombinationMarkdown(
   } else {
     for (const item of report.ineligible) {
       lines.push(
-        `- ${escapeCell(item.id)} (${item.queryGroup}): ${escapeCell(item.reason)}.`,
+        `- ${formatId(item.id)} (${item.queryGroup}): ${escapeCell(item.reason)}.`,
       );
     }
   }

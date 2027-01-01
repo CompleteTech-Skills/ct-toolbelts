@@ -355,6 +355,90 @@ const testRunners = ["a", "b", "c", "d"].map((id) =>
   makeEntry({ id, name: "Run tests", tasks: target.tasks.value }),
 );
 
+test("swapping a newline and a space in job IDs moves the loss in Markdown", async () => {
+  const entries = [...testRunners, { ...target, description: "Run tests" }];
+  const run = (lost, kept) =>
+    runTaskRecombinationExperiment({
+      entries,
+      jobs: [sampleJob(lost, "run tests"), sampleJob(kept, "Alpha")],
+    });
+  const first = await run("QA\nreview", "QA review");
+  const swapped = await run("QA review", "QA\nreview");
+  assert.deepEqual(
+    first.falloutCases.map((item) => item.id),
+    ["QA\nreview"],
+  );
+  assert.deepEqual(
+    swapped.falloutCases.map((item) => item.id),
+    ["QA review"],
+  );
+
+  const newline = '`"QA\\nreview"`';
+  const space = '`"QA review"`';
+  for (const [report, lost, kept] of [
+    [first, newline, space],
+    [swapped, space, newline],
+  ]) {
+    const markdown = taskRecombinationMarkdown(report);
+    assert.ok(markdown.includes(`| ${lost} | yes/no |`));
+    assert.ok(markdown.includes(`| ${kept} | yes/yes |`));
+    assert.ok(markdown.includes(`- ${lost} (original)\n`));
+    assert.ok(!markdown.includes(`- ${kept} (original)\n`));
+    assert.ok(markdown.includes("- index: none\n- plain: none\n"));
+  }
+});
+
+test("Markdown distinguishes dropped and missed IDs named none from empty lists", async () => {
+  const entries = [
+    ...testRunners,
+    { ...target, id: "none", description: "Run tests" },
+  ];
+  const jobs = [
+    {
+      id: "drop",
+      query: "run tests synthetic",
+      rightIds: ["none"],
+      wording: "same",
+    },
+    { id: "none", query: "zephyr", rightIds: ["none"], wording: "same" },
+  ];
+  const report = await runTaskRecombinationExperiment({ entries, jobs });
+  assert.deepEqual(report.falloutCases[0].indexDroppedIds, ["none"]);
+  assert.deepEqual(report.falloutCases[0].plainDroppedIds, []);
+  assert.deepEqual(report.alreadyMissedIds, {
+    index: ["none"],
+    plain: ["none"],
+  });
+
+  const markdown = taskRecombinationMarkdown(report);
+  assert.ok(markdown.includes('Index dropped [`"none"`]'));
+  assert.ok(markdown.includes("Plain text dropped [none]"));
+  assert.ok(markdown.includes('- index: `"none"`\n- plain: `"none"`\n'));
+});
+
+test("Markdown keeps each ID intact in tables, incidental matches, misses and skips", async () => {
+  const id = "QA  |`\\n, review\t\u0085\u2028\u2029";
+  const jobs = [
+    sampleJob(id, "synthetic"),
+    sampleJob("a, b", "zephyr"),
+    sampleJob("skip\r\ncase", "!!!"),
+  ];
+  const report = await runTaskRecombinationExperiment({
+    entries: [target],
+    jobs,
+  });
+  const markdown = taskRecombinationMarkdown(report);
+  const label =
+    '`"QA\\u0020\\u0020\\u007c\\u0060\\\\n, review\\t\\u0085\\u2028\\u2029"`';
+  assert.equal(JSON.parse(label.slice(1, -1)), id);
+  assert.ok(markdown.includes(`| ${label} | no/no |`));
+  assert.ok(markdown.includes(`- ${label} — Index matches`));
+  for (const method of ["index", "plain"]) {
+    assert.ok(markdown.includes(`- ${method}: ${label}, \`"a, b"\`\n`));
+  }
+  assert.ok(markdown.includes('- `"skip\\r\\ncase"` (original):'));
+});
+
 test("a skipped job cannot add a version number match to either search", async () => {
   const entries = [...testRunners, { ...target, name: "Tests" }];
   const job = sampleJob("version", "run tests for version 1");
@@ -674,6 +758,7 @@ test("a plain-text loss shows the description word ignored by the index", async 
   const markdown = taskRecombinationMarkdown(report).split(
     "## Acceptable results that fell out",
   )[1];
+  assert.ok(markdown.includes('Plain text dropped [`"target"`]'));
   assert.match(markdown, /index task matches.*task:run, task:tests/i);
   assert.match(markdown, /plain-text matches.*description:the/i);
 
