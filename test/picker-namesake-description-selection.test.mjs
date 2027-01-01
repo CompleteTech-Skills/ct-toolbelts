@@ -42,32 +42,80 @@ function render(state) {
 }
 
 function assertRowMetadata(html, row, index, selected) {
+  const rowStart = html.indexOf(`<li id="result-${index}">`);
+  assert.notEqual(rowStart, -1, `search result row ${index} is present`);
+  let depth = 0;
+  let rowEnd = -1;
+  for (const tag of html.slice(rowStart).matchAll(/<\/?li\b[^>]*>/g)) {
+    if (tag[0].startsWith("</")) depth -= 1;
+    else depth += 1;
+    if (depth === 0) {
+      rowEnd = rowStart + tag.index + tag[0].length;
+      break;
+    }
+  }
+  assert.notEqual(rowEnd, -1, `search result row ${index} closes`);
+  const resultRow = html.slice(rowStart, rowEnd);
   assert.match(
-    html,
-    new RegExp(`Original result row ${index + 1}, result-${index}`),
-  );
-  assert.match(
-    html,
+    resultRow,
     new RegExp(`<h3 id="result-name-${index}">Field guide</h3>`),
   );
   assert.match(
-    html,
+    resultRow,
     new RegExp(`<dd>${row.provider ?? "Provider not known"}</dd>`),
   );
-  assert.match(html, new RegExp(`<dd>${row.trust}</dd>`));
+  assert.match(resultRow, new RegExp(`<dd>${row.trust}</dd>`));
   assert.match(
-    html,
+    resultRow,
     new RegExp(
-      `<dd>${row.sources[0]}</dd>[\\s\\S]*?<dd>${row.sources[0]}: Match ${row.scores[0].value} / 100</dd>`,
+      `<dd>${row.sources[0]}</dd>[\\s\\S]*?<li>${row.sources[0]}: Match ${row.scores[0].value} / 100</li>`,
+    ),
+  );
+
+  const input = resultRow.match(/<input\b[^>]*>/)?.[0];
+  assert.ok(input, `search result row ${index} has a selection input`);
+  assert.match(input, new RegExp(`value="${row.id}"`));
+  assert.equal(/\bchecked(?:="checked")?/.test(input), selected);
+
+  const comparisonRows = html.match(
+    /<h2>Same-name result comparison<\/h2>[\s\S]*?<ol>([\s\S]*?)<\/ol>/,
+  )?.[1];
+  assert.ok(comparisonRows, "same-name comparison entries are present");
+  const entry = comparisonRows.match(
+    new RegExp(
+      `<li>([\\s\\S]*?Original result row ${index + 1}, result-${index}[\\s\\S]*?)</li>`,
+    ),
+  )?.[1];
+  assert.ok(entry, `comparison entry belongs to result row ${index}`);
+  assert.match(
+    entry,
+    new RegExp(`<dd>${row.provider ?? "Provider not known"}</dd>`),
+  );
+  assert.match(entry, new RegExp(`<dd>${row.sources[0]}</dd>`));
+  assert.match(
+    entry,
+    new RegExp(
+      `<dd>${row.sources[0]}: Match ${row.scores[0].value} / 100</dd>`,
     ),
   );
   assert.match(
-    html,
+    entry,
     new RegExp(`<dd>${selected ? "Selected" : "Not selected"}</dd>`),
   );
+}
+
+function assertCollisionSnippet(html, row, index) {
+  const collision = html.match(
+    new RegExp(
+      `<p>Original result row ${index + 1} \\(${row.id}\\)</p><p>([\\s\\S]*?)</p>`,
+    ),
+  )?.[1];
+  assert.ok(collision, `description snippet belongs to ${row.id}`);
   assert.match(
-    html,
-    new RegExp(`value="${row.id}"[^>]*${selected ? "checked" : ""}`),
+    collision,
+    new RegExp(
+      `<strong>${row.description.match(/It (.*?) carefully\./)[1]}</strong>`,
+    ),
   );
 }
 
@@ -120,6 +168,9 @@ test("keeps a selected namesake identifiable as results reorder and provider is 
   initialRows.forEach((current, index) =>
     assertRowMetadata(initial, current, index, current.id === selected.id),
   );
+  [first, selected, third].forEach((current) =>
+    assertCollisionSnippet(initial, current, initialRows.indexOf(current)),
+  );
 
   const correctedSelected = { ...selected, provider: "Northstar Labs" };
   const updatedRows = [absentProvider, third, correctedSelected, first];
@@ -143,6 +194,9 @@ test("keeps a selected namesake identifiable as results reorder and provider is 
       index,
       current.id === correctedSelected.id,
     ),
+  );
+  [third, first].forEach((current) =>
+    assertCollisionSnippet(updated, current, updatedRows.indexOf(current)),
   );
   assert.equal(updatedRows[2].id, "field-selected");
   assert.equal(updatedRows[2].provider, "Northstar Labs");
