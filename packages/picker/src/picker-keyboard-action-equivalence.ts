@@ -109,37 +109,41 @@ function formOf(
     .find((ancestor) => ancestor.tag.toLowerCase() === "form");
 }
 
-function targetFor(form: ViewElement, submitter: ViewElement): string {
+function ownerOf(
+  control: LocatedElement,
+  elements: readonly LocatedElement[],
+): ViewElement | undefined {
+  const explicitId = attr(control.element, "form");
+  if (explicitId !== undefined) {
+    const referenced = elements.find(
+      ({ element }) => attr(element, "id") === explicitId,
+    )?.element;
+    return referenced?.tag.toLowerCase() === "form" ? referenced : undefined;
+  }
+  return [...control.ancestors]
+    .reverse()
+    .find((ancestor) => ancestor.tag.toLowerCase() === "form");
+}
+
+function targetFor(
+  form: ViewElement,
+  submitter: ViewElement,
+  elements: readonly LocatedElement[],
+): string {
   const fields: Field[] = [];
-  let includedSubmitter = false;
-  const visit = (
-    nodes: readonly ViewNode[],
-    ancestors: readonly ViewElement[],
-  ) => {
-    for (const node of nodes) {
-      if (typeof node === "string") continue;
-      const tag = node.tag.toLowerCase();
-      if (!disabled(node, ancestors)) {
-        if (tag === "input" && attr(node, "type")?.toLowerCase() === "hidden") {
-          const name = attr(node, "name");
-          if (name) fields.push([name, attr(node, "value") ?? ""]);
-        }
-        if (node === submitter) {
-          includedSubmitter = true;
-          const name = attr(node, "name");
-          if (name) fields.push([name, attr(node, "value") ?? ""]);
-        }
-      }
-      visit(node.children, [...ancestors, node]);
-    }
-  };
-  visit(form.children, [form]);
-  if (!includedSubmitter) {
-    // The submitter can be owned by this form while sitting outside its subtree.
-    if (attr(submitter, "form") !== undefined) {
-      const name = attr(submitter, "name");
-      if (name) fields.push([name, attr(submitter, "value") ?? ""]);
-    }
+  for (const located of elements) {
+    const { element } = located;
+    const tag = element.tag.toLowerCase();
+    const isHidden =
+      tag === "input" && attr(element, "type")?.toLowerCase() === "hidden";
+    if (!isHidden && element !== submitter) continue;
+    if (
+      ownerOf(located, elements) !== form ||
+      disabled(element, located.ancestors)
+    )
+      continue;
+    const name = attr(element, "name");
+    if (name) fields.push([name, attr(element, "value") ?? ""]);
   }
   return JSON.stringify(
     fields
@@ -187,7 +191,7 @@ export function findKeyboardActionAmbiguities(
     const formA = formOf(a.located.element, a.located.ancestors, elements);
     if (!formA) continue;
     const contextA = groupContext(a.located.ancestors);
-    const targetA = targetFor(formA, a.located.element);
+    const targetA = targetFor(formA, a.located.element, elements);
     for (let second = first + 1; second < reachable.length; second += 1) {
       const b = reachable[second]!;
       if (!isSubmitter(b.located.element)) continue;
@@ -196,7 +200,7 @@ export function findKeyboardActionAmbiguities(
       const contextB = groupContext(b.located.ancestors);
       if (a.control.label !== b.control.label || contextA !== contextB)
         continue;
-      if (targetA === targetFor(formB, b.located.element)) continue;
+      if (targetA === targetFor(formB, b.located.element, elements)) continue;
       problems.push({
         firstPosition: a.control.keyboardIndex + 1,
         secondPosition: b.control.keyboardIndex + 1,
