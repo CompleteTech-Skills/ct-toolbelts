@@ -81,6 +81,21 @@ function assertInvalidRevision(text, expectedGroups, expectedProblems) {
     );
     assert.ok(problem, `missing ${expected.field} at line ${expected.line}`);
     assert.equal(problem.selection?.kind, "value");
+    const lines = text.split("\n");
+    const lineStart = lines
+      .slice(0, problem.line - 1)
+      .reduce((offset, line) => offset + line.length + 1, 0);
+    const valueStart = lines[problem.line - 1].indexOf(expected.slice);
+    assert.notEqual(
+      valueStart,
+      -1,
+      `missing expected value on line ${problem.line}`,
+    );
+    assert.deepEqual(
+      [problem.selection.start, problem.selection.end],
+      [lineStart + valueStart, lineStart + valueStart + expected.slice.length],
+      `selection for ${expected.field} must point to its expected occurrence on line ${problem.line}`,
+    );
     assert.equal(
       text.slice(problem.selection.start, problem.selection.end),
       expected.slice,
