@@ -44,6 +44,11 @@ export function refreshTrustListingChoice(
       `${departedSources.join(", ")} left the current listing evidence.`,
     );
   }
+  if (target.sources.length === 0) {
+    notes.push(
+      "No listing source has verified matching membership and revision evidence.",
+    );
+  }
   if (providerChanged && previous.provider.status === "verified") {
     notes.push(
       `Provider ${previous.provider.name} left the current publisher evidence; choose again for any replacement provider.`,

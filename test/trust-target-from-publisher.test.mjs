@@ -137,9 +137,21 @@ test("unknown membership does not invent or expose a verified provider", () => {
     input([listing("skills.sh", unknownFacts)]),
   );
   assert.deepEqual(target.provider, { status: "unknown" });
+  assert.deepEqual(target.sources, []);
   assert.equal(
     readTrustScopeSelection(
       { reviewId: ["review-7"], scope: ["provider"] },
+      target,
+    ).status,
+    "invalid",
+  );
+  assert.equal(
+    readTrustScopeSelection(
+      {
+        reviewId: ["review-7"],
+        scope: ["source"],
+        source: ["skills.sh"],
+      },
       target,
     ).status,
     "invalid",

@@ -79,7 +79,6 @@ function assertTarget(target: TrustScopeReviewTarget): void {
   }
   if (
     !Array.isArray(target.sources) ||
-    target.sources.length === 0 ||
     target.sources.some(
       (source) => typeof source !== "string" || source.trim() === "",
     ) ||
@@ -193,7 +192,11 @@ export function trustScopeReviewView(
                 " An unknown provider cannot be selected as verified.",
               ),
             ),
-        scopeChoice("source", "Trust one listing source"),
+        scopeChoice(
+          "source",
+          "Trust one listing source",
+          target.sources.length === 0,
+        ),
       ),
       el(
         "fieldset",
@@ -201,11 +204,21 @@ export function trustScopeReviewView(
         el(
           "legend",
           {},
-          target.sources.length > 1
-            ? "Choose the particular listing source"
-            : "Listing source",
+          target.sources.length === 0
+            ? "Listing sources"
+            : target.sources.length > 1
+              ? "Choose the particular listing source"
+              : "Listing source",
         ),
-        ...sourceChoices,
+        ...(sourceChoices.length > 0
+          ? sourceChoices
+          : [
+              el(
+                "p",
+                { class: "error" },
+                "No listing source has verified matching membership and revision evidence.",
+              ),
+            ]),
         ...sources.map((source) => warningNode("source", source)),
       ),
       el("button", { type: "submit" }, "Propose trust selection"),

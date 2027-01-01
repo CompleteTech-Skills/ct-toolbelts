@@ -81,6 +81,75 @@ test("refresh drops a departed source proposal and names the source that left", 
   assert.match(result.message, /skillsmp.*left/i);
 });
 
+test("refresh drops sources with non-member or mismatched revision facts", () => {
+  const previous = target([listing("skills.sh"), listing("skillsmp")]);
+  const nonMember = facts({
+    membership: {
+      status: "not-member",
+      repository: REPO,
+      commit: COMMIT,
+      branch: "main",
+    },
+  });
+  const wrongRevision = facts({ commit: "c".repeat(40) });
+  const wrongMembershipRevision = facts({
+    membership: {
+      ...facts().membership,
+      commit: "c".repeat(40),
+    },
+  });
+
+  for (const invalidFacts of [
+    nonMember,
+    wrongRevision,
+    wrongMembershipRevision,
+  ]) {
+    const result = refreshTrustListingChoice(
+      previous,
+      input([listing("skills.sh", invalidFacts), listing("skillsmp")]),
+      {
+        reviewId: ["review-7"],
+        scope: ["source"],
+        source: ["skills.sh"],
+      },
+    );
+    assert.deepEqual(result.target.sources, ["skillsmp"]);
+    assert.equal(result.selection.status, "invalid");
+    assert.match(result.message, /skills\.sh.*left/i);
+  }
+});
+
+test("refresh leaves no source proposal when every listing fact is unresolved", () => {
+  const previous = target([listing("skills.sh")]);
+  const unresolved = facts({
+    membership: {
+      status: "unknown",
+      repository: REPO,
+      commit: COMMIT,
+      cause: "offline",
+      reason: "unavailable",
+    },
+  });
+  const result = refreshTrustListingChoice(
+    previous,
+    input([listing("skills.sh", unresolved)]),
+    {
+      reviewId: ["review-7"],
+      scope: ["source"],
+      source: ["skills.sh"],
+    },
+  );
+
+  assert.deepEqual(result.target.sources, []);
+  assert.equal(result.selection.status, "invalid");
+  assert.match(result.message, /skills\.sh.*left/i);
+  assert.match(result.message, /no listing source.*verified/i);
+  assert.match(
+    JSON.stringify(trustScopeReviewView(result.target)),
+    /No listing source has verified/,
+  );
+});
+
 test("duplicate provider labels do not transfer a proposal to a replacement identity", () => {
   const previous = target([listing("skills.sh")]);
   const replacement = facts({
