@@ -51,7 +51,18 @@ const workerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
 (async () => {
   const { nodeIndexFile, openLocalIndex } = await import(workerData.moduleUrl);
-  const index = await openLocalIndex(nodeIndexFile(workerData.filename));
+  const baseFile = nodeIndexFile(workerData.filename);
+  const file = workerData.operation === "replace"
+    ? {
+        ...baseFile,
+        async replace(text) {
+          await baseFile.replace(text);
+          parentPort.postMessage({ type: "publication" });
+          await new Promise((resolve) => parentPort.once("message", resolve));
+        },
+      }
+    : baseFile;
+  const index = await openLocalIndex(file);
   parentPort.postMessage({ type: "ready" });
   await new Promise((resolve) => parentPort.once("message", resolve));
   if (workerData.operation === "replace") {
@@ -69,6 +80,7 @@ const { parentPort, workerData } = require("node:worker_threads");
 `;
 
 function startWorker(data) {
+  let completed = false;
   const worker = new Worker(workerSource, {
     eval: true,
     workerData: {
@@ -78,12 +90,18 @@ function startWorker(data) {
     },
   });
   const messages = [];
-  worker.on("message", (message) => messages.push(message));
+  worker.on("message", (message) => {
+    if (message.type === "done") completed = true;
+    messages.push(message);
+  });
   worker.on("error", (error) =>
     messages.push({ type: "error", message: error.message }),
   );
   return {
     worker,
+    get completed() {
+      return completed;
+    },
     async waitFor(type) {
       while (true) {
         const index = messages.findIndex(
@@ -180,14 +198,16 @@ test("independent workers publish complete scope replacements and retain a disjo
     });
   };
   await sample();
+  await replaceWorker.waitFor("publication");
+  await sample();
+  replaceWorker.worker.postMessage("continue");
   const workersDone = Promise.all([
     replaceWorker.waitFor("done"),
     addWorker.waitFor("done"),
   ]);
-  while (observations.length < 20) await sample();
+  while (!replaceWorker.completed || !addWorker.completed) await sample();
   await workersDone;
   await sample();
-  assert.ok(observations.length >= 21);
 
   const reopened = await openLocalIndex(nodeIndexFile(filename));
   assert.deepEqual(
