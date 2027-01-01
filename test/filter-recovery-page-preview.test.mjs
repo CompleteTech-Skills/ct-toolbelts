@@ -410,6 +410,40 @@ for (const [filter, value] of [
   });
 }
 
+for (const [filter, value, hiddenFields] of [
+  ["kind", "skill", { kind: marked("tool") }],
+  ["category", filters.category, { category: marked("other") }],
+  [
+    "task",
+    filters.task,
+    { tasks: marked([{ verb: "convert", object: "files" }]) },
+  ],
+]) {
+  test(`a single ${filter} filter previews hidden items when matches already show`, () => {
+    const index = indexOf([entry("a"), entry("b", hiddenFields)]);
+    const current = startFilteredNavigation(index, {
+      text: "",
+      filters: { [filter]: value },
+      limit: 1,
+    });
+    const preview = buildFilterRecoveryPagePreview(index, current);
+    assert.equal(preview.currentCount, 1);
+    assert.equal(preview.suggestions.length, 1);
+    const [row] = preview.suggestions;
+    assert.equal(row.filter, filter);
+    assert.equal(row.total, 2);
+    assert.deepEqual(row.newOnFirstPage, []);
+    assert.equal(row.beyondFirstPage, 1);
+    assert.equal(row.newBeyondFirstPage, 1);
+    const view = filterRecoveryPagePreviewView(preview);
+    assert.deepEqual(accessibilityProblems(view), []);
+    assert.match(renderPage(view), /1 newly visible/);
+    assert.deepEqual(valuesForButton(view, `filter-preview-${filter}`), {
+      action: ["filter-index"],
+    });
+  });
+}
+
 test("no ineffective action for a double blocker, unmatched text, empty index, or return to browse", () => {
   const blocked = entry("x", {
     category: marked("other"),
@@ -420,7 +454,6 @@ test("no ineffective action for a double blocker, unmatched text, empty index, o
     [[entry("y", { kind: marked("tool") })], { ...query, text: "unrelated" }],
     [[], query],
     [[], { filters: { kind: "skill" } }],
-    [[blocked, entry("y")], { filters: { kind: "skill" } }],
     [[blocked], { text: "Release", filters: { task: "---" } }],
   ]) {
     const index = indexOf(entries);

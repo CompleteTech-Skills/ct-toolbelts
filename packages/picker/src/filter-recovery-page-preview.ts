@@ -100,9 +100,9 @@ export function buildFilterRecoveryPagePreview(
     let total: number;
     let firstPage: IndexEntry[];
     if (!text && active.length === 1) {
-      // Only a suggested removal after zero results opens the whole index.
-      // Clearing the form returns to category browse.
-      if (eligible.size) continue;
+      // Clearing the form returns to category browse. Removing the only
+      // filter instead opens the whole index, including when some results
+      // already match that filter.
       total = entries.length;
       firstPage = entries
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
