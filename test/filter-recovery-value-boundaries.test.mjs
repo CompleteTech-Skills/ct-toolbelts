@@ -241,6 +241,62 @@ const splitQuery = {
   filters: { task: "review documentation" },
 };
 
+test("large recovery lists keep every hidden match in ranked order", () => {
+  // More rows than Node can accept as arguments to a single function call.
+  const count = 140_000;
+  const skill = entry("skill:template");
+  const entries = Array.from({ length: count }, (_, i) => {
+    const number = count - 1 - i;
+    return {
+      ...skill,
+      id: `skill:${String(number).padStart(6, "0")}`,
+      name: `Helper ${number}`,
+    };
+  });
+  const recovery = buildFilterRecoveryValueBoundaries(
+    entries,
+    splitQuery.text,
+    splitQuery.filters,
+    "prepared",
+  );
+  assert.equal(recovery.restoredCount, count);
+  assert.equal(recovery.candidates.length, count);
+  const list = recovery.section.children.find(({ tag }) => tag === "ol");
+  assert.equal(list.children.length, count);
+  for (const [i, row] of list.children.entries()) {
+    assert.equal(row.tag, "li");
+    const heading = row.children.find(({ tag }) => tag === "h3");
+    assert.equal(heading.children[0], `Helper ${i} — skill`);
+  }
+});
+
+test("large prepared task lists keep all matching pairs in source order", () => {
+  // The standalone builder can receive prepared entries directly, without
+  // the local index's limit of 20 tasks per entry.
+  const tasks = Array.from({ length: 140_000 }, (_, i) => ({
+    verb: "review",
+    object: `file ${i}`,
+  }));
+  tasks.push({ verb: "update", object: "documentation" });
+  const recovery = buildFilterRecoveryValueBoundaries(
+    [entry("skill:many-tasks", { tasks: stated(tasks) })],
+    splitQuery.text,
+    splitQuery.filters,
+    "prepared",
+  );
+  const list = recovery.section.children.find(({ tag }) => tag === "ol");
+  const pairs = list.children[0].children.find(({ tag }) => tag === "ul");
+  assert.equal(pairs.children.length, tasks.length);
+  assert.equal(
+    pairs.children[0].children[0],
+    "review — file 0 (matched: review)",
+  );
+  assert.equal(
+    pairs.children.at(-1).children[0],
+    "update — documentation (matched: documentation)",
+  );
+});
+
 test("an exact task match hidden only by type is not attributed to split tasks", async () => {
   const split = entry("skill:a", { name: "Widget Alpha" });
   const exact = entry("skill:b", {

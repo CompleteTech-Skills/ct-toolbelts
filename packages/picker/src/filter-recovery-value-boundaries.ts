@@ -210,7 +210,7 @@ function buildSection(
         {},
         `Task values were ${originDescription(candidate.taskOrigin)}. The words in task “${filters.task}” are spread across separate indexed tasks:`,
       ),
-      el("ul", {}, ...pairList),
+      { tag: "ul", attrs: {}, children: pairList },
       el("p", {}, remainingConstraintText(candidate.stillHiddenBy, filters)),
     );
   });
@@ -231,7 +231,7 @@ function buildSection(
       {},
       `A task filter only matches when one indexed task contains all the words. Your filters have not changed. Preview without the task filter: ${resultCountText(restoredCount)}.`,
     ),
-    el("ol", {}, ...rows),
+    { tag: "ol", attrs: {}, children: rows },
     control,
   );
 }
