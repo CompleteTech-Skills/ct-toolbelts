@@ -534,3 +534,54 @@ test("submissions cannot overlap an initial callback or a retry", async () => {
   assert.equal((await retry).resumed, true);
   assert.equal(file.writes, 1);
 });
+
+test("the newest completed edit read owns the editor", async () => {
+  const file = memoryFile();
+  const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
+  await controller.suspend(request(), ids, () => {});
+  await controller.handle(skip());
+
+  const olderRead = deferred();
+  const newerRead = deferred();
+  file.queueReadGate(olderRead.promise);
+  file.queueReadGate(newerRead.promise);
+  const olderEdit = controller.edit();
+  const newerEdit = controller.edit();
+  newerRead.resolve();
+  const newest = await newerEdit;
+  olderRead.resolve();
+  await olderEdit;
+
+  const saved = await controller.handle({
+    ...save(64_000),
+    editId: [newest.view.editId],
+  });
+  assert.equal(saved.resumed, true);
+  assert.deepEqual(saved.state.saved, { state: "set", tokens: 64_000 });
+});
+
+test("a late older edit cannot replace an editor after its submission", async () => {
+  const file = memoryFile();
+  const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
+  await controller.suspend(request(), ids, () => {});
+  await controller.handle(skip());
+
+  const olderRead = deferred();
+  const newerRead = deferred();
+  file.queueReadGate(olderRead.promise);
+  file.queueReadGate(newerRead.promise);
+  const olderEdit = controller.edit();
+  const newerEdit = controller.edit();
+  newerRead.resolve();
+  const newest = await newerEdit;
+  const saved = await controller.handle({
+    ...save(64_000),
+    editId: [newest.view.editId],
+  });
+  assert.equal(saved.resumed, true);
+
+  olderRead.resolve();
+  const late = await olderEdit;
+  assert.equal(late.view, null);
+  assert.deepEqual(late.saved, { state: "set", tokens: 64_000 });
+});

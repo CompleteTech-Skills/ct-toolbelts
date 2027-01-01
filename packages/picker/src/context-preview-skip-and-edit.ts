@@ -43,6 +43,7 @@ type Preview = {
   promptOpen: boolean;
   busy: boolean;
   callbackPending: boolean;
+  editGeneration: number;
 };
 
 function changeIds(change: NonNullable<ContextPromptRequest["change"]>) {
@@ -92,6 +93,7 @@ export function createContextPreviewSkipAndEdit(
         promptOpen: false,
         busy: false,
         callbackPending: false,
+        editGeneration: 0,
       };
       preview = current;
       await flow.open(request);
@@ -112,11 +114,16 @@ export function createContextPreviewSkipAndEdit(
       }
       if (preview.busy) throw new Error("The context preview is being resumed");
       const current = preview;
+      const generation = ++current.editGeneration;
       const next = request ? previewUpdate(current, request) : current.request;
       current.request = next;
       const flow = createContextPromptFlow(store);
       await flow.edit(next);
-      if (preview === current && !current.busy) {
+      if (
+        preview === current &&
+        !current.busy &&
+        current.editGeneration === generation
+      ) {
         current.flow = flow;
         current.state = flow.refresh(current.request);
         current.promptOpen = true;
@@ -159,6 +166,7 @@ export function createContextPreviewSkipAndEdit(
       if (!current.state) return null;
       if (current.busy) return { state: current.state, resumed: false };
       if (current.callbackPending) {
+        current.editGeneration += 1;
         current.busy = true;
         try {
           const state = current.state!;
@@ -181,6 +189,7 @@ export function createContextPreviewSkipAndEdit(
         current.state = invalid;
         return { state: invalid, resumed: false };
       }
+      current.editGeneration += 1;
       current.busy = true;
       try {
         const state = await current.flow.handle(values, current.request);
