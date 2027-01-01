@@ -118,3 +118,20 @@ test("fractional equal denominators retain changed estimate evidence", () => {
   assert.deepEqual(result.next.estimatedInputs, []);
   assert.equal(result.sameTotalWithEvidenceChange, true);
 });
+
+test("free space and all resident sizes are summed before rounding", () => {
+  const result = explainContextResidentEstimateTurnover({
+    previous: snapshot(1e-16, [
+      item("estimated", 1, true),
+      item("small", 1e-16),
+    ]),
+    next: report(0),
+    currentVisibleItems: [item("remeasured", 1.0000000000000002)],
+  });
+
+  assert.equal(result.previous.availableContextTokens, 1.0000000000000002);
+  assert.equal(result.next.availableContextTokens, 1.0000000000000002);
+  assert.deepEqual(result.previous.estimatedInputs, ["estimated"]);
+  assert.deepEqual(result.next.estimatedInputs, []);
+  assert.equal(result.sameTotalWithEvidenceChange, true);
+});
