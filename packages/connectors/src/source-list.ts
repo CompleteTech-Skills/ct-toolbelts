@@ -404,10 +404,62 @@ function equalState(left: SourceState, right: SourceState): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function fetchTextWithSignal(
+  fetchText: (url: string, signal?: AbortSignal) => Promise<string>,
+  url: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!signal) return fetchText(url);
+  if (signal.aborted) {
+    return Promise.reject(
+      signal.reason ?? new Error("Source update cancelled"),
+    );
+  }
+  return new Promise<string>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      signal.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(signal.reason ?? new Error("Source update cancelled"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    let pending: Promise<string>;
+    try {
+      pending = Promise.resolve(fetchText(url, signal));
+    } catch (error) {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(error);
+      }
+      return;
+    }
+    pending.then(
+      (text) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(text);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      },
+    );
+  });
+}
+
 export async function loadSources(options: {
   readSaved(): Promise<string | undefined>;
   save(text: string): Promise<void>;
-  fetchText?: (url: string) => Promise<string>;
+  fetchText?: (url: string, signal?: AbortSignal) => Promise<string>;
+  signal?: AbortSignal;
   // Supply only IDs the user explicitly opted into after registration is explained.
   lobehubOptIns?: ReadonlySet<string>;
 }): Promise<{ state: SourceState; notices: SourceNotice[] }> {
@@ -457,7 +509,13 @@ export async function loadSources(options: {
   notices.push(...builtInResult.notices);
   if (options.fetchText) {
     try {
-      const fetched = parseSourceList(await options.fetchText(SOURCE_LIST_URL));
+      const fetched = parseSourceList(
+        await fetchTextWithSignal(
+          options.fetchText,
+          SOURCE_LIST_URL,
+          options.signal,
+        ),
+      );
       const result = applySourceUpdate(state, fetched, optIns);
       state = result.state;
       notices.push(...result.notices);
