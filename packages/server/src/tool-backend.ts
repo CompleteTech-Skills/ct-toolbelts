@@ -243,11 +243,14 @@ export function createToolBackend(deps: ToolBackendDeps): {
       decision: decide(saved),
       readOnlyLabel:
         record(tool.annotations) && tool.annotations.readOnlyHint === true,
-      why: `its description did not pass the check. ${check.findings
-        .filter((f) => f.severity === "high" || f.severity === "critical")
-        .slice(0, 3)
-        .map((f) => plainLine(f.message, 160))
-        .join(" ")}`,
+      // Only our own names for what was found: the rest can quote the server.
+      why: `its description did not pass the check. It found: ${[
+        ...new Set(
+          check.findings
+            .filter((f) => f.severity === "high" || f.severity === "critical")
+            .map((f) => f.rule),
+        ),
+      ].join(", ")}.`,
     };
   }
 
