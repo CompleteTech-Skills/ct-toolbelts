@@ -88,15 +88,18 @@ function skillMap(
   );
 }
 
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function groupsFor(
-  previous: ExportPortabilityPreflightResult,
+  beforeSkills: ReadonlyMap<string, ReviewedSkillEntry>,
   current: ExportPortabilityPreflightResult,
   matches: (
     before: RepositoryVisibility,
     after: RepositoryVisibility,
   ) => boolean,
 ): readonly VisibilityCorrectionGroup[] {
-  const beforeSkills = skillMap(previous.skills);
   const byRepo = new Map<
     string,
     VisibilityCorrectionGroup & {
@@ -128,15 +131,16 @@ function groupsFor(
 
   return Object.freeze(
     [...byRepo.values()]
-      .sort((a, b) => a.repo.localeCompare(b.repo))
+      .sort((a, b) => compareCodeUnits(a.repo, b.repo))
       .map((group) =>
         Object.freeze({
           ...group,
           skills: Object.freeze(
             group.skills.sort(
               (a, b) =>
-                a.path.localeCompare(b.path) ||
-                a.commit.localeCompare(b.commit),
+                compareCodeUnits(a.path, b.path) ||
+                compareCodeUnits(a.commit, b.commit) ||
+                compareCodeUnits(a.name, b.name),
             ),
           ),
         }),
@@ -160,18 +164,19 @@ export function compareExportVisibilityCorrections(
     return unavailable(previous, current, "different_entry_revision");
   }
 
+  const beforeSkills = skillMap(previous.skills);
   const newlyPrivateRepositories = groupsFor(
-    previous,
+    beforeSkills,
     current,
     (before, after) => before !== "private" && after === "private",
   );
   const unresolvedRepositories = groupsFor(
-    previous,
+    beforeSkills,
     current,
     (_before, after) => after === "unknown",
   );
   const nowPublicRepositories = groupsFor(
-    previous,
+    beforeSkills,
     current,
     (before, after) => before !== "public" && after === "public",
   );
