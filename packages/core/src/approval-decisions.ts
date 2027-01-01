@@ -30,23 +30,26 @@ interface CommonApprovalFacts {
   readonly evidence?: ApprovalEvidence;
 }
 
-export type ApprovalFacts = CommonApprovalFacts &
-  (
-    | {
-        readonly operation: "search";
-        readonly itemId?: string;
-        readonly currentVersion?: string;
-        readonly isNewItem?: boolean;
-        readonly scan?: ScanEvidence;
-      }
-    | {
-        readonly operation: Exclude<ApprovalOperation, "search">;
-        readonly itemId: string;
-        readonly currentVersion: string;
-        readonly isNewItem: boolean;
-        readonly scan: ScanEvidence;
-      }
-  );
+type ApprovalOperationFacts =
+  | {
+      readonly operation: "search";
+      readonly itemId?: string;
+      readonly currentVersion?: string;
+      readonly isNewItem?: boolean;
+      readonly scan?: ScanEvidence;
+    }
+  | {
+      readonly operation: Exclude<ApprovalOperation, "search">;
+      readonly itemId: string;
+      readonly currentVersion: string;
+      readonly isNewItem: boolean;
+      readonly scan: ScanEvidence;
+    };
+
+export type ApprovalItemFacts = Omit<CommonApprovalFacts, "evidence"> &
+  ApprovalOperationFacts;
+
+export type ApprovalFacts = CommonApprovalFacts & ApprovalOperationFacts;
 
 export type ApprovalOutcome =
   "allowed" | "approval-required" | "soft-warning" | "paused" | "unverified";
@@ -103,8 +106,48 @@ function everyPresent<T>(
   return true;
 }
 
-/** Evaluate supplied immutable facts without changing or persisting them. */
-export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
+const AMBIGUOUS_OBSERVATION = Symbol("ambiguous");
+
+type ObservedVersionsLookup =
+  | { readonly valid: false }
+  | {
+      readonly valid: true;
+      readonly byItemId: ReadonlyMap<
+        string,
+        string | typeof AMBIGUOUS_OBSERVATION
+      >;
+    };
+
+function buildObservedVersionsLookup(
+  observedVersions: unknown,
+): ObservedVersionsLookup {
+  if (!Array.isArray(observedVersions)) {
+    return { valid: false };
+  }
+  const byItemId = new Map<string, string | typeof AMBIGUOUS_OBSERVATION>();
+  for (let index = 0; index < observedVersions.length; index += 1) {
+    if (!Object.hasOwn(observedVersions, index)) {
+      return { valid: false };
+    }
+    const entry = observedVersions[index];
+    if (!entry || !nonblank(entry.itemId) || !nonblank(entry.version)) {
+      return { valid: false };
+    }
+    if (byItemId.has(entry.itemId)) {
+      byItemId.set(entry.itemId, AMBIGUOUS_OBSERVATION);
+    } else {
+      byItemId.set(entry.itemId, entry.version);
+    }
+  }
+  return { valid: true, byItemId };
+}
+
+function decideApprovalCore(
+  facts: ApprovalFacts,
+  getObservedLookup: (
+    evidence: ApprovalEvidence,
+  ) => ObservedVersionsLookup | undefined,
+): ApprovalDecision {
   const versioned =
     facts.operation === "download" || facts.operation === "load";
   if (versioned && facts.scan === "failed") {
@@ -242,22 +285,20 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
 
   let approvedVersion =
     evidence.itemId === facts.itemId ? evidence.approvedVersion : undefined;
-  if (scopeGrant && evidence.observedVersions !== undefined) {
-    if (
-      !Array.isArray(evidence.observedVersions) ||
-      !everyPresent(
-        evidence.observedVersions,
-        (entry) => entry && nonblank(entry.itemId) && nonblank(entry.version),
-      )
-    ) {
-      return decision("unverified", "Observed item versions are invalid.");
+  if (scopeGrant) {
+    const lookup = getObservedLookup(evidence);
+    if (lookup !== undefined) {
+      if (!lookup.valid) {
+        return decision("unverified", "Observed item versions are invalid.");
+      }
+      const observed = lookup.byItemId.get(facts.itemId);
+      if (observed === AMBIGUOUS_OBSERVATION) {
+        return decision("unverified", "Observed item versions are ambiguous.");
+      }
+      if (observed !== undefined) {
+        approvedVersion = observed;
+      }
     }
-    const matches = evidence.observedVersions.filter(
-      (entry) => entry.itemId === facts.itemId,
-    );
-    if (matches.length > 1)
-      return decision("unverified", "Observed item versions are ambiguous.");
-    if (matches.length === 1) approvedVersion = matches[0].version;
   }
   if (!nonblank(approvedVersion)) {
     return decision(
@@ -282,4 +323,44 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     "approval-required",
     "This version differs from the exact approved version.",
   );
+}
+
+/** Evaluate supplied immutable facts without changing or persisting them. */
+export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
+  return decideApprovalCore(facts, (targetEvidence) => {
+    const raw = targetEvidence.observedVersions;
+    return raw === undefined ? undefined : buildObservedVersionsLookup(raw);
+  });
+}
+
+/**
+ * Evaluate multiple item decisions sharing one immutable scope evidence record.
+ * Lazily indexes observedVersions at most once for this call only.
+ */
+export function decideApprovalBatch(
+  evidence: ApprovalEvidence | undefined,
+  items: readonly ApprovalItemFacts[],
+): readonly ApprovalDecision[] {
+  let observedLookupReady = false;
+  let observedLookup: ObservedVersionsLookup | undefined;
+  const getObservedLookup = (
+    targetEvidence: ApprovalEvidence,
+  ): ObservedVersionsLookup | undefined => {
+    if (!observedLookupReady) {
+      observedLookupReady = true;
+      const raw = targetEvidence.observedVersions;
+      if (raw !== undefined) {
+        observedLookup = buildObservedVersionsLookup(raw);
+      }
+    }
+    return observedLookup;
+  };
+
+  const results: ApprovalDecision[] = [];
+  for (let index = 0; index < items.length; index += 1) {
+    results.push(
+      decideApprovalCore({ ...items[index]!, evidence }, getObservedLookup),
+    );
+  }
+  return Object.freeze(results);
 }
