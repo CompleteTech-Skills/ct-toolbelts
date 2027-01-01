@@ -169,7 +169,13 @@ export function createContextPreviewSkipAndEdit(
         // by the normal prompt flow, so it cannot trigger a second question.
         const request = current.request;
         if (!state.cancelled) {
-          current.state = await current.flow.open(request);
+          try {
+            current.state = await current.flow.open(request);
+          } catch {
+            // The answer is already written. Keep the state returned by
+            // handle() so a transient read failure cannot strand the preview.
+            current.state = state;
+          }
           if (preview !== current) return null;
         } else {
           current.state = state;

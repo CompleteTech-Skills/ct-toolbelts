@@ -8,6 +8,8 @@ function memoryFile() {
   let writes = 0;
   let failReplace = false;
   let failRead = false;
+  let failNextReadAfterReplace = false;
+  let failReadAfterReplace = false;
   let readGate;
   let writeGate;
   return {
@@ -20,6 +22,9 @@ function memoryFile() {
     set failRead(value) {
       failRead = value;
     },
+    set failReadAfterReplace(value) {
+      failNextReadAfterReplace = value;
+    },
     set readGate(value) {
       readGate = value;
     },
@@ -27,6 +32,10 @@ function memoryFile() {
       writeGate = value;
     },
     async read() {
+      if (failReadAfterReplace) {
+        failReadAfterReplace = false;
+        throw new Error("synthetic read failure after replace");
+      }
       if (failRead) throw new Error("synthetic read failure");
       if (readGate) await readGate;
       return content;
@@ -36,6 +45,10 @@ function memoryFile() {
       if (writeGate) await writeGate;
       content = next;
       writes += 1;
+      if (failNextReadAfterReplace) {
+        failNextReadAfterReplace = false;
+        failReadAfterReplace = true;
+      }
     },
   };
 }
@@ -261,6 +274,29 @@ test("failed resume callbacks can be retried without another settings write", as
   assert.equal(retried.resumed, true);
   assert.equal(calls, 2);
   assert.equal(file.writes, writes);
+});
+
+test("a failed post-save reread resumes with the written state and remains editable", async () => {
+  const file = memoryFile();
+  const controller = createContextPreviewSkipAndEdit(openContextSizes(file));
+  const resumed = [];
+  await controller.suspend(request(), ids, (preview) => resumed.push(preview));
+  file.failReadAfterReplace = true;
+
+  const skipped = await controller.handle(skip());
+  assert.equal(skipped.resumed, true);
+  assert.deepEqual(skipped.state.saved, { state: "skipped" });
+  assert.deepEqual(resumed[0].state.saved, { state: "skipped" });
+  assert.equal(file.writes, 1);
+
+  const edit = await controller.edit();
+  const saved = await controller.handle({
+    ...save(64_000),
+    editId: [edit.view.editId],
+  });
+  assert.equal(saved.resumed, true);
+  assert.deepEqual(saved.state.saved, { state: "set", tokens: 64_000 });
+  assert.equal(file.writes, 2);
 });
 
 test("cancel resumes from the dismissed edit state without another settings read", async () => {
