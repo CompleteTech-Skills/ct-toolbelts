@@ -231,7 +231,6 @@ test("expired page one is refetched after reset while peer stays cached and new 
   assert.deepEqual(calls, { alpha: [1, 1], beta: [1, 2] });
   assert.deepEqual(resetPageOne.skipped, []);
   assert.deepEqual(resetPageOne.results[0].foundOn, ["alpha", "beta"]);
-  assert.deepEqual(resetPageOne.skipped, []);
 
   // Refetching alpha's expired page 1 consumed its new day allowance; beta page 2 is still cached.
   const resetPageTwo = await runCombined(resetSources, pageTwoInput);
