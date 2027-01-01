@@ -115,6 +115,12 @@ export function reviewUnloadReclaimedSpace({
     return counts ? "started" : "stopped";
   }
 
+  const requestedReclaimed =
+    (!remaining || countChange(requestedId) === "stopped") &&
+    requestedChange.units < 0n
+      ? -asNumber(requestedChange)
+      : 0;
+
   // Compare existing items individually, even when their changes cancel out.
   const otherSizeChanges = [];
   for (const row of current.rows) {
@@ -136,7 +142,7 @@ export function reviewUnloadReclaimedSpace({
     beforeTokens: asNumber(previous.total),
     refreshedTokens: asNumber(current.total),
     netChange: asNumber(netChange),
-    netReclaimedTokens: netChange.units < 0n ? -asNumber(netChange) : 0,
+    netReclaimedTokens: requestedReclaimed,
     requested: remaining ?? target,
     requestedStatus: !remaining
       ? "disappeared"
@@ -190,8 +196,8 @@ function summarize(review: Review): string {
   }
   summary.push(
     review.netReclaimedTokens > 0
-      ? `Overall, ${estimate(review.netReclaimedTokens)} were reclaimed.`
-      : "No net space reclaimed.",
+      ? `This unload reclaimed ${estimate(review.netReclaimedTokens)} from the selected item.`
+      : "This unload reclaimed no space from the selected item.",
   );
   if (Number(review.refreshedScore) > Number(review.beforeScore)) {
     summary.push(

@@ -127,8 +127,8 @@ test("a 500-token tool can be unloaded but only a shown definition frees context
     assert.match(
       reviewed.announcement,
       definitionInContext
-        ? /about 500 tokens .* were reclaimed/
-        : /accounted for about 0 tokens .*No net space reclaimed/,
+        ? /This unload reclaimed about 500 tokens .* from the selected item/
+        : /accounted for about 0 tokens .*reclaimed no space from the selected item/,
     );
     assert.equal(before.loaded[0].tokens, 500);
   }
@@ -170,8 +170,8 @@ test("a definition entering context during another unload offsets the released t
   assert.equal(review.refreshedTokens, 580);
   assert.equal(review.requestedChange, -500);
   assert.equal(review.otherChange, 500);
-  assert.equal(review.netReclaimedTokens, 0);
-  assert.match(reviewed.announcement, /No net space reclaimed/);
+  assert.equal(review.netReclaimedTokens, 500);
+  assert.match(reviewed.announcement, /This unload reclaimed about 500 tokens/);
   assert.match(
     renderNodes(reviewed.body.slice(-1)),
     /s\/lookup .*changed from about 0 to about 500 tokens .*\+500/,
@@ -210,7 +210,7 @@ test("showing a zero-token definition explains a new warning while the unloaded 
   ]);
   assert.match(
     reviewed.announcement,
-    /No net space reclaimed.*score rose from 24\.5 to 25/,
+    /reclaimed no space from the selected item.*score rose from 24\.5 to 25/,
   );
   const section = renderNodes(reviewed.body.slice(-1));
   assert.match(section, /s\/lookup .*started counting toward the score/);
@@ -329,8 +329,8 @@ test("fractional growth can exactly offset a disappearance", async () => {
     assert.equal(review.requestedChange, -freed);
     assert.equal(review.otherChange, freed);
     assert.equal(review.netChange, 0);
-    assert.equal(review.netReclaimedTokens, 0);
-    assert.match(reviewed.announcement, /No net space reclaimed/);
+    assert.equal(review.netReclaimedTokens, freed);
+    assert.match(reviewed.announcement, /This unload reclaimed/);
     const section = renderNodes(reviewed.body.slice(-1));
     assert.ok(section.includes(`stayed at about ${current} tokens`));
     assert.ok(section.includes(`(+${freed})`));
@@ -364,7 +364,7 @@ test("fractional resizes of retained items keep both signed changes exact", asyn
   );
   assert.equal(review.requestedChange, -0.1);
   assert.equal(review.otherChange, -0.1);
-  assert.equal(review.netReclaimedTokens, 0.2);
+  assert.equal(review.netReclaimedTokens, 0);
   assert.match(renderNodes(reviewed.body.slice(-1)), /Lookup .*\(-0\.1\)/);
 });
 
@@ -397,7 +397,10 @@ test("a large skill that stays in context reclaims nothing", async () => {
   assert.deepEqual(review.staying, [guide]);
   assert.deepEqual(review.disappeared, []);
   assert.match(reviewed.announcement, /Guide .*still in context/);
-  assert.match(reviewed.announcement, /no net space reclaimed/i);
+  assert.match(
+    reviewed.announcement,
+    /reclaimed no space from the selected item/i,
+  );
   assert.deepEqual(reviewed.body.slice(0, -1), view.body);
   const html = renderNodes(reviewed.body);
   assert.match(html, /about 2000 tokens \(estimate\)/);
@@ -420,7 +423,7 @@ test("only the smaller tool disappears while the prior skill still counts", asyn
   assert.match(reviewed.announcement, /Lookup .*disappeared/);
   assert.match(
     reviewed.announcement,
-    /Overall, about 200 tokens \(estimate\) were reclaimed/,
+    /This unload reclaimed about 200 tokens \(estimate\) from the selected item/,
   );
   assert.match(reviewed.announcement, /Still counting: Guide/);
 });
@@ -436,7 +439,7 @@ test("a move to staying and a same-name replacement remain distinct even at equa
   assert.deepEqual(review.disappeared, [lookup]);
   assert.equal(review.requestedChange, -200);
   assert.equal(review.otherChange, 200);
-  assert.equal(review.netReclaimedTokens, 0);
+  assert.equal(review.netReclaimedTokens, 200);
   const section = renderNodes(reviewed.body.slice(-1));
   assert.match(section, /Still in context.*Guide \(id guide\).*2000 tokens/);
   assert.match(section, /Lookup \(id new\) arrived/);
@@ -457,12 +460,16 @@ test("a different item's expansion outweighs removal and the refreshed score ris
   assert.equal(review.requestedChange, -200);
   assert.equal(review.otherChange, 900);
   assert.equal(review.netChange, 700);
-  assert.equal(review.netReclaimedTokens, 0);
+  assert.equal(review.netReclaimedTokens, 200);
   assert.deepEqual(review.disappeared, [lookup]);
   assert.ok(
     reviewed.announcement.includes(scoreWarningText(refreshed.warning)),
   );
   assert.match(reviewed.announcement, /score rose from 59 to 76/i);
+  assert.match(
+    reviewed.announcement,
+    /This unload reclaimed about 200 tokens \(estimate\) from the selected item/,
+  );
   assert.match(reviewed.announcement, /grew by about 700 tokens \(estimate\)/);
   const section = renderNodes(reviewed.body.slice(-1));
   assert.match(section, /Lookup \(id lookup\).*disappeared/);
@@ -497,7 +504,7 @@ test("retained size corrections, arrivals and departures reconcile by ID in pick
   );
   assert.equal(review.requestedChange, -500);
   assert.equal(review.otherChange, -360);
-  assert.equal(review.netReclaimedTokens, 860);
+  assert.equal(review.netReclaimedTokens, 0);
   const section = renderNodes(reviewed.body.slice(-1));
   assert.match(
     section,
@@ -520,9 +527,26 @@ test("a still-loaded item gets no credit for an unrelated disappearance", async 
   );
   assert.equal(review.requestedChange, 0);
   assert.equal(review.otherChange, -200);
-  assert.equal(review.netReclaimedTokens, 200);
+  assert.equal(review.netReclaimedTokens, 0);
   assert.match(reviewed.announcement, /Guide .*still loaded/);
   assert.match(renderNodes(reviewed.body), /Unload Guide/);
+});
+
+test("an item that stays in context gets no credit for another item's disappearance", async () => {
+  const { review, reviewed } = await unload(
+    snapshot([guide, lookup]),
+    snapshot([], [guide]),
+    guide.id,
+  );
+  assert.equal(review.requestedStatus, "still in context");
+  assert.equal(review.requestedChange, 0);
+  assert.equal(review.otherChange, -200);
+  assert.equal(review.netReclaimedTokens, 0);
+  assert.match(
+    reviewed.announcement,
+    /Guide .*still in context.*reclaimed no space from the selected item/,
+  );
+  assert.match(renderNodes(reviewed.body.slice(-1)), /Lookup .*200 tokens/);
 });
 
 test("a failed refresh preserves the read-only retry without guessing a saving", async () => {
