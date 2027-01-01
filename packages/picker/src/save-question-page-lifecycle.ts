@@ -18,6 +18,10 @@ import {
 } from "./round-save-dialog.ts";
 import { createRoundSavePromptBridge } from "./round-save-prompt-bridge.ts";
 import { SAVE_QUESTION_ACTION } from "./save-belt-screen.ts";
+import {
+  SAVE_DIALOG_PREVIEW_ACTION,
+  saveDialogPreviewView,
+} from "./save-dialog-preview.ts";
 
 export type SaveQuestionPageLifecycle = PickerHandlers & {
   present: SaveQuestionPresenter;
@@ -39,6 +43,7 @@ export function createSaveQuestionPageLifecycle(
   let state: "idle" | "pending" | "complete" | "closed" = "idle";
   let actionInFlight: Promise<ReturnType<typeof renderUpdate>> | null = null;
   let transition: (() => void) | null = null;
+  let pendingQuestion: SaveQuestion | null = null;
 
   const changed = (): void => {
     const notify = transition;
@@ -61,6 +66,7 @@ export function createSaveQuestionPageLifecycle(
   ) => {
     if (state === "closed") return { choice: "not-now" };
     state = "pending";
+    pendingQuestion = question;
     try {
       const answer = await dialog.present(question, eligibleItems);
       const choice =
@@ -90,6 +96,17 @@ export function createSaveQuestionPageLifecycle(
     script: PICKER_SCRIPT,
     style: PICKER_STYLE,
     actions: {
+      [SAVE_DIALOG_PREVIEW_ACTION]: async (values) => {
+        if (state !== "pending" || pendingQuestion === null) {
+          return renderUpdate(currentView);
+        }
+        try {
+          currentView = await saveDialogPreviewView(pendingQuestion, values);
+        } catch {
+          // A preview failure leaves the same question pending and answerable.
+        }
+        return renderUpdate(currentView);
+      },
       [SAVE_QUESTION_ACTION]: async (values) => {
         if (state !== "pending") {
           return renderUpdate(currentView);
