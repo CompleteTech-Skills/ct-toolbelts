@@ -11,8 +11,18 @@ import {
 export type ParallelServerImportReview = {
   /** Stable identity for the file review; decisions are deliberately not accepted here. */
   readonly reviewId: string;
-  readonly items: readonly OfferServer[];
+  readonly items: readonly ParallelServerImportItem[];
 };
+
+export type ParallelServerImportItem =
+  | (OfferServer & { readonly kind: "tool" })
+  | {
+      readonly kind: "skill";
+      readonly name: string;
+      readonly repo: string;
+      readonly path: string;
+      readonly commit: string;
+    };
 
 export type ParallelServerImportEntry = {
   readonly position: number;
@@ -59,45 +69,42 @@ function planReview(
   review: ParallelServerImportReview,
   known: readonly KnownServer[],
 ): ParallelServerImportReviewResult {
-  const plan = planServerOffers(review.items, known);
-  const offers = [...plan.offers];
-  const blocked = [...plan.blocked];
-  const present = [...plan.present];
-  const entries = review.items.map((item, index): ParallelServerImportEntry => {
-    const offerIndex = offers.findIndex(
-      (offer) => offer.server === item.server,
-    );
-    if (offerIndex >= 0) {
-      const [offer] = offers.splice(offerIndex, 1);
-      return {
+  const plan: ServerPlan = { present: [], offers: [], blocked: [] };
+  const entries: ParallelServerImportEntry[] = [];
+  review.items.forEach((item, index) => {
+    if (item.kind !== "tool") return;
+    const itemPlan = planServerOffers([item], known);
+    plan.present.push(...itemPlan.present);
+    plan.offers.push(...itemPlan.offers);
+    plan.blocked.push(...itemPlan.blocked);
+    const offer = itemPlan.offers[0];
+    if (offer !== undefined) {
+      entries.push({
         position: index + 1,
         server: item.server,
         tools: item.tools.map((tool) => tool.name),
         status: "offer",
         offer,
-      };
+      });
+      return;
     }
-    const blockedIndex = blocked.findIndex(
-      (entry) => entry.server === item.server,
-    );
-    if (blockedIndex >= 0) {
-      const [entry] = blocked.splice(blockedIndex, 1);
-      return {
+    const blocked = itemPlan.blocked[0];
+    if (blocked !== undefined) {
+      entries.push({
         position: index + 1,
         server: item.server,
         tools: item.tools.map((tool) => tool.name),
         status: "blocked",
-        reason: entry.reason,
-      };
+        reason: blocked.reason,
+      });
+      return;
     }
-    const presentIndex = present.indexOf(item.server);
-    if (presentIndex >= 0) present.splice(presentIndex, 1);
-    return {
+    entries.push({
       position: index + 1,
       server: item.server,
       tools: item.tools.map((tool) => tool.name),
       status: "present",
-    };
+    });
   });
   return { reviewId: review.reviewId, plan, entries };
 }
@@ -131,7 +138,9 @@ export function reconcileParallelServerImports(
           const relation =
             left.server !== right.server
               ? "disjoint-requests"
-              : requestIdentity(leftItem) === requestIdentity(rightItem)
+              : leftItem.kind === "tool" &&
+                  rightItem.kind === "tool" &&
+                  requestIdentity(leftItem) === requestIdentity(rightItem)
                 ? "identical-request"
                 : "same-name-different-origin";
           comparisons.push({

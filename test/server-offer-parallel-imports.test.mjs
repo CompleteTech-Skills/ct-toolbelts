@@ -4,9 +4,20 @@ import { reconcileParallelServerImports } from "../packages/picker/src/server-of
 
 function item(server, packageSpec, ...tools) {
   return {
+    kind: "tool",
     server,
     ...(packageSpec === undefined ? {} : { package: packageSpec }),
     tools: tools.map((name) => ({ name })),
+  };
+}
+
+function skill(name = "example-skill") {
+  return {
+    kind: "skill",
+    name,
+    repo: "github.com/example/skills",
+    path: "skills/example-skill",
+    commit: "0123456789abcdef0123456789abcdef01234567",
   };
 }
 
@@ -110,4 +121,34 @@ test("a refreshed present destination leaves a conflicting version visible and n
   assert.equal(result.reviews[1].entries[0].status, "blocked");
   assert.equal(result.reviews[1].entries[0].reason, "name-in-use");
   assert.equal(result.reviews[1].plan.offers.length, 0);
+});
+
+test("keeps mixed-file positions and outcomes for repeated server names", () => {
+  const result = reconcileParallelServerImports(
+    [
+      {
+        reviewId: "mixed",
+        items: [
+          skill(),
+          item("same", undefined, "addressless"),
+          item("same", "npm:one@1.2.3", "package-tool"),
+        ],
+      },
+    ],
+    [],
+  );
+
+  assert.deepEqual(
+    result.reviews[0].entries.map(({ position, status, reason, tools }) => [
+      position,
+      status,
+      reason,
+      tools,
+    ]),
+    [
+      [2, "blocked", "no-address", ["addressless"]],
+      [3, "offer", undefined, ["package-tool"]],
+    ],
+  );
+  assert.equal(result.reviews[0].plan.offers[0].tools[0], "package-tool");
 });
