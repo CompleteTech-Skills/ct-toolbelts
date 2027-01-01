@@ -292,10 +292,11 @@ export function createSkillBackend(
   async function askAboutFlags(
     screen: PauseScreen,
   ): Promise<(() => Promise<void>) | null> {
-    if (!screen.choices.includes("allow-once")) return null;
     const reasons = flagReasons(screen);
-    // Nobody can allow something for good that the question does not show.
-    const forGood = screen.choices.includes("override") && reasons.complete;
+    // Nobody can allow something that the question does not show.
+    if (!reasons.complete || !screen.choices.includes("allow-once"))
+      return null;
+    const forGood = screen.choices.includes("override");
     // Malware is only ever allowed finding by finding. Other types are not.
     const wholeTypes = [
       ...new Set(
@@ -372,10 +373,16 @@ export function createSkillBackend(
     if (!screen) return { report, evidence };
     const remember = await askAboutFlags(screen);
     if (remember) return { report, evidence: "passed", remember };
+    const { text, complete } = flagReasons(screen);
+    const next = !complete
+      ? "It can't be allowed, because one question can't show everything that was found."
+      : screen.choices.includes("allow-once")
+        ? "Only the user can allow it."
+        : "It can't be allowed without a complete check.";
     return {
       report,
       evidence,
-      refused: `is paused by the security scan and was not loaded. It found: ${flagReasons(screen).text}. Tell the user. Only the user can allow it.`,
+      refused: `is paused by the security scan and was not loaded. It found: ${text}. Tell the user. ${next}`,
     };
   }
 

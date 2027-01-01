@@ -21,27 +21,24 @@ export type LibraryRevisionSelection =
       unreadable: readonly string[];
     };
 
-/** Reconcile a prior selection against one read-only snapshot of the library. */
-export async function reconcileLibraryRevisionSelection(
+/** Build an incomplete outcome with an independent unreadable list copy. */
+export function incompleteLibraryRevisionSelection(
+  reason: "read-failed" | "unreadable-records",
+  unreadable: readonly string[] = [],
+): Extract<LibraryRevisionSelection, { status: "incomplete" }> {
+  return {
+    status: "incomplete",
+    reason,
+    unreadable: reason === "read-failed" ? [] : [...unreadable],
+  };
+}
+
+/** Decide the reconciliation outcome from pre-resolved exact-ID and name matches. */
+export function resolveLibraryRevisionSelection(
   selected: LibraryEntry,
-  library: LibraryRevisionReader,
-): Promise<LibraryRevisionSelection> {
-  let listing: Awaited<ReturnType<LibraryRevisionReader["list"]>>;
-  try {
-    listing = await library.list();
-  } catch {
-    return { status: "incomplete", reason: "read-failed", unreadable: [] };
-  }
-
-  if (listing.unreadable.length > 0) {
-    return {
-      status: "incomplete",
-      reason: "unreadable-records",
-      unreadable: [...listing.unreadable],
-    };
-  }
-
-  const current = listing.entries.find((entry) => entry.id === selected.id);
+  current: LibraryEntry | undefined,
+  alternative: LibraryEntry | undefined,
+): LibraryRevisionSelection {
   if (current) {
     const differences = {
       text: current.text !== selected.text,
@@ -58,10 +55,33 @@ export async function reconcileLibraryRevisionSelection(
     };
   }
 
-  const alternative = listing.entries.find(
-    (entry) => entry.name === selected.name,
-  );
   return alternative
     ? { status: "alternative", alternative }
     : { status: "missing" };
+}
+
+/** Reconcile a prior selection against one read-only snapshot of the library. */
+export async function reconcileLibraryRevisionSelection(
+  selected: LibraryEntry,
+  library: LibraryRevisionReader,
+): Promise<LibraryRevisionSelection> {
+  let listing: Awaited<ReturnType<LibraryRevisionReader["list"]>>;
+  try {
+    listing = await library.list();
+  } catch {
+    return incompleteLibraryRevisionSelection("read-failed");
+  }
+
+  if (listing.unreadable.length > 0) {
+    return incompleteLibraryRevisionSelection(
+      "unreadable-records",
+      listing.unreadable,
+    );
+  }
+
+  const current = listing.entries.find((entry) => entry.id === selected.id);
+  const alternative = current
+    ? undefined
+    : listing.entries.find((entry) => entry.name === selected.name);
+  return resolveLibraryRevisionSelection(selected, current, alternative);
 }
