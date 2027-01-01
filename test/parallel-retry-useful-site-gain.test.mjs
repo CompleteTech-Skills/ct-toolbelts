@@ -151,6 +151,13 @@ test("a failed continuation page does not count its earlier rows as recovery", a
     continued.skipped.map(({ source }) => source),
     ["slow"],
   );
+  assert.deepEqual(continued.found, [
+    {
+      source: "slow",
+      results: [listing("slow", "Fresh", "skills/fresh")],
+      more: false,
+    },
+  ]);
   assert.deepEqual(explainParallelRetryUsefulSiteGain(deadline, continued), {
     sources: [
       {
@@ -161,6 +168,14 @@ test("a failed continuation page does not count its earlier rows as recovery", a
     ],
     stillIncomplete: ["slow"],
   });
+  const successfulOverlap = snapshot([
+    found("slow", [listing("slow", "Fresh", "skills/fresh")]),
+  ]);
+  assert.equal(
+    explainParallelRetryUsefulSiteGain(deadline, [continued, successfulOverlap])
+      .sources[0].status,
+    "useful",
+  );
 });
 
 test("identical repo-less rows across overlapping retries count once", () => {
@@ -184,6 +199,40 @@ test("identical repo-less rows across overlapping retries count once", () => {
     snapshot([found("slow", [row])]),
     snapshot([found("slow", [sameEvidenceWithDifferentPropertyOrder])]),
   ]);
+  assert.deepEqual(report.sources[0], {
+    source: "slow",
+    originalReason: "timeout",
+    status: "useful",
+    newSkills: 1,
+    additionalSites: 0,
+  });
+});
+
+test("retry rows already found at the deadline do not count as new skills", () => {
+  const repeated = {
+    source: "slow",
+    name: "Fresh",
+    listingUrl: "https://slow/fresh",
+    scores: [{ label: "quality", value: 3 }],
+  };
+  const deadline = snapshot(
+    [found("slow", [repeated])],
+    [{ source: "slow", reason: "timeout", message: "page two timed out" }],
+  );
+  const report = explainParallelRetryUsefulSiteGain(
+    deadline,
+    snapshot([
+      found("slow", [
+        { ...repeated, scores: [{ value: 3, label: "quality" }] },
+        {
+          source: "slow",
+          name: "Another",
+          listingUrl: "https://slow/another",
+          scores: [],
+        },
+      ]),
+    ]),
+  );
   assert.deepEqual(report.sources[0], {
     source: "slow",
     originalReason: "timeout",
