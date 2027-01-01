@@ -148,15 +148,27 @@ function copy(entry: IndexEntry): IndexEntry {
 
 function mergeEntries(entries: readonly IndexEntry[]): IndexEntry {
   // Prefer saveable metadata when a site result shares an ID with a saved copy.
-  const ordered = [...entries].sort(
-    (a, b) => Number(a.mayBeSaved) - Number(b.mayBeSaved),
-  );
-  const merged = copy(ordered[0]!);
+  const ordered =
+    entries.length === 1
+      ? entries
+      : [...entries].sort(
+          (a, b) => Number(a.mayBeSaved) - Number(b.mayBeSaved),
+        );
+  const selected: Record<string, unknown> = { id: ordered[0]!.id };
   const sourceValues = new Set<string>();
   let isPrivate = false;
+  let mayBeSaved = false;
+  let sourcesOrigin = ordered[0]!.sources.origin;
   for (const entry of ordered) {
     isPrivate ||= entry.private;
-    for (const source of entry.sources.value) sourceValues.add(source);
+    mayBeSaved ||= entry.mayBeSaved;
+    sourcesOrigin = entry.sources.origin;
+    if (sourceValues.size < 20) {
+      for (const source of entry.sources.value) {
+        sourceValues.add(source);
+        if (sourceValues.size === 20) break;
+      }
+    }
     for (const key of Object.keys(entry) as (keyof IndexEntry)[]) {
       if (
         key === "id" ||
@@ -166,20 +178,18 @@ function mergeEntries(entries: readonly IndexEntry[]): IndexEntry {
       )
         continue;
       const value = entry[key];
-      if (value !== undefined)
-        (merged as unknown as Record<string, unknown>)[key] =
-          structuredClone(value);
+      if (value !== undefined) selected[key] = value;
     }
   }
-  merged.sources = {
+  selected.sources = {
     // The entry schema permits at most 20 source labels. Keep the first labels
     // in stable scope/entry order so every merged read remains valid.
-    value: [...sourceValues].slice(0, 20),
-    origin: ordered.at(-1)!.sources.origin,
+    value: [...sourceValues],
+    origin: sourcesOrigin,
   };
-  merged.private = isPrivate;
-  merged.mayBeSaved = ordered.some((entry) => entry.mayBeSaved);
-  return merged;
+  selected.private = isPrivate;
+  selected.mayBeSaved = mayBeSaved;
+  return copy(selected as IndexEntry);
 }
 
 export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
@@ -394,10 +404,7 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
       return entries.length === 0 ? undefined : mergeEntries(entries);
     },
     all,
-    shareable: () =>
-      all()
-        .filter((entry) => !entry.private)
-        .map(copy),
+    shareable: () => all().filter((entry) => !entry.private),
   };
 }
 
