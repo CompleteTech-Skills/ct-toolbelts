@@ -1,4 +1,8 @@
-import { calculateLoadScore, type LoadScoreInput } from "./load-score.ts";
+import {
+  calculateLoadScore,
+  type LoadItem,
+  type LoadScoreInput,
+} from "./load-score.ts";
 
 export type MinimumReleaseResult =
   | { status: "target-met"; count: 0; projectedScore: string }
@@ -7,6 +11,12 @@ export type MinimumReleaseResult =
   | { status: "unknown"; count: null; projectedScore: "unknown" };
 
 type DecimalFraction = { num: bigint; den: bigint };
+
+type EligibleCandidate = {
+  index: number;
+  tokens: number;
+  fraction: DecimalFraction;
+};
 
 // Interpret a finite non-negative number using its decimal string, including exponents.
 function decimalFraction(value: number): DecimalFraction {
@@ -17,6 +27,34 @@ function decimalFraction(value: number): DecimalFraction {
   return exponent >= 0
     ? { num: digits * 10n ** BigInt(exponent), den: 1n }
     : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function addDecimal(a: DecimalFraction, b: DecimalFraction): DecimalFraction {
+  // Decimal denominators are powers of ten, so the larger is a common denominator.
+  const den = a.den > b.den ? a.den : b.den;
+  return { num: a.num * (den / a.den) + b.num * (den / b.den), den };
+}
+
+function scaleDecimal(fraction: DecimalFraction, targetDen: bigint): bigint {
+  return fraction.num * (targetDen / fraction.den);
+}
+
+function itemIsPresent(item: LoadItem): boolean {
+  return (
+    item.inContext !== false &&
+    Boolean(item.loaded || item.resident || item.inContext) &&
+    !(item.kind === "tool" && item.definitionInContext === false)
+  );
+}
+
+function isEligibleForRelease(item: LoadItem): boolean {
+  return (
+    item.loaded &&
+    !item.resident &&
+    item.inContext === undefined &&
+    item.residentTokens === undefined &&
+    !(item.kind === "tool" && item.definitionInContext === false)
+  );
 }
 
 function isDisplayBelowBoundary(
@@ -56,38 +94,39 @@ export function calculateMinimumReleaseCount(
     };
   }
 
-  const seen = new Set<number>();
-  const eligible = eligibleItemIndexes
-    .filter((index) => {
-      if (
-        !Number.isInteger(index) ||
-        index < 0 ||
-        index >= input.items.length ||
-        seen.has(index)
-      ) {
-        return false;
-      }
-      seen.add(index);
-      const item = input.items[index];
-      return (
-        item.loaded &&
-        !item.resident &&
-        item.inContext === undefined &&
-        item.residentTokens === undefined &&
-        !(item.kind === "tool" && item.definitionInContext === false)
-      );
-    })
-    .sort((a, b) => input.items[b].tokens - input.items[a].tokens || a - b);
+  const itemCount = input.items.length;
+  const eligibleIndexSet = new Set<number>();
+  for (const index of eligibleItemIndexes) {
+    if (Number.isInteger(index) && index >= 0 && index < itemCount) {
+      eligibleIndexSet.add(index);
+    }
+  }
 
-  const scoreAtPrefix = (count: number): string => {
-    const removed = new Set(eligible.slice(0, count));
-    return calculateLoadScore({
-      ...input,
-      items: input.items.map((item, itemIndex) =>
-        removed.has(itemIndex) ? { ...item, loaded: false } : item,
-      ),
-    }).display;
-  };
+  const unlistedTokens = decimalFraction(input.residentTokens ?? 0);
+  let baseCount = BigInt(input.residentCount ?? 0);
+  let baseTokens = unlistedTokens;
+  let residentTokens = unlistedTokens;
+  const eligible: EligibleCandidate[] = [];
+
+  for (let index = 0; index < itemCount; index += 1) {
+    const item = input.items[index];
+    const tokenFraction = decimalFraction(item.tokens);
+    const present = itemIsPresent(item);
+    if (present) {
+      baseCount += 1n;
+      baseTokens = addDecimal(baseTokens, tokenFraction);
+    }
+    if (item.resident && (present || item.residentTokens !== undefined)) {
+      const measured =
+        item.residentTokens === undefined
+          ? tokenFraction
+          : decimalFraction(item.residentTokens);
+      residentTokens = addDecimal(residentTokens, measured);
+    }
+    if (eligibleIndexSet.has(index) && isEligibleForRelease(item)) {
+      eligible.push({ index, tokens: item.tokens, fraction: tokenFraction });
+    }
+  }
 
   if (eligible.length === 0) {
     return {
@@ -97,19 +136,62 @@ export function calculateMinimumReleaseCount(
     };
   }
 
+  eligible.sort((a, b) => b.tokens - a.tokens || a.index - b.index);
+
+  let commonDen = baseTokens.den;
+  for (const candidate of eligible) {
+    if (candidate.fraction.den > commonDen) commonDen = candidate.fraction.den;
+  }
+  const baseTokensScaled = scaleDecimal(baseTokens, commonDen);
+  const prefixScaled: bigint[] = new Array(eligible.length + 1);
+  prefixScaled[0] = 0n;
+  for (let i = 0; i < eligible.length; i += 1) {
+    prefixScaled[i + 1] =
+      prefixScaled[i] + scaleDecimal(eligible[i].fraction, commonDen);
+  }
+
+  const capacity =
+    input.freeContext !== undefined
+      ? addDecimal(decimalFraction(input.freeContext), residentTokens)
+      : decimalFraction(input.totalContext ?? 0);
+  const factor = decimalFraction(input.multiplier ?? 5);
+  const scale = factor.den * commonDen * capacity.num;
+  const den = 2n * scale;
+  const twoDen = 2n * den;
+  const tokenCoeff = 100n * factor.num * capacity.den;
+  const boundaryTarget = boundary.num * 10n;
+
+  const isPrefixBelowBoundary = (count: number): boolean => {
+    const remainingCount = baseCount - BigInt(count);
+    const remainingTokens = baseTokensScaled - prefixScaled[count];
+    const rawNum = remainingCount * scale + remainingTokens * tokenCoeff;
+    const tenths = (20n * rawNum + den) / twoDen;
+    return tenths * boundary.den < boundaryTarget;
+  };
+
+  const scoreAtPrefix = (count: number): string => {
+    const removed = new Set<number>();
+    for (let i = 0; i < count; i += 1) {
+      removed.add(eligible[i].index);
+    }
+    return calculateLoadScore({
+      ...input,
+      items: input.items.map((item, itemIndex) =>
+        removed.has(itemIndex) ? { ...item, loaded: false } : item,
+      ),
+    }).display;
+  };
+
   let low = 1;
   let high = eligible.length;
   let firstBelow: number | null = null;
-  let fullProjectedScore: string | null = null;
   while (low <= high) {
     const middle = Math.floor((low + high) / 2);
-    const projectedScore = scoreAtPrefix(middle);
-    if (isDisplayBelowBoundary(projectedScore, boundary)) {
+    if (isPrefixBelowBoundary(middle)) {
       firstBelow = middle;
       high = middle - 1;
     } else {
       low = middle + 1;
-      if (middle === eligible.length) fullProjectedScore = projectedScore;
     }
   }
 
@@ -117,7 +199,7 @@ export function calculateMinimumReleaseCount(
     return {
       status: "impossible",
       count: null,
-      projectedScore: fullProjectedScore ?? scoreAtPrefix(eligible.length),
+      projectedScore: scoreAtPrefix(eligible.length),
     };
   }
   return {
