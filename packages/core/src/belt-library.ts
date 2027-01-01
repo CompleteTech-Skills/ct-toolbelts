@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmod,
@@ -77,7 +78,11 @@ const defaultFs: LibraryFs = {
   link,
   mkdir,
   open,
-  readFile,
+  async readFile(path, encoding) {
+    const bytes = await readFile(path);
+    if (!isUtf8(bytes)) throw new UnreadableLibraryEntryError();
+    return bytes.toString(encoding);
+  },
   readdir,
   rename,
   rm,

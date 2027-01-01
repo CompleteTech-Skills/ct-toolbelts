@@ -22,11 +22,22 @@ function record(value: unknown, field: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function hasExactCategories(value: unknown): value is Category[] {
+  if (!Array.isArray(value) || value.length !== CATEGORIES.length) {
+    return false;
+  }
+  for (let index = 0; index < CATEGORIES.length; index++) {
+    if (!Object.hasOwn(value, index) || value[index] !== CATEGORIES[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function readPreviousItems(
-  value: unknown,
+  pair: Record<string, unknown>,
   key: ReviewerKey,
 ): Map<string, CategoryReviewItem> {
-  const pair = record(value, "previous worksheet");
   const reviewers = record(pair.reviewers, "previous worksheet.reviewers");
   const worksheet = record(
     reviewers[key],
@@ -36,13 +47,7 @@ function readPreviousItems(
   if (worksheet.reviewer !== expectedReviewer) {
     throw new TypeError(`previous ${key} has an invalid reviewer`);
   }
-  if (
-    !Array.isArray(worksheet.categories) ||
-    worksheet.categories.length !== CATEGORIES.length ||
-    worksheet.categories.some(
-      (category, index) => category !== CATEGORIES[index],
-    )
-  ) {
+  if (!hasExactCategories(worksheet.categories)) {
     throw new TypeError(`previous ${key} has invalid categories`);
   }
   if (!Array.isArray(worksheet.items)) {
@@ -137,8 +142,12 @@ export function resumeCategoryReviewWorksheet(
   listings: readonly unknown[],
   previous: CategoryReviewWorksheetPair,
 ): CategoryReviewResumeResult {
-  const prior1 = readPreviousItems(previous, "reviewer1");
-  const prior2 = readPreviousItems(previous, "reviewer2");
+  const pair = record(previous, "previous worksheet");
+  if (!hasExactCategories(pair.categories)) {
+    throw new TypeError("previous worksheet has invalid categories");
+  }
+  const prior1 = readPreviousItems(pair, "reviewer1");
+  const prior2 = readPreviousItems(pair, "reviewer2");
   const fresh = createCategoryReviewWorksheet(listings);
   const currentIds = new Set(
     fresh.reviewers.reviewer1.items.map((item) => item.id),

@@ -78,7 +78,7 @@ export async function* streamOfflineSkillFolderFiles(
     throw new Error("Batch size must be a positive safe integer");
   }
 
-  const { cacheRoot, readSnapshotOnMiss } = options;
+  const { cacheRoot, readSnapshotOnMiss, readCachedFile = readFile } = options;
   for (const [requestIndex, request] of options.requests.entries()) {
     const pinned = identityOf(request);
     const files = [...request.files];
@@ -89,6 +89,7 @@ export async function* streamOfflineSkillFolderFiles(
     const fileSet = cached ? new Set(cached.files) : undefined;
     for (let start = 0; start < files.length; start += batchSize) {
       const batch: OfflineFolderFileResult[] = [];
+      const batchReads = cached ? new Map<string, Uint8Array>() : undefined;
       const end = Math.min(start + batchSize, files.length);
       for (let fileIndex = start; fileIndex < end; fileIndex += 1) {
         const path = files[fileIndex]!;
@@ -110,7 +111,14 @@ export async function* streamOfflineSkillFolderFiles(
             status: "missing-file",
           });
         } else {
-          const bytes = await readFile(join(cached.path, ...path.split("/")));
+          let bytes = batchReads!.get(path);
+          if (!bytes) {
+            const raw = await readCachedFile(
+              join(cached.path, ...path.split("/")),
+            );
+            bytes = new Uint8Array(raw);
+            batchReads!.set(path, bytes);
+          }
           batch.push({
             requestIndex,
             fileIndex,
@@ -121,6 +129,7 @@ export async function* streamOfflineSkillFolderFiles(
           });
         }
       }
+      batchReads?.clear();
       for (const result of batch) yield result;
     }
   }

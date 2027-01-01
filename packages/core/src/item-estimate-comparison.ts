@@ -62,6 +62,7 @@ export function compareItemEstimates(
     throw new TypeError("Observations must be an array");
   }
 
+  const estimatesByContext = new Map<string, number>();
   const items: ItemEstimateComparison[] = [];
   let sampleCount = 0;
   let unknownCount = 0;
@@ -84,7 +85,11 @@ export function compareItemEstimates(
       throw new TypeError("Observation source must be a non-empty string");
     }
 
-    const estimatedTokens = estimateItemSize(context);
+    let estimatedTokens = estimatesByContext.get(context);
+    if (estimatedTokens === undefined) {
+      estimatedTokens = estimateItemSize(context);
+      estimatesByContext.set(context, estimatedTokens);
+    }
 
     if (measuredTokens === null || measuredTokens === undefined) {
       unknownCount += 1;
