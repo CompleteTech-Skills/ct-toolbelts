@@ -60,6 +60,26 @@ export async function compareOfflineSkillFileHistory(
     cacheRoot: options.cacheRoot,
     readSnapshotOnMiss: options.readSnapshotOnMiss,
   });
+  const comparisons = new Map<
+    string,
+    ReturnType<typeof compareCachedSkillFolderRevisions>
+  >();
+  const comparePair = (from: SkillFolderIdentity, to: SkillFolderIdentity) => {
+    const key = JSON.stringify([
+      [from.repository, from.folder, from.commit],
+      [to.repository, to.folder, to.commit],
+    ]);
+    let comparison = comparisons.get(key);
+    if (!comparison) {
+      comparison = compareCachedSkillFolderRevisions({
+        from,
+        to,
+        cacheRoot: options.cacheRoot,
+      });
+      comparisons.set(key, comparison);
+    }
+    return comparison;
+  };
   return Promise.all(
     options.paths.map(async (path, fileIndex) => {
       const observations = options.identities.map((identity, position) => {
@@ -105,11 +125,7 @@ export async function compareOfflineSkillFileHistory(
         }
         const before = previousRead;
         const byteChanged = !sameBytes(before.bytes!, after.bytes!);
-        const diff = await compareCachedSkillFolderRevisions({
-          from: before.identity,
-          to: after.identity,
-          cacheRoot: options.cacheRoot,
-        });
+        const diff = await comparePair(before.identity, after.identity);
         if (!diff.complete)
           throw new Error("Read observations must have complete cached pins");
         const executableOnly = diff.executableOnly.includes(path);
