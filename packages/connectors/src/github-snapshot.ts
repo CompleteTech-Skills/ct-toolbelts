@@ -1,7 +1,9 @@
 import { inflateSync } from "node:zlib";
 import {
+  cancelReader,
   commitRequest,
   packFromResponse,
+  raceAbort,
   readBoundedBody,
 } from "./git-protocol.ts";
 import type {
@@ -117,16 +119,27 @@ export function createGitHubSnapshotReader(options: {
       headers: Record<string, string>,
       body?: Uint8Array,
     ) => {
+      if (controller.signal.aborted)
+        fail("offline", "GitHub request timed out");
       let response: FetchResponseLike;
       try {
-        response = await options.fetch(url, {
-          method: body ? "POST" : "GET",
-          headers,
-          signal: controller.signal,
-          ...(body ? { body } : {}),
-        });
-      } catch {
-        fail("offline", "GitHub request failed");
+        response = await raceAbort(
+          options.fetch(url, {
+            method: body ? "POST" : "GET",
+            headers,
+            signal: controller.signal,
+            ...(body ? { body } : {}),
+          }),
+          controller.signal,
+        );
+      } catch (error) {
+        if (error instanceof GitHubSnapshotError) throw error;
+        fail(
+          "offline",
+          controller.signal.aborted
+            ? "GitHub request timed out"
+            : "GitHub request failed",
+        );
       }
       if (
         (response!.status >= 300 && response!.status < 400) ||
@@ -165,11 +178,13 @@ export function createGitHubSnapshotReader(options: {
       );
       let value: unknown;
       try {
-        value = await response.json();
+        value = await raceAbort(response.json(), controller.signal);
       } catch {
         return fail(
           controller.signal.aborted ? "offline" : "bad-response",
-          "Invalid GitHub tree response",
+          controller.signal.aborted
+            ? "GitHub request timed out"
+            : "Invalid GitHub tree response",
         );
       }
       if (!value || typeof value !== "object")
@@ -206,7 +221,11 @@ export function createGitHubSnapshotReader(options: {
         },
         commitRequest(commit),
       );
-      const rawResponse = await readBoundedBody(packResponse, 2 * 1024 * 1024);
+      const rawResponse = await readBoundedBody(
+        packResponse,
+        2 * 1024 * 1024,
+        controller.signal,
+      );
       const packBytes = packFromResponse(rawResponse);
       const responseBytes = Buffer.from(
         packBytes.buffer,
@@ -342,6 +361,8 @@ export function createGitHubSnapshotReader(options: {
       let downloaded = 0;
       const rawBase = `https://raw.githubusercontent.com/${encodeURIComponent(owner!)}/${encodeURIComponent(repository!)}/${encodeURIComponent(commitLower)}`;
       for (const item of files) {
+        if (controller.signal.aborted)
+          fail("offline", "GitHub request timed out");
         const cached = verifiedBlobs.get(item.sha);
         if (cached !== undefined) {
           if (cached.length !== item.size)
@@ -363,6 +384,8 @@ export function createGitHubSnapshotReader(options: {
         const response = await request(`${rawBase}/${encodedPath}`, {
           accept: "*/*",
         });
+        if (controller.signal.aborted)
+          fail("offline", "GitHub request timed out");
         if (!response.body)
           fail("bad-response", "GitHub blob has no readable body");
         const reader = response.body!.getReader();
@@ -370,7 +393,9 @@ export function createGitHubSnapshotReader(options: {
         let length = 0;
         try {
           while (true) {
-            const chunk = await reader.read();
+            if (controller.signal.aborted)
+              fail("offline", "GitHub request timed out");
+            const chunk = await raceAbort(reader.read(), controller.signal);
             if (chunk.done) break;
             if (!(chunk.value instanceof Uint8Array))
               fail("bad-response", "Invalid GitHub blob body");
@@ -382,7 +407,7 @@ export function createGitHubSnapshotReader(options: {
             chunks.push(chunk.value!);
           }
         } catch (error) {
-          await reader.cancel().catch(() => {});
+          await cancelReader(reader, controller.signal);
           throw error;
         }
         if (length !== item.size)
@@ -399,6 +424,8 @@ export function createGitHubSnapshotReader(options: {
           executable: item.mode === "100755",
         });
       }
+      if (controller.signal.aborted)
+        fail("offline", "GitHub request timed out");
       return {
         repository: repositoryName,
         folder,

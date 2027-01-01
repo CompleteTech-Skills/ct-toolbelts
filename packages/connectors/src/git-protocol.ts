@@ -161,10 +161,64 @@ export function packFromResponse(bytes: Uint8Array): Uint8Array {
   return Buffer.concat(packChunks);
 }
 
+export async function raceAbort<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    void promise.catch(() => {});
+    throw new GitHubSnapshotError("offline", "GitHub request timed out");
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () =>
+      reject(new GitHubSnapshotError("offline", "GitHub request timed out"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+export async function cancelReader(
+  reader: { cancel(): Promise<void> },
+  signal?: AbortSignal,
+): Promise<void> {
+  let cancelPromise: Promise<void>;
+  try {
+    cancelPromise = Promise.resolve(reader.cancel()).catch(() => {});
+  } catch {
+    return;
+  }
+  if (signal?.aborted) return;
+  if (!signal) {
+    await cancelPromise;
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    const done = () => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done, { once: true });
+    void cancelPromise.then(done);
+  });
+}
+
 export async function readBoundedBody(
   response: FetchResponseLike,
   limit: number,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
+  if (signal?.aborted)
+    throw new GitHubSnapshotError("offline", "GitHub request timed out");
   if (!response.body)
     throw new GitHubSnapshotError("bad-response", "Git transport has no body");
   const reader = response.body.getReader();
@@ -172,7 +226,9 @@ export async function readBoundedBody(
   let size = 0;
   try {
     while (true) {
-      const chunk = await reader.read();
+      if (signal?.aborted)
+        throw new GitHubSnapshotError("offline", "GitHub request timed out");
+      const chunk = await raceAbort(reader.read(), signal);
       if (chunk.done) break;
       if (!(chunk.value instanceof Uint8Array))
         throw new GitHubSnapshotError(
@@ -188,7 +244,7 @@ export async function readBoundedBody(
       chunks.push(chunk.value);
     }
   } catch (error) {
-    await reader.cancel().catch(() => {});
+    await cancelReader(reader, signal);
     throw error;
   }
   return Buffer.concat(chunks, size);
