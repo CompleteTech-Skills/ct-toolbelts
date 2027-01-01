@@ -26,22 +26,6 @@ export type RenameContinuitySegment = {
   readonly observations: readonly RenameContinuityObservation[];
 };
 
-function currentObservation(
-  state: SourceState,
-  id: string,
-): RenameContinuityObservation | null {
-  const active = state.list.sources.find((entry) => entry.id === id);
-  const waiting = state.waiting.find((entry) => entry.id === id);
-  if (active === undefined && waiting === undefined) return null;
-  return {
-    revision: state.list.revision,
-    effectiveName: active?.name ?? null,
-    waitingName: waiting?.name ?? null,
-    effectiveAddress: active?.baseUrl ?? null,
-    proposedAddress: waiting?.baseUrl ?? null,
-  };
-}
-
 function sameObservation(
   left: RenameContinuityObservation,
   right: RenameContinuityObservation,
@@ -59,22 +43,47 @@ export function buildSourceReviewRenameContinuity(
   input: SourceReviewRenameContinuityInput,
 ): readonly RenameContinuitySegment[] {
   const segments: RenameContinuitySegment[] = [];
-  const open = new Map<string, RenameContinuitySegment>();
+  type OpenSegment = {
+    sourceId: string;
+    firstRevision: number;
+    lastRevision: number;
+    observations: RenameContinuityObservation[];
+  };
+  const open = new Map<string, OpenSegment>();
+
+  const finish = (segment: OpenSegment): void => {
+    segments.push({
+      sourceId: segment.sourceId,
+      firstRevision: segment.firstRevision,
+      lastRevision: segment.lastRevision,
+      observations: [...segment.observations],
+    });
+  };
 
   for (const state of input.states) {
-    const ids = new Set([
-      ...state.list.sources.map((entry) => entry.id),
-      ...state.waiting.map((entry) => entry.id),
-    ]);
+    const effectiveById = new Map(
+      state.list.sources.map((entry) => [entry.id, entry] as const),
+    );
+    const waitingById = new Map(
+      state.waiting.map((entry) => [entry.id, entry] as const),
+    );
+    const ids = new Set([...effectiveById.keys(), ...waitingById.keys()]);
     for (const [id, segment] of open) {
       if (ids.has(id)) continue;
       open.delete(id);
-      segments.push(segment);
+      finish(segment);
     }
 
     for (const id of ids) {
-      const observation = currentObservation(state, id);
-      if (observation === null) continue;
+      const active = effectiveById.get(id);
+      const waiting = waitingById.get(id);
+      const observation: RenameContinuityObservation = {
+        revision: state.list.revision,
+        effectiveName: active?.name ?? null,
+        waitingName: waiting?.name ?? null,
+        effectiveAddress: active?.baseUrl ?? null,
+        proposedAddress: waiting?.baseUrl ?? null,
+      };
       const previous = open.get(id);
       if (previous === undefined) {
         open.set(id, {
@@ -88,18 +97,15 @@ export function buildSourceReviewRenameContinuity(
       const last = previous.observations.at(-1);
       if (last !== undefined && sameObservation(last, observation)) {
         // Identical fallback copies add no name-history evidence.
-        open.set(id, { ...previous, lastRevision: observation.revision });
+        previous.lastRevision = observation.revision;
         continue;
       }
-      open.set(id, {
-        ...previous,
-        lastRevision: observation.revision,
-        observations: [...previous.observations, observation],
-      });
+      previous.lastRevision = observation.revision;
+      previous.observations.push(observation);
     }
   }
 
-  segments.push(...open.values());
+  for (const segment of open.values()) finish(segment);
   return segments.sort(
     (left, right) =>
       left.firstRevision - right.firstRevision ||
