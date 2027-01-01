@@ -14,6 +14,7 @@ export type {
 
 export type OutsideItemsReportTracker = {
   readonly lastSupported: OtherItemsReport | null;
+  readonly lastSupportedSummary: OtherItemsSummary | null;
   readonly missingReports: number;
 };
 
@@ -68,16 +69,18 @@ function totalChanges(
 }
 
 export function createOutsideItemsReportTracker(): OutsideItemsReportTracker {
-  return { lastSupported: null, missingReports: 0 };
+  return {
+    lastSupported: null,
+    lastSupportedSummary: null,
+    missingReports: 0,
+  };
 }
 
 export function observeOutsideItemsReport(
   tracker: OutsideItemsReportTracker,
   report: OtherItemsReport,
 ): OutsideItemsReportGapResult {
-  const previousSummary = tracker.lastSupported?.supported
-    ? summarizeOtherItems(tracker.lastSupported.items)
-    : null;
+  const previousSummary = tracker.lastSupportedSummary;
   const currentSummary = report.supported
     ? summarizeOtherItems(report.items)
     : null;
@@ -119,6 +122,10 @@ export function observeOutsideItemsReport(
   }
 
   const base = otherItemsSection(report);
+  const baseChildren = [...base.children];
+  if (!report.supported) {
+    baseChildren[1] = el("p", {}, `Reporting is unavailable: ${report.reason}`);
+  }
   const historical =
     !report.supported && previousSummary !== null
       ? el(
@@ -130,13 +137,25 @@ export function observeOutsideItemsReport(
   const section = el(
     "section",
     base.attrs,
-    base.children[0],
+    baseChildren[0],
     el("p", {}, message),
     ...(historical === null ? [] : [historical]),
-    ...base.children.slice(1),
+    ...baseChildren.slice(1),
   );
+  const snapshot = report.supported
+    ? Object.freeze({
+        supported: true as const,
+        items: Object.freeze(
+          report.items.map((item) => Object.freeze({ ...item })),
+        ),
+      })
+    : tracker.lastSupported;
+  const snapshotSummary = report.supported
+    ? Object.freeze({ ...currentSummary! })
+    : tracker.lastSupportedSummary;
   const nextTracker: OutsideItemsReportTracker = {
-    lastSupported: report.supported ? report : tracker.lastSupported,
+    lastSupported: snapshot,
+    lastSupportedSummary: snapshotSummary,
     missingReports,
   };
   return {

@@ -26,6 +26,14 @@ test("keeps the last supported estimate historical through a reporting gap", () 
   assert.match(gap.message, /reporting unavailable/i);
   assert.match(gap.message, /Last supported report before the gap: 2 items/);
   assert.match(gap.message, /current inventory is unknown/i);
+  assert.match(
+    renderNodes([gap.section]),
+    /Reporting is unavailable: agent temporarily unavailable/,
+  );
+  assert.doesNotMatch(
+    renderNodes([gap.section]),
+    /This agent does not report them/,
+  );
   assert.equal(gap.tracker.lastSupported, first.tracker.lastSupported);
   assert.equal(gap.tracker.missingReports, 1);
 
@@ -38,6 +46,40 @@ test("keeps the last supported estimate historical through a reporting gap", () 
     item("tool", "shared", 30),
     item("skill", "shared", null),
   ]);
+});
+
+test("snapshots a supported estimate before the caller mutates its report", () => {
+  const items = [item("tool", "outside", 10)];
+  const observed = observeOutsideItemsReport(
+    createOutsideItemsReportTracker(),
+    report(items),
+  );
+  items[0].tokens = 90;
+  items.push(item("skill", "added later", 5));
+
+  const gap = observeOutsideItemsReport(observed.tracker, {
+    supported: false,
+    reason: "timeout",
+  });
+  assert.deepEqual(gap.state.previousSummary, {
+    count: 1,
+    knownTokens: 10,
+    unknownSizes: 0,
+  });
+  assert.deepEqual(gap.tracker.lastSupported.items, [
+    item("tool", "outside", 10),
+  ]);
+
+  const returned = observeOutsideItemsReport(
+    gap.tracker,
+    report([item("tool", "outside", 12)]),
+  );
+  assert.deepEqual(returned.state.previousSummary, {
+    count: 1,
+    knownTokens: 10,
+    unknownSizes: 0,
+  });
+  assert.match(returned.message, /\+2 estimated known tokens/);
 });
 
 test("compares only supported observations across a gap, preserving partial-size totals", () => {
