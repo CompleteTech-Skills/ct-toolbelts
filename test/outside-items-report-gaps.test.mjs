@@ -69,6 +69,11 @@ test("snapshots a supported estimate before the caller mutates its report", () =
   assert.deepEqual(gap.tracker.lastSupported.items, [
     item("tool", "outside", 10),
   ]);
+  assert.ok(Object.isFrozen(gap.tracker.lastSupported.items));
+  assert.ok(Object.isFrozen(gap.tracker.lastSupported.items[0]));
+  assert.throws(() => {
+    gap.tracker.lastSupported.items[0].tokens = 77;
+  }, TypeError);
 
   const returned = observeOutsideItemsReport(
     gap.tracker,
