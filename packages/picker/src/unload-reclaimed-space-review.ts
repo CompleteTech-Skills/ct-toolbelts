@@ -1,3 +1,4 @@
+import type { ContextItem } from "../../core/src/available-context.ts";
 import {
   sortBySize,
   type LoadedRow,
@@ -5,28 +6,80 @@ import {
 } from "./loaded-items.ts";
 import { el, type PickerView } from "./picker-view.ts";
 
+type ReviewSnapshot = LoadedSnapshot & {
+  /** Supply state.context.items from the same read as buildLoadedSnapshot(state). */
+  readonly contextItems: readonly ContextItem[];
+};
+
 export type UnloadReclaimedSpaceInput = {
-  readonly before: LoadedSnapshot;
-  readonly refreshed: LoadedSnapshot | undefined;
+  readonly before: ReviewSnapshot;
+  readonly refreshed: ReviewSnapshot | undefined;
   readonly requestedId: string;
   readonly unloadAccepted: boolean;
 };
 
-function indexSnapshot(snapshot: LoadedSnapshot) {
-  const rows = sortBySize([...snapshot.loaded, ...snapshot.staying]);
+// As in load-score, interpret each input as a decimal. Keep the totals exact
+// through subtraction, since even correctly rounded totals can hide a change.
+type Decimal = { units: bigint; exponent: number };
+
+function decimal(tokens: number): Decimal {
+  const [mantissa, exponent = "0"] = tokens.toString().split("e");
+  const [whole, fraction = ""] = mantissa.split(".");
+  return {
+    units: BigInt(whole + fraction),
+    exponent: Number(exponent) - fraction.length,
+  };
+}
+
+function add(a: Decimal, b: Decimal): Decimal {
+  const exponent = Math.min(a.exponent, b.exponent);
+  const units =
+    a.units * 10n ** BigInt(a.exponent - exponent) +
+    b.units * 10n ** BigInt(b.exponent - exponent);
+  return { units, exponent };
+}
+
+function subtract(a: Decimal, b: Decimal): Decimal {
+  return add(a, { units: -b.units, exponent: b.exponent });
+}
+
+function asNumber({ units, exponent }: Decimal): number {
+  return Number(`${units}e${exponent}`);
+}
+
+function indexSnapshot(snapshot: ReviewSnapshot) {
+  // A loaded item can have a displayed size and an unload control even when
+  // its text is absent. Only the review rows use the current context counts.
+  const counts = new Map<string, number>();
+  for (const item of snapshot.contextItems) {
+    if (counts.has(item.id))
+      throw new RangeError(`Repeated item id: ${item.id}`);
+    counts.set(
+      item.id,
+      item.kind === "tool" && item.definitionInContext === false
+        ? 0
+        : item.tokens,
+    );
+  }
+  const rows = sortBySize(
+    [...snapshot.loaded, ...snapshot.staying].map((row) => ({
+      ...row,
+      tokens: counts.get(row.id) ?? 0,
+    })),
+  );
   const byId = new Map<string, LoadedRow>();
-  let total = 0;
+  let total = decimal(0);
   for (const row of rows) {
     if (byId.has(row.id)) throw new RangeError(`Repeated item id: ${row.id}`);
     byId.set(row.id, row);
-    total += row.tokens;
+    total = add(total, decimal(row.tokens));
   }
   return { rows, byId, total };
 }
 
 /**
  * Compare the two reads of one confirmed unload. Changes are refreshed minus
- * previous item sizes. Moving to staying alone doesn't reclaim any space.
+ * previous context counts. Moving to staying alone doesn't reclaim any space.
  */
 export function reviewUnloadReclaimedSpace({
   before,
@@ -34,17 +87,26 @@ export function reviewUnloadReclaimedSpace({
   requestedId,
   unloadAccepted,
 }: UnloadReclaimedSpaceInput) {
-  if (unloadAccepted !== true || !refreshed) return null;
-  const target = before.loaded.find((row) => row.id === requestedId);
-  if (!target) return null;
+  if (
+    unloadAccepted !== true ||
+    !before.contextItems ||
+    !refreshed?.contextItems
+  )
+    return null;
 
   const previous = indexSnapshot(before);
+  const target = previous.byId.get(requestedId);
+  if (!target || !before.loaded.some((row) => row.id === requestedId))
+    return null;
   const current = indexSnapshot(refreshed);
   const stayingIds = new Set(refreshed.staying.map((row) => row.id));
   const disappeared = previous.rows.filter((row) => !current.byId.has(row.id));
   const remaining = current.byId.get(requestedId);
-  const requestedChange = (remaining?.tokens ?? 0) - target.tokens;
-  const netChange = current.total - previous.total;
+  const requestedChange = subtract(
+    decimal(remaining?.tokens ?? 0),
+    decimal(target.tokens),
+  );
+  const netChange = subtract(current.total, previous.total);
 
   // List arrivals and resizes at their refreshed sizes, even if they cancel out.
   const otherSizeChanges = [];
@@ -59,18 +121,18 @@ export function reviewUnloadReclaimedSpace({
   return {
     beforeScore: before.warning.score,
     refreshedScore: refreshed.warning.score,
-    beforeTokens: previous.total,
-    refreshedTokens: current.total,
-    netChange,
-    netReclaimedTokens: Math.max(0, -netChange),
-    requested: remaining ?? { ...target },
+    beforeTokens: asNumber(previous.total),
+    refreshedTokens: asNumber(current.total),
+    netChange: asNumber(netChange),
+    netReclaimedTokens: netChange.units < 0n ? -asNumber(netChange) : 0,
+    requested: remaining ?? target,
     requestedStatus: !remaining
       ? "disappeared"
       : stayingIds.has(requestedId)
         ? "still in context"
         : "still loaded",
-    requestedChange,
-    otherChange: netChange - requestedChange,
+    requestedChange: asNumber(requestedChange),
+    otherChange: asNumber(subtract(netChange, requestedChange)),
     staying: current.rows.filter((row) => stayingIds.has(row.id)),
     disappeared,
     otherSizeChanges,
@@ -99,7 +161,7 @@ function summarize(review: Review): string {
   if (requestedStatus === "disappeared") {
     summary.push(`${selected} disappeared. It accounted for ${size}.`);
   } else {
-    summary.push(`${selected} is ${requestedStatus} at ${size}.`);
+    summary.push(`${selected} is ${requestedStatus} and accounts for ${size}.`);
     if (requestedChange !== 0)
       summary.push(`It ${changeText(requestedChange)}.`);
   }
@@ -107,7 +169,7 @@ function summarize(review: Review): string {
     summary.push(`The total for other items ${changeText(otherChange)}.`);
   }
   if (review.netChange > 0) {
-    summary.push(`Total item size ${changeText(review.netChange)}.`);
+    summary.push(`Context use by these items ${changeText(review.netChange)}.`);
   }
   summary.push(
     review.netReclaimedTokens > 0
@@ -122,6 +184,16 @@ function summarize(review: Review): string {
   return summary.join(" ");
 }
 
+function describeTotals(review: Review): string {
+  const { beforeTokens, refreshedTokens, netChange } = review;
+  const subject = "Context use by loaded and retained items";
+  if (netChange === 0)
+    return `${subject} stayed at ${estimate(refreshedTokens)}.`;
+  if (beforeTokens === refreshedTokens)
+    return `${subject} changed, but both estimates round to ${refreshedTokens} tokens.`;
+  return `${subject} went from about ${beforeTokens} to ${estimate(refreshedTokens)}.`;
+}
+
 /** Append a read-only review to the result of the original unload action. */
 export function withUnloadReclaimedSpaceReview(
   view: PickerView,
@@ -132,13 +204,7 @@ export function withUnloadReclaimedSpaceReview(
   const children = [
     el("h2", {}, "Space after unload"),
     el("p", {}, text),
-    el(
-      "p",
-      {},
-      review.netChange === 0
-        ? `Loaded and retained items stayed at ${estimate(review.refreshedTokens)} in total.`
-        : `Loaded and retained items went from about ${review.beforeTokens} to ${estimate(review.refreshedTokens)}.`,
-    ),
+    el("p", {}, describeTotals(review)),
   ];
   function addList(heading: string, lines: string[]) {
     if (lines.length === 0) return;
@@ -158,7 +224,9 @@ export function withUnloadReclaimedSpaceReview(
     review.otherSizeChanges.map(({ row, previousTokens }) => {
       if (previousTokens === null)
         return `${label(row)} arrived at ${estimate(row.tokens)}.`;
-      const delta = row.tokens - previousTokens;
+      const delta = asNumber(
+        subtract(decimal(row.tokens), decimal(previousTokens)),
+      );
       return `${label(row)} changed from about ${previousTokens} to ${estimate(row.tokens)} (${delta > 0 ? "+" : ""}${delta}).`;
     }),
   );

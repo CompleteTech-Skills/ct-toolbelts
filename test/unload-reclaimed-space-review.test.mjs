@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { calculateLoadScore } from "../packages/core/src/load-score.ts";
 import {
+  applyUsageContext,
+  startUsageContext,
+  usageItemId,
+} from "../packages/core/src/usage-context-bridge.ts";
+import {
   handleUnload,
+  loadedItemsView,
   REFRESH_LOADED_ITEMS_ACTION,
 } from "../packages/picker/src/loaded-items.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
@@ -14,6 +20,7 @@ import {
   reviewUnloadReclaimedSpace,
   withUnloadReclaimedSpaceReview,
 } from "../packages/picker/src/unload-reclaimed-space-review.ts";
+import { buildLoadedSnapshot } from "../packages/picker/src/usage-unload-snapshot.ts";
 
 const row = (id, name, tokens, kind = "skill") => ({ id, name, tokens, kind });
 const guide = row("guide", "Guide", 2000);
@@ -30,6 +37,7 @@ function snapshot(loaded, staying = [], totalContext = 10000) {
   return {
     loaded,
     staying,
+    contextItems: [...loaded, ...staying],
     warning: describeScore(score, {
       personPresent: true,
       estimate: true,
@@ -38,6 +46,23 @@ function snapshot(loaded, staying = [], totalContext = 10000) {
     }),
   };
 }
+
+function usageSnapshot(state) {
+  return { ...buildLoadedSnapshot(state), contextItems: state.context.items };
+}
+
+const session = startUsageContext({
+  report: { totalWindow: 10_000, freeSpace: null },
+  userSetting: null,
+});
+const tool = {
+  kind: "tool",
+  serverId: "s",
+  name: "lookup",
+  loaded: true,
+  resident: false,
+  tokens: 500,
+};
 
 // Capture only the two reads made by the existing picker action.
 async function unload(before, refreshed, requestedId, ok = true) {
@@ -69,6 +94,206 @@ async function unload(before, refreshed, requestedId, ok = true) {
   assert.deepEqual(calls, ["read", requestedId, "read"]);
   return { view, reviewed, review };
 }
+
+test("a 500-token tool can be unloaded but only a shown definition frees context", async () => {
+  for (const definitionInContext of [false, true]) {
+    const item = { ...tool, definitionInContext };
+    const loaded = applyUsageContext(session, {
+      basis: "reported",
+      items: [item],
+    });
+    const unloaded = applyUsageContext(loaded, {
+      basis: "reported",
+      items: [{ ...item, loaded: false }],
+    });
+    const before = usageSnapshot(loaded);
+    assert.equal(before.loaded[0].tokens, 500);
+    assert.match(renderNodes(loadedItemsView(before).body), /Unload s\/lookup/);
+    const { review, reviewed } = await unload(
+      before,
+      usageSnapshot(unloaded),
+      usageItemId(item),
+    );
+
+    const counted = definitionInContext ? 500 : 0;
+    assert.equal(calculateLoadScore(loaded.scoreInput).tokensUsed, counted);
+    assert.equal(calculateLoadScore(unloaded.scoreInput).tokensUsed, 0);
+    assert.equal(review.beforeTokens, counted);
+    assert.equal(review.refreshedTokens, 0);
+    assert.equal(review.requested.tokens, counted);
+    assert.equal(review.requestedChange, definitionInContext ? -500 : 0);
+    assert.equal(review.netReclaimedTokens, counted);
+    assert.equal(review.otherChange, 0);
+    assert.match(
+      reviewed.announcement,
+      definitionInContext
+        ? /about 500 tokens .* were reclaimed/
+        : /accounted for about 0 tokens .*No net space reclaimed/,
+    );
+    assert.equal(before.loaded[0].tokens, 500);
+  }
+});
+
+test("a definition entering context during another unload offsets the released tokens", async () => {
+  const skill = {
+    kind: "skill",
+    name: "notes",
+    tokens: 500,
+    loaded: true,
+    resident: false,
+  };
+  const resident = {
+    ...skill,
+    name: "prior",
+    loaded: false,
+    resident: true,
+    tokens: 80,
+  };
+  const loaded = applyUsageContext(session, {
+    basis: "reported",
+    items: [skill, resident, { ...tool, definitionInContext: false }],
+  });
+  const refreshed = applyUsageContext(loaded, {
+    basis: "reported",
+    items: [
+      { ...skill, loaded: false },
+      { ...tool, definitionInContext: true },
+    ],
+  });
+  const { review, reviewed } = await unload(
+    usageSnapshot(loaded),
+    usageSnapshot(refreshed),
+    usageItemId(skill),
+  );
+
+  assert.equal(review.beforeTokens, 580);
+  assert.equal(review.refreshedTokens, 580);
+  assert.equal(review.requestedChange, -500);
+  assert.equal(review.otherChange, 500);
+  assert.equal(review.netReclaimedTokens, 0);
+  assert.match(reviewed.announcement, /No net space reclaimed/);
+  assert.match(
+    renderNodes(reviewed.body.slice(-1)),
+    /s\/lookup .*changed from about 0 to about 500 tokens .*\+500/,
+  );
+});
+
+test("a tool can stay loaded while its definition leaves context", async () => {
+  const loaded = applyUsageContext(session, {
+    basis: "reported",
+    items: [tool],
+  });
+  const refreshed = applyUsageContext(loaded, {
+    basis: "reported",
+    items: [{ ...tool, definitionInContext: false }],
+  });
+  const { review, reviewed } = await unload(
+    usageSnapshot(loaded),
+    usageSnapshot(refreshed),
+    usageItemId(tool),
+  );
+  assert.equal(review.requestedStatus, "still loaded");
+  assert.equal(review.refreshedTokens, 0);
+  assert.equal(review.requestedChange, -500);
+  assert.equal(review.netReclaimedTokens, 500);
+  assert.match(
+    renderNodes(reviewed.body),
+    /about 500 tokens .*Unload s\/lookup/,
+  );
+});
+
+test("a display snapshot alone on either read cannot establish savings", async () => {
+  const loaded = applyUsageContext(session, {
+    basis: "reported",
+    items: [tool],
+  });
+  for (const [before, refreshed] of [
+    [buildLoadedSnapshot(loaded), usageSnapshot(session)],
+    [usageSnapshot(loaded), buildLoadedSnapshot(session)],
+  ]) {
+    const { review, view, reviewed } = await unload(
+      before,
+      refreshed,
+      usageItemId(tool),
+    );
+    assert.equal(review, null);
+    assert.strictEqual(reviewed, view);
+  }
+});
+
+test("fractional growth can exactly offset a disappearance", async () => {
+  for (const [freed, prior, current] of [
+    [100.4, 200.3, 300.7],
+    [0.1, 0.2, 0.3],
+  ]) {
+    const { review, reviewed } = await unload(
+      snapshot([
+        { ...guide, tokens: freed },
+        { ...lookup, tokens: prior },
+      ]),
+      snapshot([{ ...lookup, tokens: current }]),
+      guide.id,
+    );
+    assert.equal(review.beforeTokens, current);
+    assert.equal(review.refreshedTokens, current);
+    assert.equal(review.requestedChange, -freed);
+    assert.equal(review.otherChange, freed);
+    assert.equal(review.netChange, 0);
+    assert.equal(review.netReclaimedTokens, 0);
+    assert.match(reviewed.announcement, /No net space reclaimed/);
+    const section = renderNodes(reviewed.body.slice(-1));
+    assert.ok(section.includes(`stayed at about ${current} tokens`));
+    assert.ok(section.includes(`(+${freed})`));
+  }
+});
+
+test("an unchanged fractional item contributes no change when another disappears", async () => {
+  const unchanged = { ...lookup, tokens: 200.3 };
+  const { review, reviewed } = await unload(
+    snapshot([{ ...guide, tokens: 100.4 }, unchanged]),
+    snapshot([unchanged]),
+    guide.id,
+  );
+  assert.equal(review.otherChange, 0);
+  assert.deepEqual(review.otherSizeChanges, []);
+  assert.equal(review.netReclaimedTokens, 100.4);
+  assert.doesNotMatch(reviewed.announcement, /other items|shrank|grew/);
+});
+
+test("fractional resizes of retained items keep both signed changes exact", async () => {
+  const { review, reviewed } = await unload(
+    snapshot([{ ...guide, tokens: 0.3 }], [{ ...lookup, tokens: 0.8 }]),
+    snapshot(
+      [],
+      [
+        { ...guide, tokens: 0.2 },
+        { ...lookup, tokens: 0.7 },
+      ],
+    ),
+    guide.id,
+  );
+  assert.equal(review.requestedChange, -0.1);
+  assert.equal(review.otherChange, -0.1);
+  assert.equal(review.netReclaimedTokens, 0.2);
+  assert.match(renderNodes(reviewed.body.slice(-1)), /Lookup .*\(-0\.1\)/);
+});
+
+test("small real savings survive rounding of a much larger total", async () => {
+  const { review, reviewed } = await unload(
+    snapshot([
+      { ...guide, tokens: 1e-7 },
+      { ...lookup, tokens: 1e12 },
+    ]),
+    snapshot([{ ...lookup, tokens: 1e12 }]),
+    guide.id,
+  );
+  assert.equal(review.netReclaimedTokens, 1e-7);
+  assert.equal(review.otherChange, 0);
+  assert.match(
+    renderNodes(reviewed.body.slice(-1)),
+    /both estimates round to 1000000000000 tokens/i,
+  );
+});
 
 test("a large skill that stays in context reclaims nothing", async () => {
   const before = snapshot([lookup, guide]);
@@ -247,13 +472,18 @@ test("a stale request or an ambiguous refreshed ID cannot establish a saving", (
     unloadAccepted: true,
   };
   assert.equal(reviewUnloadReclaimedSpace(input), null);
-  assert.throws(
-    () =>
-      reviewUnloadReclaimedSpace({
-        ...input,
-        requestedId: lookup.id,
-        refreshed: snapshot([guide], [guide]),
-      }),
-    /Repeated item id/,
-  );
+  for (const refreshed of [
+    { ...snapshot([guide], [guide]), contextItems: [guide] },
+    { ...snapshot([guide]), contextItems: [guide, guide] },
+  ]) {
+    assert.throws(
+      () =>
+        reviewUnloadReclaimedSpace({
+          ...input,
+          requestedId: lookup.id,
+          refreshed,
+        }),
+      /Repeated item id/,
+    );
+  }
 });
