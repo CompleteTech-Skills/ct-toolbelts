@@ -229,6 +229,34 @@ export function openBeltLibrary(o: {
     await fs.chmod(root, 0o700);
   }
 
+  async function readListedFiles(
+    names: string[],
+  ): Promise<{ name: string; id: string; content?: string }[]> {
+    const files: { name: string; id: string; content?: string }[] = names
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => ({ name, id: name.slice(0, -5) }));
+    let nextIndex = 0;
+    async function worker() {
+      while (nextIndex < files.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        const file = files[index];
+        if (!file || !validId.test(file.id)) continue;
+        try {
+          const path = filePath(file.id);
+          const info = await fs.lstat(path);
+          if (!info.isFile() || info.isSymbolicLink()) continue;
+          file.content = await fs.readFile(path, "utf8");
+        } catch {
+          // Each broken entry is reported by the listing API that consumes it.
+        }
+      }
+    }
+    const workerCount = Math.min(LIST_READ_CONCURRENCY, files.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    return files;
+  }
+
   async function writeEntry(
     id: string,
     origin: BeltOrigin,
@@ -348,40 +376,17 @@ export function openBeltLibrary(o: {
         return { entries: [], unreadable: [] };
       throw error;
     }
-    const jsonNames = names.filter((name) => name.endsWith(".json"));
+    const files = await readListedFiles(names);
     const entries: LibraryEntry[] = [];
     const unreadable: string[] = [];
-    const readable = new Array<boolean>(jsonNames.length).fill(false);
-    let nextIndex = 0;
-    const workerCount = Math.min(LIST_READ_CONCURRENCY, jsonNames.length);
-    async function worker() {
-      while (nextIndex < jsonNames.length) {
-        const index = nextIndex;
-        nextIndex += 1;
-        const name = jsonNames[index];
-        if (name === undefined) break;
-        const id = name.slice(0, -5);
-        try {
-          if (!validId.test(id)) continue;
-          const info = await fs.lstat(filePath(id));
-          readable[index] = info.isFile() && !info.isSymbolicLink();
-        } catch {
-          readable[index] = false;
-        }
-      }
-    }
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
-    for (let index = 0; index < jsonNames.length; index += 1) {
-      const name = jsonNames[index];
-      if (name === undefined) continue;
-      const id = name.slice(0, -5);
-      if (!readable[index]) {
+    for (const { name, id, content } of files) {
+      if (!validId.test(id) || content === undefined) {
         unreadable.push(name);
         continue;
       }
       let entry: LibraryEntry | undefined;
       try {
-        entry = parseEntry(id, await fs.readFile(filePath(id), "utf8"));
+        entry = parseEntry(id, content);
       } catch {
         entry = undefined;
       }
@@ -415,22 +420,19 @@ export function openBeltLibrary(o: {
     const entries: DetailedLibraryListing["entries"] = [];
     const unreadable: DetailedLibraryListing["unreadable"] = [];
     const rejected: DetailedLibraryListing["rejected"] = [];
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue;
-      const id = name.slice(0, -5);
+    const files = await readListedFiles(names);
+    for (const { name, id, content } of files) {
       if (!validId.test(id)) {
+        unreadable.push({ file: name });
+        continue;
+      }
+      if (content === undefined) {
         unreadable.push({ file: name });
         continue;
       }
       let record: Record<string, unknown>;
       try {
-        const path = filePath(id);
-        const info = await fs.lstat(path);
-        if (!info.isFile() || info.isSymbolicLink()) {
-          unreadable.push({ file: name });
-          continue;
-        }
-        const raw: unknown = JSON.parse(await fs.readFile(path, "utf8"));
+        const raw: unknown = JSON.parse(content);
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
           unreadable.push({ file: name });
           continue;

@@ -61,13 +61,18 @@ function makeClock(isoTimes) {
 }
 
 function createListPauseFs(orderedFileNames) {
+  const allReadsStarted = deferred();
+  const firstReadDone = deferred();
   const pausedAfterFirst = deferred();
   const resume = deferred();
   let reads = 0;
   const readOrder = [];
+  const started = new Set();
 
   return {
-    pausedAfterFirst: pausedAfterFirst.promise,
+    allReadsStarted: allReadsStarted.promise,
+    releaseFirst: () => pausedAfterFirst.resolve(),
+    firstReadDone: firstReadDone.promise,
     resume: () => resume.resolve(),
     readOrder,
     fs: {
@@ -81,13 +86,20 @@ function createListPauseFs(orderedFileNames) {
         return [...orderedFileNames];
       },
       async readFile(path, encoding) {
-        const content = await readFile(path, encoding);
-        reads += 1;
-        readOrder.push(basename(path));
-        if (reads === 1) {
-          pausedAfterFirst.resolve();
+        const name = basename(path);
+        started.add(name);
+        if (started.size === orderedFileNames.length) {
+          allReadsStarted.resolve();
+        }
+        if (name === orderedFileNames[0]) {
+          await pausedAfterFirst.promise;
+        } else {
           await resume.promise;
         }
+        const content = await readFile(path, encoding);
+        reads += 1;
+        readOrder.push(name);
+        if (reads === 1) firstReadDone.resolve();
         return content;
       },
     },
@@ -212,7 +224,9 @@ test("list paused after one record returns coherent per-entry tuples across conc
       });
 
       const listPromise = pausedReader.list();
-      await pause.pausedAfterFirst;
+      await pause.allReadsStarted;
+      pause.releaseFirst();
+      await pause.firstReadDone;
 
       // Second handle replaces both the saved belt and the same-named import while list() is paused.
       const nextSaved = await writer.put(savedV2, "saved", { replace: true });
@@ -227,7 +241,7 @@ test("list paused after one record returns coherent per-entry tuples across conc
       pause.resume();
       const raced = await listPromise;
 
-      assert.deepEqual(pause.readOrder, orderedFiles);
+      assert.deepEqual(new Set(pause.readOrder), new Set(orderedFiles));
       assert.deepEqual(raced.unreadable, []);
       assert.equal(raced.entries.length, 2);
 
@@ -418,7 +432,9 @@ test("list paused after an unrelated record observes updated saved and same-name
   });
 
   const listPromise = pausedReader.list();
-  await pause.pausedAfterFirst;
+  await pause.allReadsStarted;
+  pause.releaseFirst();
+  await pause.firstReadDone;
 
   const nextUnrelated = await writer.put(unrelatedV2, "saved", {
     replace: true,
@@ -434,7 +450,7 @@ test("list paused after an unrelated record observes updated saved and same-name
   pause.resume();
   const raced = await listPromise;
 
-  assert.deepEqual(pause.readOrder, orderedFiles);
+  assert.deepEqual(new Set(pause.readOrder), new Set(orderedFiles));
   assert.deepEqual(raced.unreadable, []);
   assert.equal(raced.entries.length, 3);
 
