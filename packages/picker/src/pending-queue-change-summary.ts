@@ -55,7 +55,9 @@ function snapshotById(
       !["waiting", "approved", "refused"].includes(entry.status) ||
       typeof entry.itemId !== "string" ||
       typeof entry.itemName !== "string" ||
-      typeof entry.version !== "string"
+      typeof entry.version !== "string" ||
+      typeof entry.askedAt !== "string" ||
+      entry.askedAt.trim().length === 0
     ) {
       throw new TypeError(`${name} snapshot contains a malformed request`);
     }
@@ -67,7 +69,18 @@ function snapshotById(
   return entries;
 }
 
-/** Compare by request ID, so a reissued request with a fresh ID is a new arrival. */
+function sameQuestion(left: WaitingRequest, right: WaitingRequest): boolean {
+  return (
+    left.id === right.id &&
+    left.kind === right.kind &&
+    left.itemId === right.itemId &&
+    left.operation === right.operation &&
+    left.version === right.version &&
+    left.askedAt === right.askedAt
+  );
+}
+
+/** Compare by request identity so a reused ID for a different question is treated as separate. */
 export function summarizePendingQueueChanges(
   previous: readonly WaitingRequest[],
   current: readonly WaitingRequest[],
@@ -82,21 +95,26 @@ export function summarizePendingQueueChanges(
   for (const request of after.values()) {
     if (request.status !== "waiting") continue;
     const old = before.get(request.id);
-    if (old?.status === "waiting") stillWaiting.push(request);
-    else newlyWaiting.push(request);
+    if (old?.status === "waiting" && sameQuestion(old, request)) {
+      stillWaiting.push(request);
+    } else {
+      newlyWaiting.push(request);
+    }
   }
 
   for (const request of before.values()) {
     if (request.status !== "waiting") continue;
     const latest = after.get(request.id);
-    if (latest?.status === "waiting") continue;
+    const matched =
+      latest && sameQuestion(request, latest) ? latest : undefined;
+    if (matched?.status === "waiting") continue;
     const outcome =
-      latest?.status === "refused"
+      matched?.status === "refused"
         ? "refused"
-        : latest?.status === "approved"
+        : matched?.status === "approved"
           ? "approved"
           : "disappeared";
-    noLongerWaiting.push({ request: latest ?? request, outcome });
+    noLongerWaiting.push({ request: matched ?? request, outcome });
   }
 
   return Object.freeze({

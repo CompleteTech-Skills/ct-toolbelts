@@ -9,6 +9,8 @@ export type LabelLimitReason = "label-too-long" | "too-many-labels";
 export type LabelSourcePosition = {
   readonly source: string;
   readonly listingUrl: string;
+  /** Zero-based position in merged.listings when source and listingUrl repeat. */
+  readonly listingIndex?: number;
   /** Zero-based position in this source listing's field array. */
   readonly position: number;
   readonly original: string;
@@ -41,23 +43,43 @@ const MAX_LABELS = 20;
 const MAX_LABEL_LENGTH = 120;
 const fields = ["tags", "categories"] as const;
 
+function sourceUrlKey(source: string, listingUrl: string): string {
+  return JSON.stringify([source, listingUrl]);
+}
+
+function countSourceUrls(
+  listings: readonly SourceListing[],
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const listing of listings) {
+    const key = sourceUrlKey(listing.source, listing.listingUrl);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
 function inspectField(
   merged: MergedListing<SourceListing>,
   field: LabelField,
+  sourceUrlCounts: Map<string, number>,
 ): LabelFieldFeedback {
   const byLabel = new Map<string, LabelSourcePosition[]>();
   const overlong: LabelSourcePosition[] = [];
 
-  merged.listings.forEach((listing) => {
+  merged.listings.forEach((listing, listingIndex) => {
     const values = listing[field];
     if (!Array.isArray(values)) return;
+    const repeatedSourceUrl =
+      (sourceUrlCounts.get(sourceUrlKey(listing.source, listing.listingUrl)) ??
+        0) > 1;
     values.forEach((original, position) => {
       if (typeof original !== "string") return;
       const label = original.trim();
       if (label.length === 0) return;
-      const item = Object.freeze({
+      const item: LabelSourcePosition = Object.freeze({
         source: listing.source,
         listingUrl: listing.listingUrl,
+        ...(repeatedSourceUrl ? { listingIndex } : {}),
         position,
         original,
         label,
@@ -100,7 +122,9 @@ function freezeListing(listing: ListingForIndex): ListingForIndex {
 /**
  * Explain tag and category limits on one merged result without changing it.
  * Labels are trimmed and deduplicated by the same rules as batch conversion;
- * source positions refer to each original listing's zero-based field arrays.
+ * source positions refer to each original listing's zero-based field arrays,
+ * and include listingIndex when the same source and listingUrl appear more than
+ * once in merged.listings.
  */
 export function diagnoseMergedIndexLabels(
   merged: MergedListing<SourceListing>,
@@ -112,10 +136,10 @@ export function diagnoseMergedIndexLabels(
   ) {
     throw new TypeError("merged skill must contain a listings array");
   }
-  const inspected = fields.map((field) => inspectField(merged, field)) as [
-    LabelFieldFeedback,
-    LabelFieldFeedback,
-  ];
+  const sourceUrlCounts = countSourceUrls(merged.listings);
+  const inspected = fields.map((field) =>
+    inspectField(merged, field, sourceUrlCounts),
+  ) as [LabelFieldFeedback, LabelFieldFeedback];
   const fits = inspected.every((field) => field.fits);
   if (!fits) return Object.freeze({ fits, fields: Object.freeze(inspected) });
 

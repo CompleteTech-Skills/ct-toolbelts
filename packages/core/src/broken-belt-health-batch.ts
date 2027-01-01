@@ -3,6 +3,15 @@ import type { Belt } from "./belt-reader.ts";
 import { checkBeltHealth, type BeltHealth } from "./broken-belts.ts";
 import type { CommitMembership } from "./commit-membership.ts";
 
+function snapshotMembership(result: CommitMembership): CommitMembership {
+  if (result.status === "unknown") {
+    return result.retryAt === undefined
+      ? { status: "unknown", reason: result.reason }
+      : { status: "unknown", reason: result.reason, retryAt: result.retryAt };
+  }
+  return { status: result.status, branch: result.branch, tip: result.tip };
+}
+
 export async function checkBeltHealthBatch(
   belts: readonly Belt[],
   check: CommitMembershipCheck,
@@ -30,7 +39,9 @@ export async function checkBeltHealthBatch(
     let observation = observations.get(key);
     if (!observation) {
       // Share failures too, including a throw before the checker returns a promise.
-      observation = Promise.resolve().then(() => check(repo, commit));
+      observation = Promise.resolve()
+        .then(() => check(repo, commit))
+        .then(snapshotMembership);
       observations.set(key, observation);
     }
     return observation;

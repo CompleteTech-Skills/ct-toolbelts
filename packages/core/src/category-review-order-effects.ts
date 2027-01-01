@@ -94,6 +94,12 @@ export type CategoryReviewOrderEffectReport = {
 
 type ReviewerKey = "reviewer1" | "reviewer2";
 
+type VisibleText = {
+  field: string;
+  name: string;
+  description?: string;
+};
+
 type ParsedSubmissionRow = {
   id: string;
   category: "" | Category;
@@ -183,6 +189,34 @@ function assertNonEmptyString(value: unknown, field: string): string {
     throw new TypeError(`${field} must be a non-empty string`);
   }
   return value;
+}
+
+function parseVisibleText(
+  item: Record<string, unknown>,
+  field: string,
+): VisibleText {
+  const name = assertNonEmptyString(item.name, `${field}.name`);
+  const description = Object.hasOwn(item, "description")
+    ? item.description
+    : undefined;
+  return {
+    field,
+    name,
+    description:
+      description === undefined
+        ? undefined
+        : assertNonEmptyString(description, `${field}.description`),
+  };
+}
+
+function assertMatchingText(actual: VisibleText, expected: VisibleText): void {
+  for (const key of ["name", "description"] as const) {
+    if (actual[key] !== expected[key]) {
+      throw new TypeError(
+        `${actual.field}.${key} does not match ${expected.field}.${key}`,
+      );
+    }
+  }
 }
 
 function cloneItem(item: CategoryReviewItem): CategoryReviewItem {
@@ -275,7 +309,7 @@ function parsePlanWorksheet(
   value: unknown,
   key: ReviewerKey,
   expectedBaseline: readonly string[],
-): string[] {
+): ReadonlyMap<string, VisibleText> {
   const field = `plan.reviewers.${key}`;
   const sheet = assertPlainObject(value, field);
   assertAllowedKeys(sheet, PLAN_WORKSHEET_KEYS, field);
@@ -302,18 +336,14 @@ function parsePlanWorksheet(
       ? expectedBaseline
       : [...expectedBaseline].reverse();
 
-  const seen = new Set<string>();
-  const actualIds: string[] = [];
+  const byId = new Map<string, VisibleText>();
   for (let index = 0; index < items.length; index++) {
     const itemField = `${field}.items[${index}]`;
     const item = assertPlainObject(items[index], itemField);
     assertAllowedKeys(item, ITEM_KEYS, itemField);
 
     const id = assertNonEmptyString(item.id, `${itemField}.id`);
-    assertNonEmptyString(item.name, `${itemField}.name`);
-    if (Object.hasOwn(item, "description") && item.description !== undefined) {
-      assertNonEmptyString(item.description, `${itemField}.description`);
-    }
+    const text = parseVisibleText(item, itemField);
     if (
       item.category !== "" &&
       (typeof item.category !== "string" || !CATEGORY_SET.has(item.category))
@@ -323,7 +353,7 @@ function parsePlanWorksheet(
     if (typeof item.reason !== "string") {
       throw new TypeError(`${itemField}.reason must be a string`);
     }
-    if (seen.has(id)) {
+    if (byId.has(id)) {
       throw new TypeError(`duplicate listing ID in ${field}: ${id}`);
     }
     if (id !== expectedIds[index]) {
@@ -331,13 +361,15 @@ function parsePlanWorksheet(
         `${field}.items[${index}].id does not match ${expectedOrder} order`,
       );
     }
-    seen.add(id);
-    actualIds.push(id);
+    byId.set(id, text);
   }
-  return actualIds;
+  return byId;
 }
 
-function parsePlan(value: unknown): { baselineOrder: string[] } {
+function parsePlan(value: unknown): {
+  baselineOrder: string[];
+  assignments: Record<ReviewerKey, ReadonlyMap<string, VisibleText>>;
+} {
   const plan = assertPlainObject(value, "plan");
   assertAllowedKeys(plan, PLAN_KEYS, "plan");
 
@@ -374,16 +406,29 @@ function parsePlan(value: unknown): { baselineOrder: string[] } {
 
   const reviewers = assertPlainObject(plan.reviewers, "plan.reviewers");
   assertAllowedKeys(reviewers, REVIEWERS_KEYS, "plan.reviewers");
-  parsePlanWorksheet(reviewers.reviewer1, "reviewer1", baselineOrder);
-  parsePlanWorksheet(reviewers.reviewer2, "reviewer2", baselineOrder);
+  const reviewer1 = parsePlanWorksheet(
+    reviewers.reviewer1,
+    "reviewer1",
+    baselineOrder,
+  );
+  const reviewer2 = parsePlanWorksheet(
+    reviewers.reviewer2,
+    "reviewer2",
+    baselineOrder,
+  );
 
-  return { baselineOrder };
+  // Both worksheets contain exactly the baseline IDs, in opposite orders.
+  for (const [id, text] of reviewer2) {
+    assertMatchingText(text, reviewer1.get(id)!);
+  }
+
+  return { baselineOrder, assignments: { reviewer1, reviewer2 } };
 }
 
 function parseSubmissionWorksheet(
   value: unknown,
   key: ReviewerKey,
-  knownIds: ReadonlySet<string>,
+  assignments: ReadonlyMap<string, VisibleText>,
 ): Map<string, ParsedSubmissionRow> {
   const field = `submissions.${key}`;
   const sheet = assertPlainObject(value, field);
@@ -417,14 +462,12 @@ function parseSubmissionWorksheet(
     if (parsed.has(id)) {
       throw new TypeError(`duplicate listing ID in ${field}: ${id}`);
     }
-    if (!knownIds.has(id)) {
+    const assigned = assignments.get(id);
+    if (assigned === undefined) {
       throw new TypeError(`unknown listing ID in ${field}: ${id}`);
     }
 
-    assertNonEmptyString(item.name, `${itemField}.name`);
-    if (Object.hasOwn(item, "description") && item.description !== undefined) {
-      assertNonEmptyString(item.description, `${itemField}.description`);
-    }
+    assertMatchingText(parseVisibleText(item, itemField), assigned);
     if (
       item.category !== "" &&
       (typeof item.category !== "string" || !CATEGORY_SET.has(item.category))
@@ -484,7 +527,8 @@ export function createCategoryReviewOrderEffectPlan(
 
 /**
  * Reconciles returned reviewer worksheets by stable ID against the opposite-order
- * plan and summarizes descriptive counts by original position band. Blanks and
+ * plan. Both assignments and any returned rows must show the same name and
+ * optional description for each ID. Counts use original position bands. Blanks and
  * missing rows are never counted as agreement, and each reviewer's assigned and
  * submitted positions are retained.
  */
@@ -494,20 +538,19 @@ export function reconcileCategoryReviewOrderEffects(
   options?: CategoryReviewOrderEffectOptions,
 ): CategoryReviewOrderEffectReport {
   const requestedBandCount = parseBandCount(options);
-  const { baselineOrder } = parsePlan(planInput);
-  const knownIds = new Set(baselineOrder);
+  const { baselineOrder, assignments } = parsePlan(planInput);
 
   const submissions = assertPlainObject(submissionsInput, "submissions");
   assertAllowedKeys(submissions, REVIEWERS_KEYS, "submissions");
   const reviewer1Rows = parseSubmissionWorksheet(
     submissions.reviewer1,
     "reviewer1",
-    knownIds,
+    assignments.reviewer1,
   );
   const reviewer2Rows = parseSubmissionWorksheet(
     submissions.reviewer2,
     "reviewer2",
-    knownIds,
+    assignments.reviewer2,
   );
 
   const totalItems = baselineOrder.length;
