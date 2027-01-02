@@ -3,6 +3,7 @@ import type {
   SkippedSource,
 } from "../../core/src/parallel-search.ts";
 import { el, type ViewNode } from "./picker-view.ts";
+import { compareSourceIdentifiers } from "./search-source-coverage.ts";
 
 type RetrySnapshot = {
   query: string;
@@ -97,7 +98,7 @@ export function compareSearchRetries(
   }
 
   const bySource = <T extends { source: string }>(left: T, right: T) =>
-    left.source.localeCompare(right.source);
+    compareSourceIdentifiers(left.source, right.source);
   return {
     comparable: true,
     newlySkipped: newlySkipped.sort(bySource),

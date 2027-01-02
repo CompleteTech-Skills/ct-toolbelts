@@ -7,6 +7,7 @@ import {
   type ViewNode,
 } from "./picker-view.ts";
 import type { ResultRow, SearchState } from "./search-view.ts";
+import { compareSourceIdentifiers } from "./search-source-coverage.ts";
 
 export type CoverageBucket =
   "listed" | "scored" | "unscored" | "unlisted-scored";
@@ -140,14 +141,12 @@ function makeSlug(value: string): string {
   return slug === "" ? "source" : slug;
 }
 
-function makeUniqueSlug(
-  value: string,
+function assignUniqueSlugs(
+  sources: readonly SourceScoreCoverageEntry[],
   prefix: string,
-  usedIds: Set<string>,
-): string {
-  const base = makeSlug(value);
-  let candidate = base;
-  let suffix = 1;
+): Map<string, string> {
+  const usedIds = new Set<string>();
+  const assigned = new Map<string, string>();
   const buckets: readonly CoverageBucket[] = [
     "listed",
     "scored",
@@ -156,12 +155,31 @@ function makeUniqueSlug(
   ];
   const idsFor = (slug: string) =>
     buckets.map((bucket) => `${prefix}-${slug}-${bucket}`);
-  while (idsFor(candidate).some((id) => usedIds.has(id))) {
-    candidate = `${base}-${suffix}`;
-    suffix += 1;
+  const reserve = (source: string, slug: string) => {
+    assigned.set(source, slug);
+    for (const id of idsFor(slug)) usedIds.add(id);
+  };
+
+  for (const entry of sources) {
+    const base = makeSlug(entry.source);
+    if (!idsFor(base).some((id) => usedIds.has(id))) {
+      reserve(entry.source, base);
+    }
   }
-  for (const id of idsFor(candidate)) usedIds.add(id);
-  return candidate;
+
+  for (const entry of sources) {
+    if (assigned.has(entry.source)) continue;
+    const base = makeSlug(entry.source);
+    let suffix = 1;
+    let candidate = `${base}-${suffix}`;
+    while (idsFor(candidate).some((id) => usedIds.has(id))) {
+      suffix += 1;
+      candidate = `${base}-${suffix}`;
+    }
+    reserve(entry.source, candidate);
+  }
+
+  return assigned;
 }
 
 /**
@@ -252,7 +270,7 @@ export function summarizeSourceScoreCoverage(
   }
 
   const sources: SourceScoreCoverageEntry[] = [...buckets.values()]
-    .sort((a, b) => a.source.localeCompare(b.source))
+    .sort((a, b) => compareSourceIdentifiers(a.source, b.source))
     .map((bucket) => ({
       source: bucket.source,
       listedRows: bucket.listedRowIds.length,
@@ -495,7 +513,7 @@ export function sourceScoreCoverageSection(
   if (summary === null) return null;
 
   const prefix = options.idPrefix ?? "coverage";
-  const usedIds = new Set<string>();
+  const slugsBySource = assignUniqueSlugs(summary.sources, prefix);
 
   const children: ViewNode[] = [
     el("h2", {}, "Published score coverage"),
@@ -526,7 +544,7 @@ export function sourceScoreCoverageSection(
     }
 
     const bodyRows: ViewNode[] = summary.sources.map((entry) => {
-      const slug = makeUniqueSlug(entry.source, prefix, usedIds);
+      const slug = slugsBySource.get(entry.source)!;
       const sourceHeading =
         entry.skippedReasons.length > 0
           ? `${entry.source} (cached; skipped: ${entry.skippedReasons.map((reason) => SKIPPED_REASON_LABELS[reason]).join(", ")})`
