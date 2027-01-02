@@ -514,6 +514,57 @@ function hasCompatibleIdentity(previous, candidate) {
     JSON.stringify(previous.targets) === JSON.stringify(next.targets) &&
     previous.buttonValue === next.buttonValue;
 }
+function isTextSelectionInput(node) {
+  if (!(node instanceof HTMLElement)) return false;
+  const tag = String(node.tagName ?? "").toLowerCase();
+  const type = String(node.type ?? "").toLowerCase();
+  return tag === "input" && (type === "text" || type === "search");
+}
+function captureTextSelection(node) {
+  if (!isTextSelectionInput(node)) return null;
+  try {
+    const value = node.value;
+    const start = node.selectionStart;
+    const end = node.selectionEnd;
+    if (
+      typeof value !== "string" ||
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      end < start ||
+      end > value.length
+    ) {
+      return null;
+    }
+    const direction =
+      node.selectionDirection === "forward" ||
+      node.selectionDirection === "backward" ||
+      node.selectionDirection === "none"
+        ? node.selectionDirection
+        : null;
+    return { value, start, end, direction };
+  } catch {
+    return null;
+  }
+}
+function restoreTextSelection(node, selection) {
+  if (!selection || !isTextSelectionInput(node)) return;
+  if (typeof node.setSelectionRange !== "function") return;
+  try {
+    if (
+      typeof node.value !== "string" ||
+      node.value !== selection.value ||
+      selection.end > node.value.length
+    ) {
+      return;
+    }
+    if (selection.direction !== null) {
+      node.setSelectionRange(selection.start, selection.end, selection.direction);
+    } else {
+      node.setSelectionRange(selection.start, selection.end);
+    }
+  } catch {}
+}
 document.addEventListener("submit", async (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) return;
@@ -523,6 +574,7 @@ document.addEventListener("submit", async (event) => {
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const focusedId = focused?.id ?? "";
   const focusedIdentity = controlIdentity(focused);
+  const focusedSelection = captureTextSelection(focused);
   const announcement = document.getElementById("announcement");
   try {
     const data = new FormData(form, event.submitter);
@@ -544,6 +596,8 @@ document.addEventListener("submit", async (event) => {
       if (heading && typeof heading.focus === "function") {
         try { heading.focus(); } catch {}
       }
+    } else {
+      restoreTextSelection(candidate, focusedSelection);
     }
   } catch {
     if (requestId === latestRequest) {
