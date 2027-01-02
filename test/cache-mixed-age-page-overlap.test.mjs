@@ -110,12 +110,21 @@ test("distinguishes repeats within a response and across same-age pages", () => 
       {
         source: "s",
         page: 1,
-        answer: { ok: true, results: [], fetchedAt: 50 },
+        answer: {
+          ok: true,
+          results: [{ id: "twice" }, { id: "twice" }, { id: "shared" }],
+          fetchedAt: 50,
+        },
       },
       {
         source: "s",
         page: 2,
-        answer: { ok: true, results: [], fetchedAt: 50, fromCache: true },
+        answer: {
+          ok: true,
+          results: [{ id: "shared" }],
+          fetchedAt: 50,
+          fromCache: true,
+        },
       },
     ],
     100,
@@ -154,7 +163,7 @@ test("keeps quota skips and unknown fetch times explicit", () => {
       {
         source: "s",
         page: 1,
-        answer: { ok: true, results: [], fetchedAt: 20 },
+        answer: { ok: true, results: [{ id: "same" }], fetchedAt: 20 },
       },
       {
         source: "s",
@@ -169,7 +178,7 @@ test("keeps quota skips and unknown fetch times explicit", () => {
       {
         source: "s",
         page: 3,
-        answer: { ok: true, results: [], fromCache: true },
+        answer: { ok: true, results: [{ id: "same" }], fromCache: true },
       },
     ],
     100,
@@ -219,12 +228,12 @@ test("identical identities from different sources are independent", () => {
       {
         source: "a",
         page: 1,
-        answer: { ok: true, results: [], fetchedAt: 10 },
+        answer: { ok: true, results: [{ id: "same" }], fetchedAt: 10 },
       },
       {
         source: "b",
         page: 1,
-        answer: { ok: true, results: [], fetchedAt: 10 },
+        answer: { ok: true, results: [{ id: "same" }], fetchedAt: 10 },
       },
     ],
     10,
