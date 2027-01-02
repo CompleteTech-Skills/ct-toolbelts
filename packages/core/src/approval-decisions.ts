@@ -103,8 +103,94 @@ function everyPresent<T>(
   return true;
 }
 
+export type ObservedVersionLookup =
+  | { readonly status: "absent" }
+  | { readonly status: "invalid" }
+  | {
+      readonly status: "valid";
+      readonly versions: ReadonlyMap<string, string>;
+      readonly ambiguous: ReadonlySet<string>;
+    };
+
+const ABSENT_OBSERVED_VERSIONS: ObservedVersionLookup = Object.freeze({
+  status: "absent",
+});
+const INVALID_OBSERVED_VERSIONS: ObservedVersionLookup = Object.freeze({
+  status: "invalid",
+});
+
+function indexObservedVersions(
+  observedVersions: unknown,
+): ObservedVersionLookup {
+  if (observedVersions === undefined) {
+    return ABSENT_OBSERVED_VERSIONS;
+  }
+  if (!Array.isArray(observedVersions)) {
+    return INVALID_OBSERVED_VERSIONS;
+  }
+  const versions = new Map<string, string>();
+  const ambiguous = new Set<string>();
+  for (let index = 0; index < observedVersions.length; index += 1) {
+    if (!Object.hasOwn(observedVersions, index)) {
+      return INVALID_OBSERVED_VERSIONS;
+    }
+    const entry = observedVersions[index] as {
+      itemId?: unknown;
+      version?: unknown;
+    } | null;
+    if (!entry) {
+      return INVALID_OBSERVED_VERSIONS;
+    }
+    const itemId = entry.itemId;
+    const version = entry.version;
+    if (!nonblank(itemId) || !nonblank(version)) {
+      return INVALID_OBSERVED_VERSIONS;
+    }
+    if (versions.has(itemId)) {
+      ambiguous.add(itemId);
+    } else {
+      versions.set(itemId, version);
+    }
+  }
+  return { status: "valid", versions, ambiguous };
+}
+
+/** Build a lazy, call-scoped observed-version lookup cache keyed by evidence object. */
+export function createObservedVersionLookup(): (
+  evidence: ApprovalEvidence,
+) => ObservedVersionLookup {
+  const cache = new Map<ApprovalEvidence, ObservedVersionLookup>();
+  return (evidence) => {
+    const cached = cache.get(evidence);
+    if (cached !== undefined) return cached;
+    const computed = indexObservedVersions(evidence.observedVersions);
+    cache.set(evidence, computed);
+    return computed;
+  };
+}
+
+function defaultLookupObservedVersions(
+  evidence: ApprovalEvidence,
+): ObservedVersionLookup {
+  return indexObservedVersions(evidence.observedVersions);
+}
+
 /** Evaluate supplied immutable facts without changing or persisting them. */
 export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
+  return decideApprovalWithObservedVersions(
+    facts,
+    defaultLookupObservedVersions,
+  );
+}
+
+/**
+ * Evaluate supplied immutable facts using a caller-scoped observed-version lookup.
+ * Callers must not reuse the lookup across separate comparisons.
+ */
+export function decideApprovalWithObservedVersions(
+  facts: ApprovalFacts,
+  lookupObservedVersions: (evidence: ApprovalEvidence) => ObservedVersionLookup,
+): ApprovalDecision {
   const versioned =
     facts.operation === "download" || facts.operation === "load";
   if (versioned && facts.scan === "failed") {
@@ -242,22 +328,20 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
 
   let approvedVersion =
     evidence.itemId === facts.itemId ? evidence.approvedVersion : undefined;
-  if (scopeGrant && evidence.observedVersions !== undefined) {
-    if (
-      !Array.isArray(evidence.observedVersions) ||
-      !everyPresent(
-        evidence.observedVersions,
-        (entry) => entry && nonblank(entry.itemId) && nonblank(entry.version),
-      )
-    ) {
+  if (scopeGrant) {
+    const lookup = lookupObservedVersions(evidence);
+    if (lookup.status === "invalid") {
       return decision("unverified", "Observed item versions are invalid.");
     }
-    const matches = evidence.observedVersions.filter(
-      (entry) => entry.itemId === facts.itemId,
-    );
-    if (matches.length > 1)
-      return decision("unverified", "Observed item versions are ambiguous.");
-    if (matches.length === 1) approvedVersion = matches[0].version;
+    if (lookup.status === "valid") {
+      if (lookup.ambiguous.has(facts.itemId)) {
+        return decision("unverified", "Observed item versions are ambiguous.");
+      }
+      const observedVersion = lookup.versions.get(facts.itemId);
+      if (observedVersion !== undefined) {
+        approvedVersion = observedVersion;
+      }
+    }
   }
   if (!nonblank(approvedVersion)) {
     return decision(

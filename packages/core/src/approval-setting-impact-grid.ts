@@ -1,5 +1,6 @@
 import {
-  decideApproval,
+  createObservedVersionLookup,
+  decideApprovalWithObservedVersions,
   type ApprovalDecision,
   type ApprovalEvidence,
   type ApprovalFacts,
@@ -123,6 +124,7 @@ export function compareApprovalSettingImpact(
   input: ApprovalSettingImpactInput,
 ): ApprovalSettingImpactGrid {
   const evidenceByAlternative = indexEvidenceByAlternative(input);
+  const lookupObservedVersions = createObservedVersionLookup();
   const cells = input.alternatives.map((alternative) => {
     const snapshotsByOperation = evidenceByAlternative.get(alternative.id)!;
     return {
@@ -166,7 +168,10 @@ export function compareApprovalSettingImpact(
           operationId: operation.id,
           revisionId: operation.revisionId,
           operation: operation.operation,
-          decision: decideApproval(facts),
+          decision: decideApprovalWithObservedVersions(
+            facts,
+            lookupObservedVersions,
+          ),
         };
       }),
     };
