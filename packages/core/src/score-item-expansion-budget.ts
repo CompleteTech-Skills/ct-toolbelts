@@ -1,4 +1,5 @@
 import {
+  addDecimalNumbers,
   calculateLoadScore,
   type LoadItem,
   type LoadScore,
@@ -112,8 +113,8 @@ function assertRepresentableWholeTokenStep(
       "Expansion budget exceeds safe integer range for distinct whole-token endpoints",
     );
   }
-  const tokensAtBudget = baseTokens + budget;
-  const tokensAtNextToken = baseTokens + (budget + 1);
+  const tokensAtBudget = addDecimalNumbers(baseTokens, budget);
+  const tokensAtNextToken = addDecimalNumbers(baseTokens, budget + 1);
   if (
     !Number.isFinite(tokensAtBudget) ||
     !Number.isFinite(tokensAtNextToken) ||
@@ -165,7 +166,7 @@ function withExpandedItem(
     if (index !== itemIndex) return item;
     return {
       ...item,
-      tokens: item.tokens + additionalTokens,
+      tokens: addDecimalNumbers(item.tokens, additionalTokens),
       ...(item.resident && item.residentTokens === undefined
         ? { residentTokens: item.tokens }
         : {}),

@@ -42,19 +42,25 @@ function sessionItemKey(item: UsageContextState["items"][number]): string {
 export function handoffUsageContext(
   state: UsageContextState,
 ): ActiveContextHandoff {
-  const definitionAbsentKeys: string[] = [];
+  const hasMeasurement = state.context.measurement !== undefined;
+  const itemKeys = hasMeasurement ? new Map<string, string>() : undefined;
+  const definitionAbsentKeySet = new Set<string>();
   for (const item of state.items) {
-    if (item.kind === "tool" && item.definitionInContext === false) {
-      const key = sessionItemKey(item);
-      if (!definitionAbsentKeys.includes(key)) definitionAbsentKeys.push(key);
+    const isAbsentTool =
+      item.kind === "tool" && item.definitionInContext === false;
+    if (!isAbsentTool && !hasMeasurement) continue;
+    const key = sessionItemKey(item);
+    if (isAbsentTool) {
+      definitionAbsentKeySet.add(key);
+    }
+    if (itemKeys !== undefined) {
+      itemKeys.set(item.id, key);
     }
   }
+  const definitionAbsentKeys = [...definitionAbsentKeySet];
 
   let context: SessionScoreContext;
-  if (state.context.measurement !== undefined) {
-    const itemKeys = new Map(
-      state.items.map((item) => [item.id, sessionItemKey(item)]),
-    );
+  if (state.context.measurement !== undefined && itemKeys !== undefined) {
     // A tool can still be loaded after its definition leaves context.
     const currentIds = new Set(state.context.items.map((item) => item.id));
     const residentTokens: Record<string, number> = {};
