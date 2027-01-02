@@ -13,6 +13,7 @@ import type { Belt, SkillItem } from "./belt-reader.ts";
 import {
   decideNamedTools,
   type NamedToolDecision,
+  type NamedToolFact,
 } from "./named-tool-decisions.ts";
 
 export interface MixedSkillFact {
@@ -94,6 +95,37 @@ export function decideMixedBelt(
     throw new TypeError("A belt with an items array is required.");
   }
 
+  const toolFactsByIdentity = new Map<string, Map<string, MixedToolFact[]>>();
+  let namedToolFacts: NamedToolFact[] | undefined;
+  if (Array.isArray(input.toolFacts)) {
+    namedToolFacts = [];
+    for (const fact of input.toolFacts) {
+      if (!fact || typeof fact !== "object") continue;
+      const server = fact.server;
+      const name = fact.name;
+      namedToolFacts.push({
+        server,
+        name,
+        isNewItem: fact.isNewItem,
+        scan: fact.scan,
+        ...(Object.hasOwn(fact, "evidence") ? { evidence: fact.evidence } : {}),
+      });
+      if (typeof server === "string" && typeof name === "string") {
+        let byName = toolFactsByIdentity.get(server);
+        if (byName === undefined) {
+          byName = new Map<string, MixedToolFact[]>();
+          toolFactsByIdentity.set(server, byName);
+        }
+        const list = byName.get(name);
+        if (list === undefined) {
+          byName.set(name, [fact]);
+        } else {
+          list.push(fact);
+        }
+      }
+    }
+  }
+
   const toolDecisions = decideNamedTools({
     belt: input.belt,
     operation: input.operation,
@@ -101,19 +133,10 @@ export function decideMixedBelt(
     scopeId: input.scopeId,
     setting: input.setting,
     ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
-    toolFacts: Array.isArray(input.toolFacts)
-      ? input.toolFacts
-          .filter((fact) => fact && typeof fact === "object")
-          .map((fact) => ({
-            server: fact.server,
-            name: fact.name,
-            isNewItem: fact.isNewItem,
-            scan: fact.scan,
-            ...(Object.hasOwn(fact, "evidence")
-              ? { evidence: fact.evidence }
-              : {}),
-          }))
-      : (input.toolFacts as never),
+    toolFacts:
+      namedToolFacts === undefined
+        ? (input.toolFacts as never)
+        : namedToolFacts,
   });
   const skillFactsByIdentity = new Map<string, MixedSkillFact[]>();
   if (Array.isArray(input.skillFacts)) {
@@ -276,11 +299,7 @@ export function decideMixedBelt(
             : "";
         const id =
           identityPart(server) && identityPart(name) ? `${server}/${name}` : "";
-        const factMatches = Array.isArray(input.toolFacts)
-          ? input.toolFacts.filter(
-              (fact) => fact?.server === server && fact?.name === name,
-            )
-          : [];
+        const factMatches = toolFactsByIdentity.get(server)?.get(name) ?? [];
         const exact =
           factMatches.length === 1 &&
           factMatches[0].fingerprint === fingerprint;
