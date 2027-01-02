@@ -93,6 +93,40 @@ function isAction(values: ActionValues, expected: string): boolean {
   return Array.isArray(action) && action.length === 1 && action[0] === expected;
 }
 
+function cloneActionValues(values: ActionValues): ActionValues {
+  if (values === null || typeof values !== "object" || Array.isArray(values)) {
+    return values;
+  }
+  const copy: Record<string, readonly string[]> = Object.create(null);
+  for (const key of Object.keys(values)) {
+    const entry = values[key];
+    copy[key] = Array.isArray(entry) ? Object.freeze([...entry]) : entry;
+  }
+  return Object.freeze(copy);
+}
+
+function cloneEntries(
+  entries: readonly WaitingRequest[],
+): readonly WaitingRequest[] {
+  if (!Array.isArray(entries)) {
+    throw new TypeError("Waiting request list must be an array");
+  }
+  return Object.freeze(
+    entries.map((entry) => {
+      if (
+        entry === null ||
+        typeof entry !== "object" ||
+        Array.isArray(entry) ||
+        (Object.getPrototypeOf(entry) !== Object.prototype &&
+          Object.getPrototypeOf(entry) !== null)
+      ) {
+        throw new TypeError("Waiting request entry must be an object");
+      }
+      return Object.freeze({ ...entry });
+    }),
+  );
+}
+
 function copyPlace(
   place: RememberedPendingPlace | null,
 ): RememberedPendingPlace | null {
@@ -266,7 +300,7 @@ async function readOnce(
   queue: AsyncWaitingRequestReader,
 ): Promise<SnapshotOutcome> {
   try {
-    const entries = await queue.list();
+    const entries = cloneEntries(await queue.list());
     return { ok: true, entries };
   } catch (error) {
     return { ok: false, error };
@@ -381,12 +415,14 @@ export function createPendingReviewPositionRecovery(
     async select(
       values: ActionValues,
     ): Promise<PendingReviewPositionRecoveryResult> {
-      if (isAction(values, BACK_TO_PENDING_REQUESTS_ACTION)) {
+      const submitted = cloneActionValues(values);
+
+      if (isAction(submitted, BACK_TO_PENDING_REQUESTS_ACTION)) {
         return returnWithRecovery();
       }
 
       if (
-        isAction(values, RETRY_PENDING_REQUESTS_ACTION) &&
+        isAction(submitted, RETRY_PENDING_REQUESTS_ACTION) &&
         rememberedPlace !== null
       ) {
         return returnWithRecovery();
@@ -394,7 +430,7 @@ export function createPendingReviewPositionRecovery(
 
       const outcome = await readOnce(queue);
       const controller = createSingleReadController(outcome);
-      const base = await controller.select(values);
+      const base = await controller.select(submitted);
 
       if (base.status === "detail" && outcome.ok) {
         const waiting = listPendingRequests(createSyncReader(outcome.entries));
