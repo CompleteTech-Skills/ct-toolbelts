@@ -149,14 +149,20 @@ function sameAttribution(
   return false;
 }
 
+function resolvedOriginKey(attribution: AttributionSummary): string | null {
+  if (attribution.status !== "resolved") return null;
+  return JSON.stringify([attribution.repo, attribution.path]);
+}
+
 function toSnapshot<L extends MergeableListing>(
   group: MergedListing<L>,
+  attribution: AttributionSummary = summarizeAttribution(group),
 ): AfterGroupSnapshot<L> {
   return {
     id: group.id,
     name: group.name,
     foundOn: [...group.foundOn].sort(compare),
-    attribution: summarizeAttribution(group),
+    attribution,
     listings: [...group.listings],
   };
 }
@@ -218,6 +224,56 @@ export function compareSourceContributionRemoval<
     beforeToAfter.set(beforeIndex, matchedAfter);
   }
 
+  const beforeAttributions = beforeMerged.map((group) =>
+    summarizeAttribution(group),
+  );
+  const afterAttributions = afterMerged.map((group) =>
+    summarizeAttribution(group),
+  );
+
+  // Reconcile still unmatched groups only when both sides have the same unique
+  // resolved repository and exact folder. Never infer continuity from names.
+  const unmatchedBeforeByOrigin = new Map<string, number[]>();
+  for (
+    let beforeIndex = 0;
+    beforeIndex < beforeMerged.length;
+    beforeIndex += 1
+  ) {
+    if ((beforeToAfter.get(beforeIndex)?.size ?? 0) > 0) continue;
+    const originKey = resolvedOriginKey(beforeAttributions[beforeIndex]!);
+    if (originKey === null) continue;
+    const list = unmatchedBeforeByOrigin.get(originKey) ?? [];
+    list.push(beforeIndex);
+    unmatchedBeforeByOrigin.set(originKey, list);
+  }
+
+  const unmatchedAfterByOrigin = new Map<string, number[]>();
+  for (let afterIndex = 0; afterIndex < afterMerged.length; afterIndex += 1) {
+    if ((afterToBefore.get(afterIndex)?.size ?? 0) > 0) continue;
+    const originKey = resolvedOriginKey(afterAttributions[afterIndex]!);
+    if (originKey === null) continue;
+    const list = unmatchedAfterByOrigin.get(originKey) ?? [];
+    list.push(afterIndex);
+    unmatchedAfterByOrigin.set(originKey, list);
+  }
+
+  for (const [originKey, beforeIndices] of unmatchedBeforeByOrigin) {
+    const afterIndices = unmatchedAfterByOrigin.get(originKey);
+    if (
+      beforeIndices.length !== 1 ||
+      afterIndices === undefined ||
+      afterIndices.length !== 1
+    ) {
+      continue;
+    }
+    const beforeIndex = beforeIndices[0]!;
+    const afterIndex = afterIndices[0]!;
+    beforeToAfter.get(beforeIndex)!.add(afterIndex);
+    const back = afterToBefore.get(afterIndex) ?? new Set<number>();
+    back.add(beforeIndex);
+    afterToBefore.set(afterIndex, back);
+  }
+
   const entries: GroupComparisonEntry<L>[] = [];
 
   for (
@@ -227,7 +283,7 @@ export function compareSourceContributionRemoval<
   ) {
     const beforeGroup = beforeMerged[beforeIndex]!;
     const beforeFoundOn = sortedUnique(beforeGroup.foundOn);
-    const beforeAttribution = summarizeAttribution(beforeGroup);
+    const beforeAttribution = beforeAttributions[beforeIndex]!;
     const matchedAfterIndices = [
       ...(beforeToAfter.get(beforeIndex) ?? []),
     ].sort((left, right) => left - right);
@@ -255,7 +311,7 @@ export function compareSourceContributionRemoval<
     }
 
     const snapshots = matchedAfterIndices.map((index) =>
-      toSnapshot(afterMerged[index]!),
+      toSnapshot(afterMerged[index]!, afterAttributions[index]!),
     );
     const afterFoundOn = sortedUnique(
       snapshots.flatMap((snapshot) => snapshot.foundOn),
@@ -374,7 +430,9 @@ export function compareSourceContributionRemoval<
   const appeared: AfterGroupSnapshot<L>[] = [];
   for (let afterIndex = 0; afterIndex < afterMerged.length; afterIndex += 1) {
     if ((afterToBefore.get(afterIndex)?.size ?? 0) === 0) {
-      appeared.push(toSnapshot(afterMerged[afterIndex]!));
+      appeared.push(
+        toSnapshot(afterMerged[afterIndex]!, afterAttributions[afterIndex]!),
+      );
     }
   }
 
