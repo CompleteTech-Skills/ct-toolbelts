@@ -1,11 +1,12 @@
-import { parseDocument } from "yaml";
 import {
   readBelt,
   type BeltProblem,
   type ReadBeltResult,
 } from "./belt-reader.ts";
 import {
-  compareBeltCorrectionSession,
+  beltCorrectionContext,
+  compareBeltCorrectionContexts,
+  type BeltCorrectionContext,
   type BeltCorrectionSession,
 } from "./belt-correction-session.ts";
 import {
@@ -57,33 +58,6 @@ type KeyHistory = {
   everAmbiguous: boolean;
   lastProblems: BeltProblem[];
 };
-
-type ParsedRevision = {
-  revision: number;
-  text: string;
-  result: ReadBeltResult;
-};
-
-const SYNTAX_FAILURE_MESSAGES = new Set([
-  "Tab indentation is not supported.",
-  "YAML directives and document markers are not supported.",
-  "Unexpected indentation.",
-  "Unexpected indentation or multiple documents.",
-  "Expected a mapping entry.",
-  "Duplicate mapping key.",
-  "Nested sequence indicators are not supported.",
-  "Block scalars are not supported.",
-  "Malformed quoted scalar.",
-  "Unsupported YAML feature.",
-  "Complex keys or malformed flow syntax are not supported.",
-  "Malformed flow collection.",
-  "Multiline scalars are not supported.",
-  "Mapping keys must be safe strings.",
-  "Maximum nesting depth exceeded.",
-  "Belt is empty.",
-  "Belt exceeds the maximum size.",
-  "Belt text could not be parsed.",
-]);
 
 function copyProblem(problem: BeltProblem): BeltProblem {
   return {
@@ -167,57 +141,10 @@ function fallbackKey(problem: BeltProblem): string {
   ]);
 }
 
-function parseRoot(text: string): { ok: true; root: unknown } | { ok: false } {
-  try {
-    const document = parseDocument(text, { schema: "core", uniqueKeys: true });
-    if (document.errors.length > 0) return { ok: false };
-    return { ok: true, root: document.toJS({ maxAliasCount: 100 }) };
-  } catch {
-    return { ok: false };
-  }
-}
-
-function isSyntaxFailure(
-  result: ReadBeltResult,
-  parsed: { ok: true; root: unknown } | { ok: false },
-): boolean {
-  if (result.ok) return false;
-  if (!parsed.ok) return true;
-  if (
-    result.problems.some((problem) =>
-      SYNTAX_FAILURE_MESSAGES.has(problem.message),
-    )
-  ) {
-    return true;
-  }
-  if (
-    result.problems.length === 1 &&
-    result.problems[0]!.field === "$" &&
-    result.problems[0]!.message === "Expected a mapping."
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function problemKey(
-  problem: BeltProblem,
-  parsed: { ok: true; root: unknown } | { ok: false },
-  prefix: "field:" | "syntax:",
-): string {
-  if (prefix === "syntax:") {
-    return `syntax:${fallbackKey(problem)}`;
-  }
-  if (!parsed.ok) return `field:${fallbackKey(problem)}`;
+function problemKey(problem: BeltProblem, items: readonly unknown[]): string {
   const segments = fieldSegments(problem.field);
-  if (!segments) return `field:${fallbackKey(problem)}`;
-  const items = (parsed.root as Record<string, unknown> | null)?.items;
-  const itemIndex = segments[1];
-  if (
-    !Array.isArray(items) ||
-    typeof itemIndex !== "number" ||
-    !items[itemIndex]
-  ) {
+  const itemIndex = segments?.[1];
+  if (!segments || typeof itemIndex !== "number" || !items[itemIndex]) {
     return `field:${fallbackKey(problem)}`;
   }
   const context = diagnosticContext(items[itemIndex], segments);
@@ -238,14 +165,11 @@ function countKeys(entries: readonly { key: string }[]): Map<string, number> {
 
 function recoveryKeys(
   problem: BeltProblem,
-  parsed: { ok: true; root: unknown } | { ok: false },
+  items: readonly unknown[],
 ): string[] {
-  if (!parsed.ok) return [];
   const segments = fieldSegments(problem.field);
-  const items = (parsed.root as Record<string, unknown> | null)?.items;
   const itemIndex = segments?.[1];
-  if (!segments || !Array.isArray(items) || typeof itemIndex !== "number")
-    return [];
+  if (!segments || typeof itemIndex !== "number") return [];
   const item = items[itemIndex] as Record<string, unknown> | undefined;
   if (!item) return [];
 
@@ -277,7 +201,10 @@ function recoveryKeys(
   return keys;
 }
 
-function toolIdentityStillPresent(key: string, root: unknown): boolean {
+function toolIdentityStillPresent(
+  key: string,
+  items: readonly unknown[],
+): boolean {
   if (!key.startsWith("field:")) return false;
   try {
     const [, , context] = JSON.parse(key.slice("field:".length)) as [
@@ -286,8 +213,6 @@ function toolIdentityStillPresent(key: string, root: unknown): boolean {
       unknown[],
     ];
     if (!Array.isArray(context) || context[0] !== "tool") return false;
-    const items = (root as Record<string, unknown> | null)?.items;
-    if (!Array.isArray(items)) return false;
     return items.some((candidate) => {
       if (candidate === null || typeof candidate !== "object") return false;
       const item = candidate as Record<string, unknown>;
@@ -316,7 +241,7 @@ function classifyAndRecord(
   }[],
   historyMap: Map<string, KeyHistory>,
   revision: number,
-  options: { preserveUnseenActive: boolean; currentRoot?: unknown },
+  options: { preserveUnseenActive: boolean; currentItems?: readonly unknown[] },
 ): {
   diagnostics: BeltRepairHistoryDiagnostic[];
   resolved: BeltProblem[];
@@ -352,8 +277,8 @@ function classifyAndRecord(
     const newKeys = newByRecovery.get(candidate) ?? new Set<string>();
     for (const oldKey of oldKeys) {
       if (
-        options.currentRoot !== undefined &&
-        toolIdentityStillPresent(oldKey, options.currentRoot)
+        options.currentItems !== undefined &&
+        toolIdentityStillPresent(oldKey, options.currentItems)
       ) {
         continue;
       }
@@ -506,10 +431,8 @@ function classifyAndRecord(
 
 /**
  * Build a pure diagnostic undo/redo history over supplied belt document
- * revisions. Uses `readBelt`, `compareBeltCorrectionSession`, and
- * `trackBeltDiagnosticEdits` without mutating inputs or exposing any partial
- * belt. Temporary syntax failures defer previously active field errors instead
- * of marking them resolved.
+ * revisions. Compare adjacent edits, but track field errors across interruptions
+ * using the last readable mapping.
  */
 export function buildBeltRepairUndoHistory(
   revisions: readonly string[],
@@ -531,28 +454,25 @@ export function buildBeltRepairUndoHistory(
   const syntaxHistory = new Map<string, KeyHistory>();
   const historyRevisions: BeltRepairHistoryRevision[] = [];
 
-  let previousRevision: ParsedRevision | undefined;
-  let lastParseable: ParsedRevision | undefined;
+  let previousResult: ReadBeltResult | undefined;
+  let lastMapping: BeltCorrectionContext | undefined;
 
   for (let revision = 0; revision < revisions.length; revision++) {
     const text = revisions[revision]!;
     const result = readBelt(text, mode);
-    const parsed = result.ok
-      ? { ok: true as const, root: null }
-      : parseRoot(text);
-    const syntaxFailure = isSyntaxFailure(result, parsed);
-    const editSummary = previousRevision
-      ? trackBeltDiagnosticEdits(previousRevision.result, result)
+    const context = beltCorrectionContext(result, text);
+    const editSummary = previousResult
+      ? trackBeltDiagnosticEdits(previousResult, result)
       : undefined;
+    previousResult = result;
 
-    if (syntaxFailure) {
-      const syntaxEntries = result.ok
-        ? []
-        : result.problems.map((problem) => ({
-            key: problemKey(problem, parsed, "syntax:"),
-            problem,
-            recoveryKeys: [],
-          }));
+    // A parseable scalar or list also interrupts history until a mapping returns.
+    if (context.source !== "mapping") {
+      const syntaxEntries = context.problems.map((problem) => ({
+        key: `syntax:${fallbackKey(problem)}`,
+        problem,
+        recoveryKeys: [],
+      }));
       const syntaxUpdate = classifyAndRecord(
         syntaxEntries,
         syntaxHistory,
@@ -580,39 +500,31 @@ export function buildBeltRepairUndoHistory(
       };
       if (editSummary) entry.editSummary = editSummary;
       historyRevisions.push(entry);
-      previousRevision = { revision, text, result };
       continue;
     }
 
-    // Document parsed and was validated (either ok: true or field errors).
-    const correctionSession = lastParseable
-      ? compareBeltCorrectionSession(
-          lastParseable.result,
-          lastParseable.text,
-          result,
-          text,
-        )
+    const correctionSession = lastMapping
+      ? compareBeltCorrectionContexts(lastMapping, context)
       : undefined;
+    lastMapping = context;
 
     // Resolve any active syntax errors now that the document parses again.
     const syntaxClear = classifyAndRecord([], syntaxHistory, revision, {
       preserveUnseenActive: false,
     });
 
-    const fieldEntries = result.ok
-      ? []
-      : result.problems.map((problem) => ({
-          key: problemKey(problem, parsed, "field:"),
-          problem,
-          recoveryKeys: recoveryKeys(problem, parsed),
-        }));
+    const fieldEntries = context.problems.map((problem) => ({
+      key: problemKey(problem, context.items),
+      problem,
+      recoveryKeys: recoveryKeys(problem, context.items),
+    }));
     const fieldUpdate = classifyAndRecord(
       fieldEntries,
       fieldHistory,
       revision,
       {
         preserveUnseenActive: false,
-        currentRoot: parsed.ok ? parsed.root : undefined,
+        currentItems: context.items,
       },
     );
 
@@ -627,10 +539,6 @@ export function buildBeltRepairUndoHistory(
     if (correctionSession) entry.correctionSession = correctionSession;
     if (editSummary) entry.editSummary = editSummary;
     historyRevisions.push(entry);
-
-    const current: ParsedRevision = { revision, text, result };
-    previousRevision = current;
-    lastParseable = current;
   }
 
   const latest = historyRevisions.at(-1)!;

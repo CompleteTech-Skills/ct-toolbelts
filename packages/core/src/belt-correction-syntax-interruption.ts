@@ -1,5 +1,6 @@
 import {
-  compareBeltCorrectionSession,
+  beltCorrectionContext,
+  compareBeltCorrectionContexts,
   type BeltCorrectionSession,
 } from "./belt-correction-session.ts";
 import {
@@ -52,28 +53,6 @@ export type BeltCorrectionSyntaxSession = {
   readonly submit: (text: string) => BeltCorrectionStepResult;
 };
 
-// Exact diagnostic messages thrown by readBelt before schema validation runs.
-const SYNTAX_FAILURE_MESSAGES = new Set<string>([
-  "Belt exceeds the maximum size.",
-  "Belt text could not be parsed.",
-  "Block scalars are not supported.",
-  "Maximum nesting depth exceeded.",
-  "Malformed quoted scalar.",
-  "Unsupported YAML feature.",
-  "Complex keys or malformed flow syntax are not supported.",
-  "Mapping keys must be safe strings.",
-  "Duplicate mapping key.",
-  "Multiline scalars are not supported.",
-  "Malformed flow collection.",
-  "Tab indentation is not supported.",
-  "YAML directives and document markers are not supported.",
-  "Nested sequence indicators are not supported.",
-  "Unexpected indentation.",
-  "Expected a mapping entry.",
-  "Belt is empty.",
-  "Unexpected indentation or multiple documents.",
-]);
-
 function cloneProblem(problem: BeltProblem): BeltProblem {
   return {
     line: problem.line,
@@ -103,23 +82,15 @@ function cloneSnapshot(
   };
 }
 
-function isSyntaxFailure(result: ReadBeltResult): boolean {
-  return (
-    !result.ok &&
-    result.problems.length === 1 &&
-    SYNTAX_FAILURE_MESSAGES.has(result.problems[0]!.message)
-  );
-}
-
 export function advanceBeltCorrectionSession(
   lastReadable: BeltCorrectionSnapshot | null,
   text: string,
   mode: BeltCorrectionMode = "portable",
 ): BeltCorrectionStepResult {
   const current = readBelt(text, mode);
+  const context = beltCorrectionContext(current, text);
 
-  if (isSyntaxFailure(current)) {
-    const syntaxProblems = current.ok ? [] : cloneProblems(current.problems);
+  if (context.source === "unreadable") {
     const previousProblems =
       lastReadable && !lastReadable.result.ok
         ? cloneProblems(lastReadable.result.problems)
@@ -127,7 +98,7 @@ export function advanceBeltCorrectionSession(
     return {
       ok: false,
       status: "unreadable",
-      syntaxProblems,
+      syntaxProblems: cloneProblems(context.problems),
       outstandingProblems: cloneProblems(previousProblems),
       comparison: {
         remaining: cloneProblems(previousProblems),
@@ -139,11 +110,9 @@ export function advanceBeltCorrectionSession(
   }
 
   const comparison = lastReadable
-    ? compareBeltCorrectionSession(
-        lastReadable.result,
-        lastReadable.text,
-        current,
-        text,
+    ? compareBeltCorrectionContexts(
+        beltCorrectionContext(lastReadable.result, lastReadable.text),
+        context,
       )
     : null;
   const nextSnapshot: BeltCorrectionSnapshot = {

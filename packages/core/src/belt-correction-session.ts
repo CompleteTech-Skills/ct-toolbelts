@@ -1,5 +1,9 @@
-import { parseDocument } from "yaml";
-import type { BeltProblem, ReadBeltResult } from "./belt-reader.ts";
+import {
+  ensureBeltSourceParseable,
+  parseBeltSource,
+  type BeltProblem,
+  type ReadBeltResult,
+} from "./belt-reader.ts";
 
 export type BeltCorrectionSession = {
   remaining: BeltProblem[];
@@ -8,6 +12,36 @@ export type BeltCorrectionSession = {
 };
 
 type DiagnosticContext = { problem: BeltProblem; key: string };
+
+export type BeltCorrectionContext = {
+  source: "mapping" | "non-mapping" | "unreadable";
+  problems: BeltProblem[];
+  items: readonly unknown[];
+};
+
+/** Keep readBelt's diagnostics and use the reader's own values for matching. */
+export function beltCorrectionContext(
+  result: ReadBeltResult,
+  text: string,
+): BeltCorrectionContext {
+  if (result.ok)
+    return { source: "mapping", problems: [], items: result.belt.items };
+
+  const { problems } = result;
+  let root: unknown;
+  try {
+    // parseBeltSource alone does not enforce the byte and data depth limits.
+    ensureBeltSourceParseable(text);
+    root = parseBeltSource(text).value;
+  } catch {
+    return { source: "unreadable", problems, items: [] };
+  }
+  if (root === null || typeof root !== "object" || Array.isArray(root))
+    return { source: "non-mapping", problems, items: [] };
+
+  const items = "items" in root && Array.isArray(root.items) ? root.items : [];
+  return { source: "mapping", problems, items };
+}
 
 function fieldSegments(field: string): (string | number)[] | undefined {
   if (!field.startsWith("items[")) return undefined;
@@ -57,34 +91,15 @@ function deleteFieldContext(
   return cloned;
 }
 
-function contexts(result: ReadBeltResult, text: string): DiagnosticContext[] {
-  if (result.ok) return [];
-  let root: unknown;
-  try {
-    const document = parseDocument(text, { schema: "core", uniqueKeys: true });
-    if (document.errors.length)
-      return result.problems.map((problem) => ({
-        problem,
-        key: fallbackKey(problem),
-      }));
-    root = document.toJS({ maxAliasCount: 100 });
-  } catch {
-    return result.problems.map((problem) => ({
-      problem,
-      key: fallbackKey(problem),
-    }));
-  }
-
-  return result.problems.map((problem) => {
+function contexts({
+  problems,
+  items,
+}: BeltCorrectionContext): DiagnosticContext[] {
+  return problems.map((problem) => {
     const segments = fieldSegments(problem.field);
     if (!segments) return { problem, key: fallbackKey(problem) };
-    const items = (root as Record<string, unknown> | null)?.items;
     const itemIndex = segments[1];
-    if (
-      !Array.isArray(items) ||
-      typeof itemIndex !== "number" ||
-      !items[itemIndex]
-    )
+    if (typeof itemIndex !== "number" || !items[itemIndex])
       return { problem, key: fallbackKey(problem) };
     const context = deleteFieldContext(items[itemIndex], segments);
     return {
@@ -121,8 +136,18 @@ export function compareBeltCorrectionSession(
   current: ReadBeltResult,
   currentText: string,
 ): BeltCorrectionSession {
-  const before = contexts(previous, previousText);
-  const after = contexts(current, currentText);
+  return compareBeltCorrectionContexts(
+    beltCorrectionContext(previous, previousText),
+    beltCorrectionContext(current, currentText),
+  );
+}
+
+export function compareBeltCorrectionContexts(
+  previous: BeltCorrectionContext,
+  current: BeltCorrectionContext,
+): BeltCorrectionSession {
+  const before = contexts(previous);
+  const after = contexts(current);
   const beforeCounts = counts(before);
   const afterCounts = counts(after);
   const remainingKeys = new Set<string>();
