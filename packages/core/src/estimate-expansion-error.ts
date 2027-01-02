@@ -211,10 +211,26 @@ export function compareExpansionErrors(
     const measuredDeltaTokens = normalizeZero(
       afterItem.measuredTokens - beforeItem.measuredTokens,
     );
+    if (
+      measuredDeltaTokens < 0
+        ? estimatedDeltaTokens > Number.MAX_SAFE_INTEGER + measuredDeltaTokens
+        : measuredDeltaTokens > 0 &&
+          estimatedDeltaTokens < Number.MIN_SAFE_INTEGER + measuredDeltaTokens
+    ) {
+      throw new RangeError(
+        "Expansion signed error exceeds safe integer precision",
+      );
+    }
     const signedError = normalizeZero(
       estimatedDeltaTokens - measuredDeltaTokens,
     );
     const absoluteError = Math.abs(signedError);
+
+    if (absoluteError > Number.MAX_SAFE_INTEGER - totalAbsoluteError) {
+      throw new RangeError(
+        "Aggregate absolute error exceeds safe integer precision",
+      );
+    }
 
     sampleCount += 1;
     totalAbsoluteError += absoluteError;
