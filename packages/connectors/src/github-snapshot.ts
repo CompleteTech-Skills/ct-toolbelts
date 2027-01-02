@@ -87,6 +87,14 @@ export function createGitHubSnapshotReader(options: {
   )
     throw new TypeError("Invalid GitHub snapshot limits");
 
+  // Kept only by this reader. Values are private copies of verified, nonrecursive
+  // trees; the key binds them to the repository and pinned commit as well as ID.
+  const ancestorTrees = new Map<
+    string,
+    { entries: TreeEntry[]; body: Uint8Array }
+  >();
+  const ancestorTreeLimit = 128;
+
   return async (identity) => {
     const repositoryName = identity.repository;
     const folder = identity.folder;
@@ -274,12 +282,42 @@ export function createGitHubSnapshotReader(options: {
             ])
             .flat(),
         );
+      const ancestorKey = (sha: string) =>
+        JSON.stringify([
+          `${owner}/${repository}`.toLowerCase(),
+          identity.commit.toLowerCase(),
+          sha.toLowerCase(),
+        ]);
+      const getAncestorTree = async (sha: string) => {
+        const key = ancestorKey(sha);
+        const cached = ancestorTrees.get(key);
+        if (cached) {
+          ancestorTrees.delete(key);
+          ancestorTrees.set(key, cached);
+          return {
+            tree: {
+              sha,
+              truncated: false,
+              tree: cached.entries.map((entry) => ({ ...entry })),
+            },
+            body: Uint8Array.from(cached.body),
+          };
+        }
+        const tree = await getTree(sha);
+        const body = treeBytes(tree.tree);
+        if (objectId("tree", body) !== sha)
+          fail("bad-response", "GitHub tree does not match requested id");
+        ancestorTrees.set(key, {
+          entries: tree.tree.map((entry) => ({ ...entry })),
+          body: Uint8Array.from(body),
+        });
+        if (ancestorTrees.size > ancestorTreeLimit)
+          ancestorTrees.delete(ancestorTrees.keys().next().value!);
+        return { tree, body };
+      };
       let selected = rootId;
       for (const part of parts) {
-        const tree = await getTree(selected);
-        const body = treeBytes(tree.tree);
-        if (objectId("tree", body) !== selected)
-          fail("bad-response", "GitHub tree does not match requested id");
+        const { tree, body } = await getAncestorTree(selected);
         trees[selected] = b64(body);
         const child = tree.tree.find((entry) => entry.path === part);
         if (!child) return fail("not-found", "GitHub folder not found");
