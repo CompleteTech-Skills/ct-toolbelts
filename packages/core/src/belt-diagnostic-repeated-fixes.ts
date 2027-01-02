@@ -23,22 +23,59 @@ export type BeltRepeatedFixSummary = {
   groups: BeltDiagnosticGroup[];
 };
 
-function isQuotedField(field: string): boolean {
-  return field.length >= 2 && field.startsWith('"') && field.endsWith('"');
-}
-
-function toFieldShape(field: string): string {
-  if (isQuotedField(field)) return field;
-  return field.replace(/\[\d+\]/g, "[]");
-}
-
-function toEntryPath(field: string): string {
-  if (isQuotedField(field)) return "$";
+function analyzeFieldPath(field: string): {
+  fieldShape: string;
+  entry: string;
+} {
+  let shape = "";
   let lastIndexEnd = -1;
-  for (const match of field.matchAll(/\[\d+\]/g)) {
-    lastIndexEnd = (match.index ?? 0) + match[0].length;
+  let inQuotes = false;
+  let i = 0;
+
+  while (i < field.length) {
+    const ch = field[i];
+    if (inQuotes) {
+      if (ch === "\\" && i + 1 < field.length) {
+        shape += field.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        inQuotes = false;
+      }
+      shape += ch;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+      shape += ch;
+      i += 1;
+      continue;
+    }
+
+    if (ch === "[") {
+      let j = i + 1;
+      while (j < field.length && field[j] >= "0" && field[j] <= "9") {
+        j += 1;
+      }
+      if (j > i + 1 && j < field.length && field[j] === "]") {
+        shape += "[]";
+        lastIndexEnd = j + 1;
+        i = j + 1;
+        continue;
+      }
+    }
+
+    shape += ch;
+    i += 1;
   }
-  return lastIndexEnd >= 0 ? field.slice(0, lastIndexEnd) : "$";
+
+  return {
+    fieldShape: shape,
+    entry: lastIndexEnd >= 0 ? field.slice(0, lastIndexEnd) : "$",
+  };
 }
 
 function groupKey(fieldShape: string, message: string, fix: string): string {
@@ -72,8 +109,7 @@ export function groupRepeatedBeltProblems(
   >();
 
   for (const { problem } of ordered) {
-    const fieldShape = toFieldShape(problem.field);
-    const entry = toEntryPath(problem.field);
+    const { fieldShape, entry } = analyzeFieldPath(problem.field);
     const key = groupKey(fieldShape, problem.message, problem.fix);
 
     allEntries.add(entry);
