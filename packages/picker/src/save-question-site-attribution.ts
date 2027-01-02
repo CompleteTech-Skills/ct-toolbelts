@@ -129,14 +129,17 @@ export function saveQuestionSiteAttributionView(
   question: SaveQuestion,
   selected?: readonly ItemRef[],
 ): ViewNode {
-  const selectedIndexes = new Set(
-    (
-      selected ??
-      question.items.filter((item) => item.checked).map((item) => item.ref)
-    ).map((ref) =>
-      question.items.findIndex((item) => refKey(item.ref) === refKey(ref)),
-    ),
-  );
+  const indexByRef = new Map<string, number>();
+  for (const [index, entry] of question.items.entries()) {
+    const key = refKey(entry.ref);
+    if (!indexByRef.has(key)) indexByRef.set(key, index);
+  }
+  const selectedIndexes = new Set<number>();
+  for (const ref of selected ??
+    question.items.filter((item) => item.checked).map((item) => item.ref)) {
+    const index = indexByRef.get(refKey(ref));
+    if (index !== undefined) selectedIndexes.add(index);
+  }
   const attribution = describeSaveQuestionSiteAttribution(
     question,
     question.items.map((entry) => entry.ref),
