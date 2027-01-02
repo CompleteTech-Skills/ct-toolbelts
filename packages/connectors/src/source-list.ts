@@ -411,6 +411,9 @@ export async function loadSources(options: {
   // Supply only IDs the user explicitly opted into after registration is explained.
   lobehubOptIns?: ReadonlySet<string>;
 }): Promise<{ state: SourceState; notices: SourceNotice[] }> {
+  const readSaved = options.readSaved.bind(options);
+  const save = options.save.bind(options);
+  const fetchText = options.fetchText?.bind(options);
   const builtIn = parseSourceList(JSON.stringify(BUILT_IN_SOURCES));
   // The built-in disabled flag is a local default, not a remote disable.
   const builtInUpdate: SourceList = {
@@ -434,7 +437,7 @@ export async function loadSources(options: {
   const notices: SourceNotice[] = [];
   let saved: string | undefined;
   try {
-    saved = await options.readSaved();
+    saved = await readSaved();
   } catch {
     readFailed = true;
     notices.push({
@@ -455,9 +458,9 @@ export async function loadSources(options: {
   const builtInResult = applySourceUpdate(state, builtInUpdate, optIns);
   state = builtInResult.state;
   notices.push(...builtInResult.notices);
-  if (options.fetchText) {
+  if (fetchText) {
     try {
-      const fetched = parseSourceList(await options.fetchText(SOURCE_LIST_URL));
+      const fetched = parseSourceList(await fetchText(SOURCE_LIST_URL));
       const result = applySourceUpdate(state, fetched, optIns);
       state = result.state;
       notices.push(...result.notices);
@@ -471,7 +474,7 @@ export async function loadSources(options: {
   }
   if (!readFailed && (damagedSavedState || !equalState(beforeUpdates, state))) {
     try {
-      await options.save(JSON.stringify(state));
+      await save(JSON.stringify(state));
     } catch {
       notices.push({
         kind: "save-failed",
