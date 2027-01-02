@@ -278,8 +278,11 @@ function parseState(text: string | undefined): State {
       if (!key || !Number.isSafeInteger(count) || count < 0)
         return emptyState();
     }
+    const blocks: Record<string, number> = {};
     for (const [source, retryAt] of Object.entries(candidate.blocks)) {
-      if (!source || !Number.isFinite(retryAt)) return emptyState();
+      if (source && Number.isFinite(retryAt)) {
+        blocks[source] = retryAt;
+      }
     }
     const results: Record<string, StoredResult> = {};
     for (const [key, result] of Object.entries(candidate.results)) {
@@ -295,7 +298,7 @@ function parseState(text: string | undefined): State {
         results[key] = result as StoredResult;
       }
     }
-    return { ...candidate, results };
+    return { ...candidate, blocks, results };
   } catch {
     return emptyState();
   }
