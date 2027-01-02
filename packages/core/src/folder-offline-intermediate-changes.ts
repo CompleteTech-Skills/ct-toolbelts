@@ -48,21 +48,29 @@ export type CachedSkillFolderRevisionSequence = {
   endpointGap: IncompleteCachedSkillFolderRevisionDiff | null;
 };
 
-function typesForPath(
+const CHANGE_TYPES: readonly FolderRevisionChangeType[] = [
+  "added",
+  "removed",
+  "byteChanged",
+  "executableOnly",
+  "executableChanged",
+];
+
+function indexChangeTypes(
   diff: CachedSkillFolderRevisionDiff,
-  path: string,
-): FolderRevisionChangeType[] {
-  const types: FolderRevisionChangeType[] = [];
-  for (const type of [
-    "added",
-    "removed",
-    "byteChanged",
-    "executableOnly",
-    "executableChanged",
-  ] as const) {
-    if (diff[type].includes(path)) types.push(type);
+): Map<string, FolderRevisionChangeType[]> {
+  const typesByPath = new Map<string, FolderRevisionChangeType[]>();
+  for (const type of CHANGE_TYPES) {
+    for (const path of diff[type]) {
+      let types = typesByPath.get(path);
+      if (!types) {
+        types = [];
+        typesByPath.set(path, types);
+      }
+      if (types[types.length - 1] !== type) types.push(type);
+    }
   }
-  return types;
+  return typesByPath;
 }
 
 function isChanged(diff: CachedSkillFolderRevisionDiff): boolean {
@@ -145,17 +153,14 @@ export async function compareCachedSkillFolderRevisionSequence(
     }
     steps.push({ step, from, to, diff: result, missing: [] });
     if (!isChanged(result)) continue;
-    const paths = new Set([
-      ...result.added,
-      ...result.removed,
-      ...result.byteChanged,
-      ...result.executableOnly,
-      ...result.executableChanged,
-    ]);
-    for (const path of paths) {
-      const changes = pathChanges.get(path) ?? [];
-      changes.push({ step, from, to, types: typesForPath(result, path) });
-      pathChanges.set(path, changes);
+    const typesByPath = indexChangeTypes(result);
+    for (const [path, types] of typesByPath) {
+      let changes = pathChanges.get(path);
+      if (!changes) {
+        changes = [];
+        pathChanges.set(path, changes);
+      }
+      changes.push({ step, from, to, types });
     }
   }
 
@@ -169,11 +174,11 @@ export async function compareCachedSkillFolderRevisionSequence(
 
   const intermediateOnly: IntermediateFolderPath[] = [];
   if (netChanges) {
+    const netTypesByPath = indexChangeTypes(netChanges);
     for (const [path, changes] of [...pathChanges].sort(([a], [b]) =>
       a < b ? -1 : a > b ? 1 : 0,
     )) {
-      if (!typesForPath(netChanges, path).length)
-        intermediateOnly.push({ path, changes });
+      if (!netTypesByPath.has(path)) intermediateOnly.push({ path, changes });
     }
   }
 
