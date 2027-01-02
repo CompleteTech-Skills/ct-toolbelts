@@ -1,5 +1,6 @@
 export type SeenEvent = (
-  { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
+  | { kind: "skill"; serverId?: never; skillId?: string }
+  | { kind: "tool"; serverId: string; skillId?: never }
 ) & {
   name: string;
   event:
@@ -16,7 +17,8 @@ export type SeenEvent = (
 };
 
 export type UsageItem = (
-  { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
+  | { kind: "skill"; serverId?: never; skillId?: string }
+  | { kind: "tool"; serverId: string; skillId?: never }
 ) & {
   name: string;
   tokens: number;
@@ -37,7 +39,8 @@ export type Usage = {
 };
 
 export type UsageEventTrace = (
-  { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
+  | { kind: "skill"; serverId?: never; skillId?: string }
+  | { kind: "tool"; serverId: string; skillId?: never }
 ) & {
   position: number;
   name: string;
@@ -91,6 +94,16 @@ function appendText(estimate: EstimatedItem, text: string): void {
   estimate.lastCodeUnit = text.charCodeAt(text.length - 1);
 }
 
+function eventIdentityKey(event: SeenEvent): string {
+  if (event.kind === "tool") {
+    return JSON.stringify(["tool", event.serverId, event.name]);
+  }
+  if (event.skillId !== undefined) {
+    return JSON.stringify(["skill", "id", event.skillId]);
+  }
+  return JSON.stringify(["skill", event.name]);
+}
+
 /** Report agent usage when available; otherwise estimate it from observed events. */
 export function contextUsage(input: {
   reported?: readonly UsageItem[];
@@ -111,6 +124,18 @@ export function contextUsage(input: {
     ) {
       throw new TypeError("Unknown usage event kind or event name");
     }
+    if (event.kind === "tool" && event.skillId !== undefined) {
+      throw new TypeError("Tool usage event must not include skillId");
+    }
+    if (
+      event.kind === "skill" &&
+      event.skillId !== undefined &&
+      (typeof event.skillId !== "string" || event.skillId.length === 0)
+    ) {
+      throw new TypeError(
+        "Skill usage event skillId must be a non-empty string",
+      );
+    }
   }
 
   if (input.reported !== undefined) {
@@ -121,35 +146,26 @@ export function contextUsage(input: {
     };
   }
 
-  const byKind = new Map<
-    SeenEvent["kind"],
-    Map<string, Map<string, EstimatedItem>>
-  >();
+  const byKey = new Map<string, EstimatedItem>();
   const items: EstimatedItem[] = [];
   const eventTrace: UsageEventTrace[] | undefined = input.trace
     ? []
     : undefined;
 
   for (const [position, event] of input.events.entries()) {
-    let byName = byKind.get(event.kind);
-    if (byName === undefined) {
-      byName = new Map();
-      byKind.set(event.kind, byName);
-    }
-
-    const serverId = event.kind === "tool" ? event.serverId : "";
-    let byServer = byName.get(serverId);
-    if (byServer === undefined) {
-      byServer = new Map();
-      byName.set(serverId, byServer);
-    }
-    let estimate = byServer.get(event.name);
+    const key = eventIdentityKey(event);
+    let estimate = byKey.get(key);
     if (estimate === undefined) {
       estimate = {
         item: {
           ...(event.kind === "tool"
             ? { kind: "tool" as const, serverId: event.serverId }
-            : { kind: "skill" as const }),
+            : {
+                kind: "skill" as const,
+                ...(event.skillId !== undefined
+                  ? { skillId: event.skillId }
+                  : {}),
+              }),
           name: event.name,
           tokens: 0,
           loaded: false,
@@ -163,7 +179,7 @@ export function contextUsage(input: {
         codeMode: event.codeMode ?? false,
         currentOnly: false,
       };
-      byServer.set(event.name, estimate);
+      byKey.set(key, estimate);
       items.push(estimate);
     }
 
@@ -276,7 +292,11 @@ export function contextUsage(input: {
           serverId: event.serverId,
         });
       } else {
-        eventTrace.push({ ...checkpoint, kind: "skill" });
+        eventTrace.push({
+          ...checkpoint,
+          kind: "skill",
+          ...(event.skillId !== undefined ? { skillId: event.skillId } : {}),
+        });
       }
     }
   }
