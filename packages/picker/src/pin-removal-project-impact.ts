@@ -8,6 +8,7 @@ import {
 import {
   comparePinCoverageAcrossProjects,
   type PinCoverageProject,
+  type PinCoverageResult,
   type SharedPinCoverage,
 } from "./pin-coverage-project-intersection.ts";
 import {
@@ -72,12 +73,13 @@ const validAgents: readonly PinAgent[] = [
   "pi",
 ];
 
+function projectKey(path: string): string {
+  const normalized = resolve(path);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
 function sameProject(left: string, right: string): boolean {
-  const a = resolve(left);
-  const b = resolve(right);
-  return process.platform === "win32"
-    ? a.toLowerCase() === b.toLowerCase()
-    : a === b;
+  return projectKey(left) === projectKey(right);
 }
 
 function samePin(left: SavedPin, right: SavedPin): boolean {
@@ -102,26 +104,53 @@ function storeFrom(pins: readonly SavedPin[]): PinStore {
   });
 }
 
-function coverageSource(
+type BeltPinCoverage = {
+  everySession: boolean;
+  projectKeys: Set<string>;
+};
+
+function indexBeltCoverage(
   pins: readonly SavedPin[],
-  agent: PinAgent,
   belt: string,
-  project: string,
+): Map<PinAgent, BeltPinCoverage> {
+  const byAgent = new Map<PinAgent, BeltPinCoverage>();
+  for (const pin of pins) {
+    if (pin.belt !== belt) continue;
+    let coverage = byAgent.get(pin.agent);
+    if (!coverage) {
+      coverage = { everySession: false, projectKeys: new Set() };
+      byAgent.set(pin.agent, coverage);
+    }
+    if (pin.project === null) {
+      coverage.everySession = true;
+    } else {
+      coverage.projectKeys.add(projectKey(pin.project));
+    }
+  }
+  return byAgent;
+}
+
+function sourceFromCoverage(
+  everySession: boolean,
+  projectPin: boolean,
 ): SharedPinCoverage["source"] | null {
-  const everySession = pins.some(
-    (pin) => pin.agent === agent && pin.belt === belt && pin.project === null,
-  );
-  const projectPin = pins.some(
-    (pin) =>
-      pin.agent === agent &&
-      pin.belt === belt &&
-      pin.project !== null &&
-      sameProject(pin.project, project),
-  );
   if (everySession && projectPin) return "every-session-and-project-pins";
   if (everySession) return "every-session";
   if (projectPin) return "project-pins";
   return null;
+}
+
+function indexBeltProjects(
+  report: PinCoverageResult,
+  belt: string,
+): Set<string> {
+  const covered = new Set<string>();
+  for (const entry of report.projects) {
+    if (entry.belts.includes(belt)) {
+      covered.add(projectKey(entry.path));
+    }
+  }
+  return covered;
 }
 
 /** Combine removal, project intersection, and session grid previews without writing settings. */
@@ -184,74 +213,66 @@ export async function previewPinRemovalProjectImpact(
     ...previewInput,
   });
 
-  const beforeByAgent = new Map();
-  const afterByAgent = new Map();
+  const beforeCoverage = indexBeltCoverage(originalPins, request.belt);
+  const afterCoverage = indexBeltCoverage(afterPins, request.belt);
+  const beforeByAgent = new Map<PinAgent, Set<string>>();
+  const afterByAgent = new Map<PinAgent, Set<string>>();
   for (const agent of request.agents) {
-    beforeByAgent.set(
+    const beforeReport = await comparePinCoverageAcrossProjects({
+      store: beforeStore,
       agent,
-      await comparePinCoverageAcrossProjects({
-        store: beforeStore,
-        agent,
-        projects: request.projects,
-      }),
-    );
-    afterByAgent.set(
+      projects: request.projects,
+    });
+    const afterReport = await comparePinCoverageAcrossProjects({
+      store: afterStore,
       agent,
-      await comparePinCoverageAcrossProjects({
-        store: afterStore,
-        agent,
-        projects: request.projects,
-      }),
-    );
+      projects: request.projects,
+    });
+    beforeByAgent.set(agent, indexBeltProjects(beforeReport, request.belt));
+    afterByAgent.set(agent, indexBeltProjects(afterReport, request.belt));
   }
 
+  const projectByName = new Map<string, PinCoverageProject>();
+  const projectKeyByName = new Map<string, string>();
+  for (const project of request.projects) {
+    projectByName.set(project.name, project);
+    projectKeyByName.set(project.name, projectKey(project.path));
+  }
+
+  const lookupByAgent = new Map<
+    PinAgent,
+    Map<string, PinRemovalProjectCoverage>
+  >();
   const agents: PinRemovalAgentImpact[] = request.agents.map((agent) => {
-    const before = beforeByAgent.get(agent);
-    const after = afterByAgent.get(agent);
+    const beforeCovered = beforeByAgent.get(agent)!;
+    const afterCovered = afterByAgent.get(agent)!;
+    const beforeAgentPins = beforeCoverage.get(agent);
+    const afterAgentPins = afterCoverage.get(agent);
+    const byProject = new Map<string, PinRemovalProjectCoverage>();
+    lookupByAgent.set(agent, byProject);
     return {
       agent,
       projects: request.projects.map((project) => {
-        const beforeProject = before.projects.find(
-          (entry: PinCoverageProject & { belts: string[] }) =>
-            sameProject(entry.path, project.path),
-        );
-        const afterProject = after.projects.find(
-          (entry: PinCoverageProject & { belts: string[] }) =>
-            sameProject(entry.path, project.path),
-        );
-        const beforeProjectPin = originalPins.some(
-          (pin) =>
-            pin.agent === agent &&
-            pin.belt === request.belt &&
-            pin.project !== null &&
-            sameProject(pin.project, project.path),
-        );
-        const afterProjectPin = afterPins.some(
-          (pin) =>
-            pin.agent === agent &&
-            pin.belt === request.belt &&
-            pin.project !== null &&
-            sameProject(pin.project, project.path),
-        );
-        return {
+        const key = projectKeyByName.get(project.name)!;
+        const beforeProjectPin = beforeAgentPins?.projectKeys.has(key) ?? false;
+        const afterProjectPin = afterAgentPins?.projectKeys.has(key) ?? false;
+        const entry: PinRemovalProjectCoverage = {
           ...project,
-          before: beforeProject?.belts.includes(request.belt) ?? false,
-          after: afterProject?.belts.includes(request.belt) ?? false,
-          beforeSource: coverageSource(
-            originalPins,
-            agent,
-            request.belt,
-            project.path,
+          before: beforeCovered.has(key),
+          after: afterCovered.has(key),
+          beforeSource: sourceFromCoverage(
+            beforeAgentPins?.everySession ?? false,
+            beforeProjectPin,
           ),
-          afterSource: coverageSource(
-            afterPins,
-            agent,
-            request.belt,
-            project.path,
+          afterSource: sourceFromCoverage(
+            afterAgentPins?.everySession ?? false,
+            afterProjectPin,
           ),
           beforeProjectPin,
           afterProjectPin,
         };
+        if (!byProject.has(key)) byProject.set(key, entry);
+        return entry;
       }),
     };
   });
@@ -280,18 +301,14 @@ export async function previewPinRemovalProjectImpact(
     agents,
     sessionGrid,
     inspectProject(name) {
-      const project = request.projects.find(
-        (candidate) => candidate.name === name,
-      );
+      const project = projectByName.get(name);
       if (!project) throw new RangeError(`Unknown project: ${name}`);
+      const key = projectKeyByName.get(name)!;
       return {
         project: { ...project },
         removalPreview,
         byAgent: request.agents.map((agent) => {
-          const impact = agents.find((entry) => entry.agent === agent)!;
-          const projectImpact = impact.projects.find((entry) =>
-            sameProject(entry.path, project.path),
-          )!;
+          const projectImpact = lookupByAgent.get(agent)!.get(key)!;
           return {
             agent,
             before: projectImpact.before,
