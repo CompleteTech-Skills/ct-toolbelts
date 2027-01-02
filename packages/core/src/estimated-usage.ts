@@ -1,5 +1,6 @@
 export type SeenEvent = (
-  { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
+  | { kind: "skill"; serverId?: never; skillId?: string }
+  | { kind: "tool"; serverId: string; skillId?: never }
 ) & {
   name: string;
   event:
@@ -16,7 +17,8 @@ export type SeenEvent = (
 };
 
 export type UsageItem = (
-  { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
+  | { kind: "skill"; serverId?: never; skillId?: string }
+  | { kind: "tool"; serverId: string; skillId?: never }
 ) & {
   name: string;
   tokens: number;
@@ -37,7 +39,8 @@ export type Usage = {
 };
 
 export type UsageEventTrace = (
-  { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
+  | { kind: "skill"; serverId?: never; skillId?: string }
+  | { kind: "tool"; serverId: string; skillId?: never }
 ) & {
   position: number;
   name: string;
@@ -103,6 +106,10 @@ export function contextUsage(input: {
       !eventNames.has(event.event) ||
       (event.kind === "tool" &&
         (typeof event.serverId !== "string" || event.serverId.length === 0)) ||
+      (event.kind === "tool" && event.skillId !== undefined) ||
+      (event.kind === "skill" &&
+        event.skillId !== undefined &&
+        (typeof event.skillId !== "string" || event.skillId.length === 0)) ||
       (event.textMode !== undefined &&
         event.textMode !== "current" &&
         event.textMode !== "additional") ||
@@ -137,19 +144,33 @@ export function contextUsage(input: {
       byKind.set(event.kind, byName);
     }
 
-    const serverId = event.kind === "tool" ? event.serverId : "";
+    const serverId =
+      event.kind === "tool"
+        ? event.serverId
+        : event.skillId === undefined
+          ? ""
+          : "skillId";
+    const itemKey =
+      event.kind === "skill" && event.skillId !== undefined
+        ? event.skillId
+        : event.name;
     let byServer = byName.get(serverId);
     if (byServer === undefined) {
       byServer = new Map();
       byName.set(serverId, byServer);
     }
-    let estimate = byServer.get(event.name);
+    let estimate = byServer.get(itemKey);
     if (estimate === undefined) {
       estimate = {
         item: {
           ...(event.kind === "tool"
             ? { kind: "tool" as const, serverId: event.serverId }
-            : { kind: "skill" as const }),
+            : {
+                kind: "skill" as const,
+                ...(event.skillId !== undefined
+                  ? { skillId: event.skillId }
+                  : {}),
+              }),
           name: event.name,
           tokens: 0,
           loaded: false,
@@ -163,8 +184,10 @@ export function contextUsage(input: {
         codeMode: event.codeMode ?? false,
         currentOnly: false,
       };
-      byServer.set(event.name, estimate);
+      byServer.set(itemKey, estimate);
       items.push(estimate);
+    } else if (event.kind === "skill" && event.skillId !== undefined) {
+      estimate.item.name = event.name;
     }
 
     const beforeTokens = estimate.item.tokens;
@@ -276,7 +299,11 @@ export function contextUsage(input: {
           serverId: event.serverId,
         });
       } else {
-        eventTrace.push({ ...checkpoint, kind: "skill" });
+        eventTrace.push({
+          ...checkpoint,
+          kind: "skill",
+          ...(event.skillId !== undefined ? { skillId: event.skillId } : {}),
+        });
       }
     }
   }
