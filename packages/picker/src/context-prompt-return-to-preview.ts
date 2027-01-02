@@ -50,6 +50,10 @@ function sameKey(
   );
 }
 
+function copyState(state: ContextPromptState): ContextPromptState {
+  return structuredClone(state);
+}
+
 function copyForm(values: ActionValues): ActionValues {
   const form: Record<string, string[]> = {};
   for (const name of ["action", "agent", "model", "tokens", "editId"]) {
@@ -109,7 +113,7 @@ export function createContextPromptReturnToPreview(
 
   function refresh(current: Suspension, request: ContextPromptRequest) {
     current.request = request;
-    current.state = current.flow.refresh(request);
+    current.state = copyState(current.flow.refresh(request));
   }
 
   function activeSuspension(
@@ -144,9 +148,9 @@ export function createContextPromptReturnToPreview(
   ) {
     current.state =
       request === current.request
-        ? state
-        : current.flow.refresh(current.request);
-    return current.state;
+        ? copyState(state)
+        : copyState(current.flow.refresh(current.request));
+    return copyState(current.state);
   }
 
   // Keep the displayed flow intact until the latest settings read wins.
@@ -163,7 +167,7 @@ export function createContextPromptReturnToPreview(
     try {
       await current.callback({
         selectedItemIds: [...current.selectedItemIds],
-        state: current.state,
+        state: copyState(current.state),
       });
     } finally {
       claimed.busy = false;
@@ -185,8 +189,8 @@ export function createContextPromptReturnToPreview(
       };
       suspended = current;
       const state = await current.flow.open(current.request);
-      if (current === suspended) current.state = state;
-      return state;
+      if (current === suspended) current.state = copyState(state);
+      return copyState(state);
     },
 
     async edit(nextRequest) {
@@ -207,7 +211,7 @@ export function createContextPromptReturnToPreview(
           editing.flow = flow;
           return recordState(editing, request, state);
         }
-        return state;
+        return copyState(state);
       } finally {
         editing.reading = false;
       }
@@ -219,7 +223,7 @@ export function createContextPromptReturnToPreview(
       // Rejected forms must not displace another submission or its draft.
       const values = copyForm(submitted);
       const problem = current.flow.validate(values, current.reading);
-      if (problem) return { state: problem, resumed: false };
+      if (problem) return { state: copyState(problem), resumed: false };
       let saved;
       const action = contextSizeAction(values);
       if (action === "save-context-size" || action === "skip-context-size") {
@@ -260,7 +264,7 @@ export function createContextPromptReturnToPreview(
     async cancel(activeRequest) {
       const current = activeSuspension(activeRequest, "report");
       if (!current) return false;
-      current.state = current.flow.dismiss(current.request);
+      current.state = copyState(current.flow.dismiss(current.request));
       return resumeCurrent(current);
     },
 

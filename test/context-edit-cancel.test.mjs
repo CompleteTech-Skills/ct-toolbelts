@@ -831,7 +831,8 @@ test("only one callback can run for a selection, even on a retry", async () => {
   await assert.rejects(preview.handle(cancel), /preview unavailable/);
   assert.equal(await preview.resume(), true);
   assert.equal(attempts.length, 2);
-  assert.equal(attempts[1].state, attempts[0].state);
+  assert.notEqual(attempts[1].state, attempts[0].state);
+  assert.deepEqual(attempts[1].state, attempts[0].state);
   assert.equal(attempts[1].state.cancelled, true);
   assert.equal(file.writes, 1);
 });
