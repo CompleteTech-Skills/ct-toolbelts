@@ -374,12 +374,13 @@ export function createGitHubSnapshotReader(options: {
             if (chunk.done) break;
             if (!(chunk.value instanceof Uint8Array))
               fail("bad-response", "Invalid GitHub blob body");
-            length += chunk.value!.length;
-            if (length > maxBytes - downloaded)
+            const value = chunk.value!;
+            if (value.byteLength > maxBytes - downloaded - length)
               fail("too-large", "GitHub folder exceeds configured limits");
-            if (length > item.size!)
+            if (value.byteLength > item.size! - length)
               fail("bad-response", "GitHub blob size does not match listing");
-            chunks.push(chunk.value!);
+            length += value.byteLength;
+            chunks.push(new Uint8Array(value));
           }
         } catch (error) {
           await reader.cancel().catch(() => {});

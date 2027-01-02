@@ -120,40 +120,35 @@ export function otherItemsSizeRankRangeSection(
   ];
 
   if (result.knownItems.length > 0) {
-    children.push(
-      el(
-        "ul",
+    const knownItems = result.knownItems;
+    const knownListItems = knownItems.map((item, index) => {
+      // knownItems is sorted descending by size, so equal sizes are adjacent.
+      const tied =
+        (index > 0 && knownItems[index - 1]?.tokens === item.tokens) ||
+        (index + 1 < knownItems.length &&
+          knownItems[index + 1]?.tokens === item.tokens);
+      const tieNote = tied ? " (tied)" : "";
+      return el(
+        "li",
         {},
-        ...result.knownItems.map((item) => {
-          const tied =
-            result.knownItems.filter(
-              (candidate) => candidate.tokens === item.tokens,
-            ).length > 1;
-          const tieNote = tied ? " (tied)" : "";
-          return el(
-            "li",
-            {},
-            `${item.kind} ${item.name} [report position ${item.position}]: about ${item.tokens} tokens; rank ${rankLabel(item.knownRank)}${tieNote} among known sizes; possible rank ${rangeLabel(item.possibleRankRange)} with missing sizes supplied.`,
-          );
-        }),
-      ),
-    );
+        `${item.kind} ${item.name} [report position ${item.position}]: about ${item.tokens} tokens; rank ${rankLabel(item.knownRank)}${tieNote} among known sizes; possible rank ${rangeLabel(item.possibleRankRange)} with missing sizes supplied.`,
+      );
+    });
+    children.push({ tag: "ul", attrs: {}, children: knownListItems });
   }
   if (result.unknownItems.length > 0) {
-    children.push(
-      el("p", {}, "Items with missing size:"),
+    const unknownListItems = result.unknownItems.map((item) =>
       el(
-        "ul",
+        "li",
         {},
-        ...result.unknownItems.map((item) =>
-          el(
-            "li",
-            {},
-            `${item.kind} ${item.name} [report position ${item.position}]: size not known.`,
-          ),
-        ),
+        `${item.kind} ${item.name} [report position ${item.position}]: size not known.`,
       ),
     );
+    children.push(el("p", {}, "Items with missing size:"), {
+      tag: "ul",
+      attrs: {},
+      children: unknownListItems,
+    });
   }
   if (result.knownItems.length === 0 && result.unknownItems.length === 0) {
     children.push(el("p", {}, "No external items are reported."));
