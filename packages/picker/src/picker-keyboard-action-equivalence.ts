@@ -13,6 +13,13 @@ export type KeyboardActionAmbiguity = {
   readonly message: string;
 };
 
+export type LocatedKeyboardAction = {
+  readonly id: string;
+  readonly label: string;
+  readonly position: number;
+  readonly target: string;
+};
+
 type LocatedElement = {
   readonly element: ViewElement;
   readonly ancestors: readonly ViewElement[];
@@ -171,6 +178,52 @@ function isSubmitter(element: ViewElement): boolean {
       (attr(element, "type") ?? "text").toLowerCase(),
     )
   );
+}
+
+/** Describe the action behind one currently reachable, identified keyboard control. */
+export function keyboardActionForId(
+  view: PickerView,
+  id: string,
+): LocatedKeyboardAction | null {
+  const order = checkKeyboardReadingOrder(view);
+  const elements = allElements(view.body);
+  const located = elements.find(({ element }) => attr(element, "id") === id);
+  if (!located) return null;
+  const control = order.keyboardOrder.find((candidate) => candidate.id === id);
+  if (!control) return null;
+  const { element, ancestors } = located;
+  const tag = element.tag.toLowerCase();
+  let target: string | null = null;
+  if (isSubmitter(element)) {
+    const form = formOf(element, ancestors, elements);
+    if (form)
+      target = JSON.stringify(["submit", targetFor(form, element, elements)]);
+  } else if (
+    tag === "input" &&
+    ["checkbox", "radio"].includes(
+      (attr(element, "type") ?? "text").toLowerCase(),
+    )
+  ) {
+    const form = ownerOf(located, elements);
+    const name = attr(element, "name");
+    const value = attr(element, "value");
+    if (form && name && value !== undefined) {
+      target = JSON.stringify([
+        "choice",
+        attr(form, "id") ?? "",
+        attr(element, "type")?.toLowerCase() ?? "checkbox",
+        name,
+        value,
+      ]);
+    }
+  }
+  if (target === null) return null;
+  return {
+    id,
+    label: control.label,
+    position: control.keyboardIndex + 1,
+    target,
+  };
 }
 
 /** Find equally announced keyboard submit controls that reach different form targets. */
