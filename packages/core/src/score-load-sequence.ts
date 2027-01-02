@@ -34,44 +34,72 @@ const LEVEL_RANK: Record<NonNullable<LoadScore["level"]>, number> = {
   "strong-warning": 3,
 };
 
-function wholeTokenItemValue(item: LoadItem): number | null {
-  if (
-    "definitionInContext" in item ||
-    "inContext" in item ||
-    "residentTokens" in item
-  ) {
+function wholeTokenItem(
+  item: LoadItem,
+  includeResident: boolean,
+): { tokens: number; present: boolean; countsAsResident: boolean } | null {
+  if (item === null || typeof item !== "object" || "residentTokens" in item) {
     return null;
   }
   const prototype = Object.getPrototypeOf(item);
   if (prototype !== Object.prototype && prototype !== null) return null;
   const keys = Reflect.ownKeys(item);
+  let hasResident = false;
+  let hasInContext = false;
+  let hasDefinitionInContext = false;
+  for (const key of keys) {
+    if (typeof key !== "string") return null;
+    if (key === "resident") hasResident = true;
+    else if (key === "inContext") hasInContext = true;
+    else if (key === "definitionInContext") hasDefinitionInContext = true;
+    else if (key !== "kind" && key !== "tokens" && key !== "loaded") {
+      return null;
+    }
+    const descriptor = Object.getOwnPropertyDescriptor(item, key);
+    if (
+      !descriptor ||
+      !Object.hasOwn(descriptor, "value") ||
+      !descriptor.enumerable
+    ) {
+      return null;
+    }
+  }
   if (
-    !keys.every(
-      (key) =>
-        typeof key === "string" &&
-        (key === "kind" ||
-          key === "tokens" ||
-          key === "loaded" ||
-          key === "resident") &&
-        Object.hasOwn(
-          Object.getOwnPropertyDescriptor(item, key) ?? {},
-          "value",
-        ),
-    )
+    (!hasInContext && "inContext" in item) ||
+    (!hasDefinitionInContext && "definitionInContext" in item)
   ) {
     return null;
   }
+  const kind = item.kind;
   const tokens = item.tokens;
+  const loaded = item.loaded;
+  const resident = hasResident ? item.resident : undefined;
+  const inContext = hasInContext ? item.inContext : undefined;
+  const definitionInContext = hasDefinitionInContext
+    ? item.definitionInContext
+    : undefined;
   if (
-    (item.kind !== "skill" && item.kind !== "tool") ||
+    (kind !== "skill" && kind !== "tool") ||
     !Number.isSafeInteger(tokens) ||
     tokens < 0 ||
-    typeof item.loaded !== "boolean" ||
-    (item.resident !== undefined && typeof item.resident !== "boolean")
+    typeof loaded !== "boolean" ||
+    (resident !== undefined && typeof resident !== "boolean") ||
+    (inContext !== undefined && typeof inContext !== "boolean") ||
+    (definitionInContext !== undefined &&
+      typeof definitionInContext !== "boolean")
   ) {
     return null;
   }
-  return tokens;
+  const countsAsResidentFlag = includeResident && Boolean(resident);
+  const present =
+    inContext !== false &&
+    Boolean(loaded || countsAsResidentFlag || inContext) &&
+    !(kind === "tool" && definitionInContext === false);
+  return {
+    tokens,
+    present,
+    countsAsResident: countsAsResidentFlag && present,
+  };
 }
 
 /** Returns null when aggregation could change the original scorer's behavior. */
@@ -94,12 +122,12 @@ function scoreWholeTokenSequence(
   let residentTokens = aggregateTokens;
 
   for (const item of startingItems) {
-    const itemTokens = wholeTokenItemValue(item);
-    if (itemTokens === null) return null;
-    if (!item.loaded && !item.resident) continue;
+    const parsed = wholeTokenItem(item, true);
+    if (parsed === null) return null;
+    if (!parsed.present) continue;
     itemCount += 1;
-    tokens += itemTokens;
-    if (item.resident) residentTokens += itemTokens;
+    tokens += parsed.tokens;
+    if (parsed.countsAsResident) residentTokens += parsed.tokens;
   }
 
   if (
@@ -124,12 +152,12 @@ function scoreWholeTokenSequence(
     for (let itemIndex = 0; itemIndex < group.length; itemIndex += 1) {
       if (!(itemIndex in group) || group[itemIndex] === undefined) return null;
       const item = group[itemIndex];
-      const itemTokens = wholeTokenItemValue(item);
-      if (itemTokens === null) return null;
+      const parsed = wholeTokenItem(item, false);
+      if (parsed === null) return null;
       // Sequence additions are copied with resident:false before scoring.
-      if (!item.loaded) continue;
+      if (!parsed.present) continue;
       groupCount += 1;
-      groupTokens += itemTokens;
+      groupTokens += parsed.tokens;
     }
     itemCount += groupCount;
     tokens += groupTokens;
