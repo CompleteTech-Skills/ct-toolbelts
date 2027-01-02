@@ -29,6 +29,7 @@ import {
   readChoiceScenarioReadingAction,
   type ApprovalScenarioName,
 } from "./choice-scenario-reading-view.ts";
+import { choiceOperationComparisonView } from "./choice-operation-comparison.ts";
 import {
   actionForm,
   el,
@@ -40,12 +41,14 @@ import {
 
 export const CHOICE_EXPLANATION_OPEN_ACTION = "open-choice-examples";
 export const CHOICE_EXPLANATION_RETURN_ACTION = "return-to-choice-draft";
+export const CHOICE_OPERATION_COMPARISON_ACTION = "compare-download-and-use";
 
-export type ChoiceExplanationPageMode = "form" | "examples";
+export type ChoiceExplanationPageMode = "form" | "examples" | "comparison";
 
 export type ChoiceExplanationPageStatus =
   | "viewing-form"
   | "viewing-examples"
+  | "viewing-comparison"
   | "returned"
   | "subject-changed"
   | "proposed"
@@ -447,6 +450,15 @@ function addOpenExamplesControls(
     form.attrs,
     ...form.children,
     buildOpenExamplesControls(state),
+    el(
+      "button",
+      {
+        type: "submit",
+        name: "choiceAction",
+        value: CHOICE_OPERATION_COMPARISON_ACTION,
+      },
+      "Compare download and use outcomes",
+    ),
   );
   return nextBody;
 }
@@ -612,6 +624,46 @@ function renderExamplesModeView(
   };
 }
 
+function renderComparisonModeView(
+  state: ChoiceExplanationPageState,
+  transition: ApprovalScopeSwitchResult,
+): PickerView {
+  const target = state.activeTarget;
+  const comparison = choiceOperationComparisonView({
+    scope: target.scope,
+    subjectId: target.subjectId,
+    subjectName: target.subjectName,
+    ...(state.examples?.approvedVersion !== undefined
+      ? { approvedVersion: state.examples.approvedVersion }
+      : {}),
+    ...(state.examples?.nextVersion !== undefined
+      ? { nextVersion: state.examples.nextVersion }
+      : {}),
+    ...(state.examples?.itemId !== undefined
+      ? { itemId: state.examples.itemId }
+      : {}),
+  });
+  return {
+    title: "Choice explanations",
+    body: [
+      el(
+        "section",
+        {},
+        el("h2", {}, "Draft status while comparing operations"),
+        el("p", {}, buildDraftStatusText(state)),
+        ...buildReturnAndCancelControls(state),
+      ),
+      comparison,
+      buildDownloadConsequencesSection(
+        target,
+        downloadConsequencesText(target, state.examples)
+          .downloadConsequencesForNewMembers,
+      ),
+    ],
+    announcement: `${state.message ?? "Showing download and use outcomes."} ${transition.announcement}`,
+  };
+}
+
 function renderPageResult(
   status: ChoiceExplanationPageStatus,
   state: ChoiceExplanationPageState,
@@ -630,7 +682,9 @@ function renderPageResult(
   const view =
     state.mode === "examples"
       ? renderExamplesModeView(state, transition)
-      : renderFormModeView(state, transition, switchView);
+      : state.mode === "comparison"
+        ? renderComparisonModeView(state, transition)
+        : renderFormModeView(state, transition, switchView);
   return makeResult(status, state, transition, view, proposal);
 }
 
@@ -709,7 +763,11 @@ export function renderChoiceExplanationPage(
   state: ChoiceExplanationPageState,
 ): ChoiceExplanationPageResult {
   const status: ChoiceExplanationPageStatus =
-    state.mode === "examples" ? "viewing-examples" : "viewing-form";
+    state.mode === "examples"
+      ? "viewing-examples"
+      : state.mode === "comparison"
+        ? "viewing-comparison"
+        : "viewing-form";
   return renderPageResult(status, state, null);
 }
 
@@ -902,6 +960,57 @@ export function handleChoiceExplanationAction(
       error: false,
     });
     return renderPageResult("viewing-examples", nextState, null);
+  }
+
+  if (action === CHOICE_OPERATION_COMPARISON_ACTION) {
+    if (!matchesTargetBinding(values, currentState.activeTarget)) {
+      const nextState: ChoiceExplanationPageState = Object.freeze({
+        ...currentState,
+        message:
+          "This comparison is out of date for the active target. Review the current target before continuing.",
+        error: true,
+      });
+      return renderPageResult("stale", nextState, null);
+    }
+    const rawSetting = values.setting;
+    let draft = currentState.draft;
+    if (rawSetting !== undefined) {
+      if (!Array.isArray(rawSetting) || rawSetting.length !== 1) {
+        const nextState = Object.freeze({
+          ...currentState,
+          message: "Choose only one approval setting.",
+          error: true,
+        });
+        return renderPageResult("invalid", nextState, null);
+      }
+      const selected = approvalChoices(currentState.activeTarget.scope).find(
+        (choice) => choice.setting === rawSetting[0],
+      );
+      if (!selected) {
+        const nextState = Object.freeze({
+          ...currentState,
+          message: "Choose an approval setting offered for this scope.",
+          error: true,
+        });
+        return renderPageResult("invalid", nextState, null);
+      }
+      draft = Object.freeze({
+        reviewId: currentState.activeTarget.reviewId,
+        scope: currentState.activeTarget.scope,
+        subjectId: currentState.activeTarget.subjectId,
+        subjectName: currentState.activeTarget.subjectName,
+        setting: selected.setting,
+      });
+    }
+    const nextState: ChoiceExplanationPageState = Object.freeze({
+      ...currentState,
+      mode: "comparison",
+      draft,
+      message:
+        "Opened the read-only comparison. Your unsent draft is preserved.",
+      error: false,
+    });
+    return renderPageResult("viewing-comparison", nextState, null);
   }
 
   if (action === CHOICE_EXPLANATION_RETURN_ACTION) {
