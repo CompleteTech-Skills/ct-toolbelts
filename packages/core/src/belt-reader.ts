@@ -51,8 +51,6 @@ const fieldLocation = (field: string, fallback: number) =>
   (field.includes(".") || field.includes("[")
     ? fallback
     : rootLocation(field, fallback));
-const rootFieldName = (field: string) =>
-  /[.\[]/.test(field) ? JSON.stringify(field) : field;
 
 // Quote path syntax and reserved root markers within a mapping key. Its
 // children must also stay separate from real nested fields.
@@ -788,7 +786,7 @@ function validate(
             field === "$"
               ? rootLocation(k, line)
               : location(childPath(field, k), line),
-          field: field === "$" ? rootFieldName(k) : `${field}.${k}`,
+          field: childPath(field, k),
           message: "Unknown field.",
           fix: "Remove this field or use a field in the belt format.",
         });
