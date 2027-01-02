@@ -25,6 +25,10 @@ import {
 } from "./belt-review-provider-evidence.ts";
 import { beltReviewRequest, type BeltReviewFact } from "./belt-review-rows.ts";
 import {
+  findProviderMembersByName,
+  resolveProviderMemberLookup,
+} from "./provider-member-lookup.ts";
+import {
   actionForm,
   el,
   renderPage,
@@ -37,6 +41,8 @@ export const BELT_REVIEW_INSPECT_PROVIDER_ACTION = "inspect-provider";
 export const BELT_REVIEW_RETURN_ACTION = "return-to-group";
 export const BELT_REVIEW_SAVE_ANSWERS_ACTION = "save-draft-answers";
 export const BELT_REVIEW_SUMMARIZE_ACTION = "summarize-questions";
+export const BELT_REVIEW_FIND_MEMBER_ACTION = "find-provider-member";
+export const BELT_REVIEW_OPEN_MEMBER_ACTION = "open-provider-member";
 
 const FALLBACK_PROVIDER_LABEL = "Provider not known";
 const VALID_PROPOSED_ANSWERS = new Set<string>(["approve", "defer", "refuse"]);
@@ -141,6 +147,8 @@ export type BeltReviewQuestionPageState = {
   readonly lastDiff: BeltReviewFactDiff | null;
   readonly lastSummary: BeltReviewQuestionSummary | null;
   readonly notice: string | null;
+  readonly memberQuery: string;
+  readonly focusedMemberId: string | null;
   readonly request: ApprovalRequest;
 };
 
@@ -618,6 +626,7 @@ function renderDiffSection(diff: BeltReviewFactDiff | null): ViewNode[] {
 function renderEvidenceMember(
   member: ProviderEvidenceMember,
   drafts: ReadonlyMap<string, ProposedAnswerDraft>,
+  focusedMemberId: string | null,
 ): ViewNode {
   const draft = drafts.get(member.id);
   const draftText =
@@ -626,7 +635,7 @@ function renderEvidenceMember(
       : "No unsent draft answer";
   return el(
     "li",
-    {},
+    member.id === focusedMemberId ? { "aria-current": "true" } : {},
     el("strong", {}, `${member.kind}: ${member.name}`),
     ` — ID: `,
     el("code", {}, member.id),
@@ -651,6 +660,8 @@ export function createBeltReviewQuestionPage(
   let lastDiff: BeltReviewFactDiff | null = null;
   let lastSummary: BeltReviewQuestionSummary | null = null;
   let notice: string | null = null;
+  let memberQuery = "";
+  let focusedMemberId: string | null = null;
 
   function rereadFacts(): BeltReviewFactDiff {
     const nextRequest = cloneRequest(
@@ -686,6 +697,8 @@ export function createBeltReviewQuestionPage(
       lastDiff,
       lastSummary,
       notice,
+      memberQuery,
+      focusedMemberId,
       request,
     });
   }
@@ -773,12 +786,69 @@ export function createBeltReviewQuestionPage(
       submitLabel: "Summarize proposed answers",
     });
 
+    const lookupMatches =
+      memberQuery.trim() === ""
+        ? []
+        : findProviderMembersByName(request, memberQuery).matches;
+    const lookupNodes: ViewNode[] = [
+      actionForm(
+        BELT_REVIEW_FIND_MEMBER_ACTION,
+        { request: request.requestId },
+        el(
+          "label",
+          { for: "provider-member-name" },
+          "Find a belt member by name",
+        ),
+        el("input", {
+          id: "provider-member-name",
+          type: "search",
+          name: "member-name",
+          value: memberQuery,
+        }),
+        el("button", { type: "submit" }, "Find member"),
+      ),
+      ...(memberQuery.trim() === ""
+        ? []
+        : lookupMatches.length === 0
+          ? [el("p", { role: "status" }, `No members match ${memberQuery}.`)]
+          : [
+              el(
+                "ul",
+                { "aria-label": "Provider member matches" },
+                ...lookupMatches.map((member) =>
+                  el(
+                    "li",
+                    {},
+                    el(
+                      "p",
+                      {},
+                      `${member.kind}: ${member.name} — ${member.providerLabel} — ${member.identityLabel} — ${member.statusLabel}`,
+                    ),
+                    actionForm(
+                      BELT_REVIEW_OPEN_MEMBER_ACTION,
+                      {
+                        request: request.requestId,
+                        member: member.id,
+                        version: member.version,
+                      },
+                      el(
+                        "button",
+                        { type: "submit" },
+                        `Open ${member.name} in ${member.providerLabel}`,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ]),
+    ];
     const body: ViewNode[] = [
       ...(notice === null ? [] : [el("p", { class: "error" }, notice)]),
       ...renderDiffSection(lastDiff),
       ...(groups.length === 0
         ? [el("p", {}, "No open approval questions remain.")]
         : []),
+      ...lookupNodes,
       ...baseView.body,
     ];
 
@@ -830,7 +900,7 @@ export function createBeltReviewQuestionPage(
               "ul",
               {},
               ...folder.skills.map((skill) =>
-                renderEvidenceMember(skill, drafts),
+                renderEvidenceMember(skill, drafts, focusedMemberId),
               ),
             ),
           );
@@ -842,7 +912,9 @@ export function createBeltReviewQuestionPage(
           el(
             "ul",
             {},
-            ...server.tools.map((tool) => renderEvidenceMember(tool, drafts)),
+            ...server.tools.map((tool) =>
+              renderEvidenceMember(tool, drafts, focusedMemberId),
+            ),
           ),
         );
       }
@@ -853,7 +925,7 @@ export function createBeltReviewQuestionPage(
             "ul",
             {},
             ...evidence.unknownOrigins.map((member) =>
-              renderEvidenceMember(member, drafts),
+              renderEvidenceMember(member, drafts, focusedMemberId),
             ),
           ),
         );
@@ -1019,8 +1091,56 @@ export function createBeltReviewQuestionPage(
       return view();
     }
 
+    if (action === BELT_REVIEW_FIND_MEMBER_ACTION) {
+      const submittedName = singleValue(values, "member-name");
+      if (submittedName === null) {
+        notice = "Enter one member name to search.";
+        return view();
+      }
+      memberQuery = submittedName;
+      focusedMemberId = null;
+      notice = null;
+      mode = "group";
+      return view();
+    }
+
+    if (action === BELT_REVIEW_OPEN_MEMBER_ACTION) {
+      const itemId = singleValue(values, "member");
+      const version = singleValue(values, "version");
+      const member =
+        itemId === null
+          ? null
+          : resolveProviderMemberLookup(request, request.requestId, itemId);
+      if (member === null || version !== member.version) {
+        notice =
+          "That member changed or disappeared. Search the current review again.";
+        return view();
+      }
+      focusedMemberId = member.id;
+      inspectedGroupKey = providerGroupKey(member.provider);
+      returnGroupKey = inspectedGroupKey;
+      mode = "evidence";
+      notice = null;
+      return view();
+    }
+
     if (action === BELT_REVIEW_RETURN_ACTION) {
       rereadFacts();
+      notice = null;
+      if (focusedMemberId !== null) {
+        const refreshedMember = resolveProviderMemberLookup(
+          request,
+          request.requestId,
+          focusedMemberId,
+        );
+        if (refreshedMember === null) {
+          notice = "The selected member disappeared from the refreshed review.";
+          focusedMemberId = null;
+        } else {
+          inspectedGroupKey = providerGroupKey(refreshedMember.provider);
+          returnGroupKey = inspectedGroupKey;
+        }
+      }
       const targetId = singleValue(values, "group");
       if (targetId !== null && targetId !== "") {
         const groups = deriveGroups(request);
@@ -1029,7 +1149,6 @@ export function createBeltReviewQuestionPage(
       }
       inspectedGroupKey = null;
       mode = "group";
-      notice = null;
       return view();
     }
 
