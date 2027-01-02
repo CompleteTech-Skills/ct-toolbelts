@@ -22,6 +22,7 @@ import {
   type ViewNode,
 } from "./picker-view.ts";
 import { activeEnabledLabel } from "./source-entry-labels.ts";
+import { renderSourceInboxLimitDetails } from "./source-inbox-limit-details.ts";
 import { type SourceReviewRejectionReason } from "./source-review-actions.ts";
 import {
   createSourceReviewInbox,
@@ -360,6 +361,7 @@ function withPreservedNoticesView(
     readonly fallbackMessage: string | null;
     readonly preservedNotices: readonly SourceNotice[];
     readonly catchupBody: readonly ViewNode[];
+    readonly limitDetailsNode: ViewNode;
   },
 ): PickerView {
   const body: ViewNode[] = [];
@@ -385,6 +387,7 @@ function withPreservedNoticesView(
     ...renderSharedDestinationNotice(options.currentState, options.optIns),
   );
   body.push(...options.catchupBody);
+  body.push(options.limitDetailsNode);
   body.push(...baseView.body);
 
   return {
@@ -504,7 +507,14 @@ export function createSourceUpdateReviewPage(
     const optIns = mergedOptIns(snapshot, explicitOptIns);
     const fallbackMessage =
       optionsOverride?.fallbackMessage ?? fallbackNotice?.message ?? null;
+    const comparedFrom = previousGoodSnapshot ?? activeSnapshot;
     const catchupBody = buildCatchupNodes(activeSnapshot, snapshot, optIns);
+    const limitDetailsNode = renderSourceInboxLimitDetails({
+      activeState: activeSnapshot.state,
+      previousState: comparedFrom.state,
+      proposedState: snapshot.state,
+      optIns,
+    });
     const view = withPreservedNoticesView(result.view, {
       activeState: activeSnapshot.state,
       currentState: snapshot.state,
@@ -515,6 +525,7 @@ export function createSourceUpdateReviewPage(
       fallbackMessage,
       preservedNotices: snapshot.notices,
       catchupBody,
+      limitDetailsNode,
     });
 
     return {
@@ -541,7 +552,14 @@ export function createSourceUpdateReviewPage(
     const overview = inbox.open();
     const snapshot = currentSnapshot();
     const optIns = mergedOptIns(snapshot, explicitOptIns);
+    const comparedFrom = previousGoodSnapshot ?? activeSnapshot;
     const catchupBody = buildCatchupNodes(activeSnapshot, snapshot, optIns);
+    const limitDetailsNode = renderSourceInboxLimitDetails({
+      activeState: activeSnapshot.state,
+      previousState: comparedFrom.state,
+      proposedState: snapshot.state,
+      optIns,
+    });
     const view = withPreservedNoticesView(overview.view, {
       activeState: activeSnapshot.state,
       currentState: snapshot.state,
@@ -552,6 +570,7 @@ export function createSourceUpdateReviewPage(
       fallbackMessage: message,
       preservedNotices: snapshot.notices,
       catchupBody,
+      limitDetailsNode,
     });
     return {
       status: "fallback",
@@ -579,6 +598,12 @@ export function createSourceUpdateReviewPage(
       history: changeHistory,
       optIns,
     });
+    const limitDetailsNode = renderSourceInboxLimitDetails({
+      activeState: activeSnapshot.state,
+      previousState: comparedFrom.state,
+      proposedState: snapshot.state,
+      optIns,
+    });
     const revision = snapshot.state.list.revision;
     const body: ViewNode[] = [
       renderCurrentlyUsedDestinations(activeSnapshot.state),
@@ -593,6 +618,7 @@ export function createSourceUpdateReviewPage(
           ]
         : []),
       ...catchupView.body.slice(0, 1),
+      limitDetailsNode,
       el(
         "section",
         { "aria-label": "Return to inbox" },
