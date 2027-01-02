@@ -267,7 +267,18 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     );
     if (matches.length > 1)
       return decision("unverified", "Observed item versions are ambiguous.");
-    if (matches.length === 1) approvedVersion = matches[0].version;
+    if (matches.length === 1) {
+      if (
+        approvedVersion !== undefined &&
+        approvedVersion !== matches[0].version
+      ) {
+        return decision(
+          "unverified",
+          "Approved and observed item versions conflict.",
+        );
+      }
+      approvedVersion = matches[0].version;
+    }
   }
   if (!nonblank(approvedVersion)) {
     return decision(
