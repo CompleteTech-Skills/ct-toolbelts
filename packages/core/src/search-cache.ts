@@ -582,9 +582,10 @@ export function nodeCacheFile(
     | "delayMs"
     | "maxAttempts"
     | "maxTransientAttempts"
-  > & { rename?: typeof rename },
+  > & { rename?: typeof rename; remove?: typeof rm },
 ): CacheFile {
   const renameFile = lockOptions?.rename ?? rename;
+  const removeFile = lockOptions?.remove ?? rm;
   const retry = <T>(operation: () => Promise<T>) =>
     retryWindowsFileOperation(operation, lockOptions);
   return {
@@ -593,12 +594,24 @@ export function nodeCacheFile(
       const lock = path + ".lock";
       // Never steal a live writer's lock. Bound the wait if a writer crashed.
       const handle = await openLockFile(lock, lockOptions);
+      let failed = false;
+      let originalError: unknown;
+      let result!: Awaited<ReturnType<typeof operation>>;
       try {
         await handle.close();
-        return await operation();
-      } finally {
-        await retry(() => rm(lock, { force: true }));
+        result = await operation();
+      } catch (error) {
+        failed = true;
+        originalError = error;
       }
+      if (failed) {
+        await retry(() => removeFile(lock, { force: true })).catch(
+          () => undefined,
+        );
+        throw originalError;
+      }
+      await retry(() => removeFile(lock, { force: true }));
+      return result;
     },
     async read() {
       try {
