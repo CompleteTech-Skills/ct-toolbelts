@@ -140,11 +140,11 @@ export function searchAllSources<I, R>(
     copyInput?: (input: I) => I;
   },
 ): Promise<SearchAllResult<R>> {
-  const callerSignal = options.signal;
+  const { signal: callerSignal, timeLimitMs } = options;
   if (
-    !Number.isFinite(options.timeLimitMs) ||
-    options.timeLimitMs < 1 ||
-    options.timeLimitMs > MAX_TIMER_MS
+    !Number.isFinite(timeLimitMs) ||
+    timeLimitMs < 1 ||
+    timeLimitMs > MAX_TIMER_MS
   ) {
     throw new RangeError(
       "timeLimitMs must be between 1 and 2147483647 milliseconds",
@@ -164,6 +164,13 @@ export function searchAllSources<I, R>(
   }
   const onSource = options.onSource;
   const copyInput = options.copyInput;
+  // A source getter can reuse the options for a search with a different deadline.
+  const startTimer: StartTimer =
+    options.startTimer ??
+    ((callback, ms) => {
+      const timer = setTimeout(callback, ms);
+      return () => clearTimeout(timer);
+    });
 
   const entries: {
     name: string;
@@ -291,14 +298,8 @@ export function searchAllSources<I, R>(
     }
     callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
 
-    const startTimer =
-      options.startTimer ??
-      ((callback: () => void, ms: number) => {
-        const timer = setTimeout(callback, ms);
-        return () => clearTimeout(timer);
-      });
     try {
-      const disposeTimer = startTimer(onTimeout, options.timeLimitMs);
+      const disposeTimer = startTimer(onTimeout, timeLimitMs);
       if (finished) {
         try {
           disposeTimer();
