@@ -340,6 +340,8 @@ test("repeated calls before any load or lookup add no unseen definition cost", (
       resident: false,
       inContext: false,
       definitionInContext: false,
+      charactersUntilNextToken: null,
+      trailingCharactersToRemoveForOneToken: null,
     },
   ]);
 
@@ -365,6 +367,9 @@ test("repeated calls before any load or lookup add no unseen definition cost", (
       resident: false,
       inContext: true,
       definitionInContext: true,
+      charactersUntilNextToken: 4 - (([...definition].length - 1) % 4),
+      trailingCharactersToRemoveForOneToken:
+        (([...definition].length - 1) % 4) + 1,
     },
   ]);
 });

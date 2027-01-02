@@ -27,6 +27,10 @@ export type UsageItem = (
   /** Observed context can remain after an item is unloaded. */
   inContext?: boolean;
   definitionInContext?: boolean;
+  /** Code points that must be added to gain one estimated token. */
+  charactersUntilNextToken?: number | null;
+  /** Trailing code points that must be removed to lose one estimated token. */
+  trailingCharactersToRemoveForOneToken?: number | null;
 };
 
 export type Usage = {
@@ -116,7 +120,11 @@ export function contextUsage(input: {
   if (input.reported !== undefined) {
     return {
       basis: "reported",
-      items: input.reported.map((item) => ({ ...item })),
+      items: input.reported.map((item) => ({
+        ...item,
+        charactersUntilNextToken: null,
+        trailingCharactersToRemoveForOneToken: null,
+      })),
       ...(input.trace ? { eventTrace: [] } : {}),
     };
   }
@@ -281,9 +289,39 @@ export function contextUsage(input: {
     }
   }
 
+  const textObserved = new Set(
+    input.events
+      .filter((event) => event.text !== undefined)
+      .map((event) =>
+        JSON.stringify([
+          event.kind,
+          event.kind === "tool" ? event.serverId : "",
+          event.name,
+        ]),
+      ),
+  );
+
   return {
     basis: "estimated",
-    items: items.map(({ item }) => item),
+    items: items.map(({ item, codePoints }) => {
+      const key = JSON.stringify([
+        item.kind,
+        item.kind === "tool" ? item.serverId : "",
+        item.name,
+      ]);
+      const distancesKnown =
+        textObserved.has(key) &&
+        (!(item.kind === "tool" && item.definitionInContext === false) ||
+          item.tokens === 0);
+      return {
+        ...item,
+        charactersUntilNextToken: distancesKnown
+          ? item.tokens * 4 + 1 - codePoints
+          : null,
+        trailingCharactersToRemoveForOneToken:
+          distancesKnown && item.tokens > 0 ? ((codePoints - 1) % 4) + 1 : null,
+      };
+    }),
     ...(eventTrace === undefined ? {} : { eventTrace }),
   };
 }

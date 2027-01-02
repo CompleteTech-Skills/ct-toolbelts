@@ -179,7 +179,11 @@ test("uses an exact supplied usage report and labels event fallback as estimated
   ];
   assert.deepEqual(contextUsage({ reported: report, events }), {
     basis: "reported",
-    items: report,
+    items: report.map((item) => ({
+      ...item,
+      charactersUntilNextToken: null,
+      trailingCharactersToRemoveForOneToken: null,
+    })),
   });
 
   const fallback = contextUsage({ events });

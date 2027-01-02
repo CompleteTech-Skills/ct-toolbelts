@@ -102,7 +102,15 @@ test("omitted, empty, and partial reports transition across event prefixes and u
     assert.equal(empty.basis, "reported", `empty prefix ${length}`);
     assert.deepEqual(empty.items, [], `empty prefix ${length}`);
     assert.equal(partial.basis, "reported", `partial prefix ${length}`);
-    assert.deepEqual(partial.items, partialReport, `partial prefix ${length}`);
+    assert.deepEqual(
+      partial.items,
+      partialReport.map((item) => ({
+        ...item,
+        charactersUntilNextToken: null,
+        trailingCharactersToRemoveForOneToken: null,
+      })),
+      `partial prefix ${length}`,
+    );
 
     const estimatedScore = scoreFor({ events: prefix });
     const emptyScore = scoreFor({ reported: [], events: prefix });

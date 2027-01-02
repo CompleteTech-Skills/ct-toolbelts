@@ -4,13 +4,27 @@ import { contextUsage } from "../packages/core/src/estimated-usage.ts";
 import { calculateLoadScore } from "../packages/core/src/load-score.ts";
 import { estimateItemSize } from "../packages/core/src/item-size.ts";
 
+function withoutDistances(items) {
+  const strip = ({
+    charactersUntilNextToken: _charactersUntilNextToken,
+    trailingCharactersToRemoveForOneToken:
+      _trailingCharactersToRemoveForOneToken,
+    ...item
+  }) => item;
+  return Array.isArray(items) ? items.map(strip) : strip(items);
+}
+
 test("reported usage, including an empty list, takes precedence", () => {
   const items = [
     { kind: "skill", name: "given", tokens: 7, loaded: true, resident: true },
   ];
   assert.deepEqual(contextUsage({ reported: items, events: [] }), {
     basis: "reported",
-    items,
+    items: items.map((item) => ({
+      ...item,
+      charactersUntilNextToken: null,
+      trailingCharactersToRemoveForOneToken: null,
+    })),
   });
   assert.deepEqual(
     contextUsage({
@@ -83,7 +97,7 @@ test("keeps first-seen order and lists an undefined called tool at zero tokens",
       { kind: "skill", name: "first", event: "unloaded" },
     ],
   });
-  assert.deepEqual(usage.items, [
+  assert.deepEqual(withoutDistances(usage.items), [
     {
       kind: "skill",
       name: "first",
@@ -114,7 +128,7 @@ test("unloading preserves tokens and reloading changes only loaded state", () =>
       { kind: "skill", name: "skill", event: "loaded", text },
     ],
   });
-  assert.deepEqual(usage.items, [
+  assert.deepEqual(withoutDistances(usage.items), [
     {
       kind: "skill",
       name: "skill",

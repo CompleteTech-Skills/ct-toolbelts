@@ -155,6 +155,8 @@ test("reference-only skill usage retains only delivered text across separate his
     loaded: true,
     resident: false,
     inContext: true,
+    charactersUntilNextToken: 1,
+    trailingCharactersToRemoveForOneToken: 4,
   });
 
   summaryEvents.push({ kind: "skill", name: skillName, event: "unloaded" });
@@ -166,6 +168,8 @@ test("reference-only skill usage retains only delivered text across separate his
     loaded: false,
     resident: false,
     inContext: true,
+    charactersUntilNextToken: 1,
+    trailingCharactersToRemoveForOneToken: 4,
   });
   const summaryBridge = createBridgeTracker(summaryEvents, {
     report: { totalWindow: 1000, freeSpace: null },
@@ -233,6 +237,8 @@ test("reference-only skill usage retains only delivered text across separate his
     loaded: false,
     resident: false,
     inContext: true,
+    charactersUntilNextToken: 1,
+    trailingCharactersToRemoveForOneToken: 4,
   });
 
   // Check bridge retention under unknown-context fallback rules as well.
@@ -307,6 +313,8 @@ test("reference-only skill usage retains only delivered text across separate his
     loaded: false,
     resident: false,
     inContext: true,
+    charactersUntilNextToken: 1,
+    trailingCharactersToRemoveForOneToken: 4,
   });
 
   const withInstructionsBridge = createBridgeTracker(withInstructionsEvents, {
@@ -341,6 +349,8 @@ test("reference-only skill usage retains only delivered text across separate his
       loaded: false,
       resident: false,
       inContext: true,
+      charactersUntilNextToken: null,
+      trailingCharactersToRemoveForOneToken: null,
     },
   ];
   const reportedResult = contextUsage({

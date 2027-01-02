@@ -2,6 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { contextUsage } from "../packages/core/src/estimated-usage.ts";
 
+function withoutDistances(items) {
+  const strip = ({
+    charactersUntilNextToken: _charactersUntilNextToken,
+    trailingCharactersToRemoveForOneToken:
+      _trailingCharactersToRemoveForOneToken,
+    ...item
+  }) => item;
+  return Array.isArray(items) ? items.map(strip) : strip(items);
+}
+
 function expectedTokens(text) {
   let codePoints = 0;
   for (const _ of text) {
@@ -17,7 +27,7 @@ function assertPrefixes(events, expectedByPrefix, label) {
     const usage = contextUsage({ events: events.slice(0, length) });
     assert.equal(usage.basis, "estimated", `${label} prefix ${length} basis`);
     assert.deepEqual(
-      usage.items,
+      withoutDistances(usage.items),
       expectedByPrefix[length - 1],
       `${label} prefix ${length}`,
     );
@@ -402,7 +412,7 @@ test("empty additional fragment control leaves occupancy and deduplication intac
       },
     ],
   });
-  assert.deepEqual(skillControl.items, [
+  assert.deepEqual(withoutDistances(skillControl.items), [
     {
       kind: "skill",
       name: "notes",
@@ -444,7 +454,7 @@ test("empty additional fragment control leaves occupancy and deduplication intac
       },
     ],
   });
-  assert.deepEqual(toolControl.items, [
+  assert.deepEqual(withoutDistances(toolControl.items), [
     {
       kind: "tool",
       serverId: "srv",
@@ -759,16 +769,19 @@ test("unload retains text and resident measurement until empty current clear; fr
   const fresh = contextUsage({
     events: events.slice(5),
   });
-  assert.deepEqual(fresh, {
-    basis: "estimated",
-    items: [
-      {
-        ...base,
-        tokens: fullTokens,
-        loaded: false,
-        resident: false,
-        inContext: true,
-      },
-    ],
-  });
+  assert.deepEqual(
+    { basis: fresh.basis, items: withoutDistances(fresh.items) },
+    {
+      basis: "estimated",
+      items: [
+        {
+          ...base,
+          tokens: fullTokens,
+          loaded: false,
+          resident: false,
+          inContext: true,
+        },
+      ],
+    },
+  );
 });

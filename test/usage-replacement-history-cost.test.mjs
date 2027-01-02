@@ -20,6 +20,7 @@ function referenceContextUsage(events) {
   const states = new Map();
   const order = [];
   const eventTrace = [];
+  const textObserved = new Set();
 
   for (const [position, event] of events.entries()) {
     const key = itemKey(event);
@@ -74,6 +75,7 @@ function referenceContextUsage(events) {
     if (event.event === "unloaded") state.item.loaded = false;
 
     if (event.text !== undefined) {
+      textObserved.add(key);
       const text = event.text;
       if (event.textMode === "current") {
         contentEffect = "replaced";
@@ -169,7 +171,20 @@ function referenceContextUsage(events) {
 
   return {
     basis: "estimated",
-    items: order.map(({ item }) => item),
+    items: order.map(({ item, codePoints }) => {
+      const distancesKnown =
+        textObserved.has(itemKey(item)) &&
+        (!(item.kind === "tool" && item.definitionInContext === false) ||
+          item.tokens === 0);
+      return {
+        ...item,
+        charactersUntilNextToken: distancesKnown
+          ? item.tokens * 4 + 1 - codePoints
+          : null,
+        trailingCharactersToRemoveForOneToken:
+          distancesKnown && item.tokens > 0 ? ((codePoints - 1) % 4) + 1 : null,
+      };
+    }),
     eventTrace,
   };
 }
