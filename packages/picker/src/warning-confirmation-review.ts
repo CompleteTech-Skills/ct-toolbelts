@@ -108,43 +108,52 @@ function normalizeItems(
   if (!Array.isArray(items)) {
     throw new TypeError("proposal.items must be an array");
   }
-  return Object.freeze(
-    items.map((item, index) => {
-      if (item === null || typeof item !== "object" || Array.isArray(item)) {
-        throw new TypeError(`proposal.items[${index}] must be an object`);
+  const length = items.length;
+  const normalized: WarningReviewItem[] = [];
+  for (let index = 0; index < length; index += 1) {
+    if (!Object.hasOwn(items, index)) {
+      throw new TypeError(`proposal.items[${index}] must be an object`);
+    }
+    const item = items[index];
+    if (item === null || typeof item !== "object" || Array.isArray(item)) {
+      throw new TypeError(`proposal.items[${index}] must be an object`);
+    }
+    const id = item.id;
+    assertNonBlank(id, `proposal.items[${index}].id`);
+    const kind = item.kind;
+    if (kind !== "skill" && kind !== "tool") {
+      throw new TypeError(
+        `proposal.items[${index}].kind must be "skill" or "tool"`,
+      );
+    }
+    const entry: {
+      id: string;
+      kind: "skill" | "tool";
+      name?: string;
+      version?: string;
+    } = {
+      id,
+      kind,
+    };
+    const name = item.name;
+    if (name !== undefined) {
+      if (typeof name !== "string") {
+        throw new TypeError(`proposal.items[${index}].name must be a string`);
       }
-      assertNonBlank(item.id, `proposal.items[${index}].id`);
-      if (item.kind !== "skill" && item.kind !== "tool") {
+      entry.name = name;
+    }
+    const version = item.version;
+    if (version !== undefined) {
+      if (typeof version !== "string") {
         throw new TypeError(
-          `proposal.items[${index}].kind must be "skill" or "tool"`,
+          `proposal.items[${index}].version must be a string`,
         );
       }
-      const entry: {
-        id: string;
-        kind: "skill" | "tool";
-        name?: string;
-        version?: string;
-      } = {
-        id: item.id,
-        kind: item.kind,
-      };
-      if (item.name !== undefined) {
-        if (typeof item.name !== "string") {
-          throw new TypeError(`proposal.items[${index}].name must be a string`);
-        }
-        entry.name = item.name;
-      }
-      if (item.version !== undefined) {
-        if (typeof item.version !== "string") {
-          throw new TypeError(
-            `proposal.items[${index}].version must be a string`,
-          );
-        }
-        entry.version = item.version;
-      }
-      return Object.freeze(entry);
-    }),
-  );
+      entry.version = version;
+    }
+    normalized.push(Object.freeze(entry));
+  }
+  return Object.freeze(normalized);
 }
 
 function validateInput(input: WarningReviewInput): {
@@ -156,37 +165,54 @@ function validateInput(input: WarningReviewInput): {
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
     throw new TypeError("Review input must be an object");
   }
+  const proposal = input.proposal;
   if (
-    input.proposal === null ||
-    typeof input.proposal !== "object" ||
-    Array.isArray(input.proposal)
+    proposal === null ||
+    typeof proposal !== "object" ||
+    Array.isArray(proposal)
   ) {
     throw new TypeError("proposal must be an object");
   }
-  assertNonBlank(input.proposal.proposalId, "proposal.proposalId");
-  const items = normalizeItems(input.proposal.items);
-  if (
-    input.score === null ||
-    typeof input.score !== "object" ||
-    Array.isArray(input.score)
-  ) {
+  const proposalId = proposal.proposalId;
+  assertNonBlank(proposalId, "proposal.proposalId");
+  const items = normalizeItems(proposal.items);
+  const score = input.score;
+  if (score === null || typeof score !== "object" || Array.isArray(score)) {
     throw new TypeError("score must be an object");
   }
+  const options = input.options;
   if (
-    input.options === null ||
-    typeof input.options !== "object" ||
-    Array.isArray(input.options)
+    options === null ||
+    typeof options !== "object" ||
+    Array.isArray(options)
   ) {
     throw new TypeError("options must be an object");
   }
+  const capturedScore: LoadScore = {
+    itemCount: score.itemCount,
+    tokensUsed: score.tokensUsed,
+    contextCapacity: score.contextCapacity,
+    percentUsed: score.percentUsed,
+    rawScore: score.rawScore,
+    display: score.display,
+    level: score.level,
+  };
+  const capturedOptions: DescribeScoreOptions = {
+    estimate: options.estimate,
+    personPresent: options.personPresent,
+    usageBasis: options.usageBasis,
+    contextBasis: options.contextBasis,
+    usageEstimate: options.usageEstimate,
+    contextEstimate: options.contextEstimate,
+  };
   const warning = Object.freeze({
-    ...describeScore(input.score, input.options),
+    ...describeScore(capturedScore, capturedOptions),
   });
   return {
-    proposalId: input.proposal.proposalId,
+    proposalId,
     items,
     warning,
-    personPresent: input.options.personPresent === true,
+    personPresent: capturedOptions.personPresent === true,
   };
 }
 
@@ -361,6 +387,25 @@ function buildView(
   };
 }
 
+function normalizeNotice(notice?: string | null): string | null {
+  return typeof notice === "string" && notice.trim().length > 0
+    ? notice.trim()
+    : null;
+}
+
+function viewWithNotice(
+  review: WarningReviewSnapshot,
+  notice: string,
+): PickerView {
+  return buildView(
+    review.proposalId,
+    review.proposalToken,
+    review.items,
+    review.warning,
+    normalizeNotice(notice),
+  );
+}
+
 /**
  * Create a standalone presentation snapshot from a proposed load and load score.
  * Returns presentation data only; grants no permission and performs no loading.
@@ -376,10 +421,7 @@ export function createWarningConfirmationReview(
     warning,
     personPresent,
   );
-  const cleanNotice =
-    typeof notice === "string" && notice.trim().length > 0
-      ? notice.trim()
-      : null;
+  const cleanNotice = normalizeNotice(notice);
 
   return Object.freeze({
     proposalId,
@@ -422,7 +464,7 @@ export function readWarningConfirmationResponse(
       warning: current.warning,
       reason: "invalid-submission",
       message,
-      view: createWarningConfirmationReview(currentInput, message).view,
+      view: viewWithNotice(current, message),
     });
   }
 
@@ -439,7 +481,7 @@ export function readWarningConfirmationResponse(
       warning: current.warning,
       reason: "unanswered",
       message,
-      view: createWarningConfirmationReview(currentInput, message).view,
+      view: viewWithNotice(current, message),
     });
   }
 
@@ -455,7 +497,7 @@ export function readWarningConfirmationResponse(
       warning: current.warning,
       reason: "unanswered",
       message,
-      view: createWarningConfirmationReview(currentInput, message).view,
+      view: viewWithNotice(current, message),
     });
   }
 
@@ -472,7 +514,7 @@ export function readWarningConfirmationResponse(
       warning: current.warning,
       reason: "stale-proposal",
       message,
-      view: createWarningConfirmationReview(currentInput, message).view,
+      view: viewWithNotice(current, message),
     });
   }
 
@@ -487,7 +529,7 @@ export function readWarningConfirmationResponse(
       warning: current.warning,
       reason: "unanswered",
       message,
-      view: createWarningConfirmationReview(currentInput, message).view,
+      view: viewWithNotice(current, message),
     });
   }
 
@@ -497,10 +539,7 @@ export function readWarningConfirmationResponse(
       proposalId: current.proposalId,
       proposalToken: current.proposalToken,
       warning: current.warning,
-      view: createWarningConfirmationReview(
-        currentInput,
-        "Returned to item selection.",
-      ).view,
+      view: viewWithNotice(current, "Returned to item selection."),
     });
   }
 
@@ -515,7 +554,7 @@ export function readWarningConfirmationResponse(
         warning: current.warning,
         reason: "confirmation-not-required",
         message,
-        view: createWarningConfirmationReview(currentInput, message).view,
+        view: viewWithNotice(current, message),
       });
     }
     return Object.freeze({
@@ -523,10 +562,10 @@ export function readWarningConfirmationResponse(
       proposalId: current.proposalId,
       proposalToken: current.proposalToken,
       warning: current.warning,
-      view: createWarningConfirmationReview(
-        currentInput,
+      view: viewWithNotice(
+        current,
         "Confirmation recorded for this review step only. No items were loaded.",
-      ).view,
+      ),
     });
   }
 
@@ -539,6 +578,6 @@ export function readWarningConfirmationResponse(
     warning: current.warning,
     reason: "invalid-submission",
     message,
-    view: createWarningConfirmationReview(currentInput, message).view,
+    view: viewWithNotice(current, message),
   });
 }
