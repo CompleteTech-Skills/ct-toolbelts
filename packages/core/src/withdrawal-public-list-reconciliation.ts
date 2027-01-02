@@ -33,22 +33,32 @@ export type WithdrawalPublicListRow = {
   lastChecked: string | null;
 };
 
-function publicStatus(
+function indexPublicListEntries(
+  entries: WithdrawalPublicListSnapshot["entries"],
+): Map<string, Set<string>> {
+  const versionsByName = new Map<string, Set<string>>();
+  for (const entry of entries) {
+    const { name, version } = entry;
+    let versions = versionsByName.get(name);
+    if (versions === undefined) {
+      versions = new Set<string>();
+      versionsByName.set(name, versions);
+    }
+    versions.add(version);
+  }
+  return versionsByName;
+}
+
+function publicStatusFromIndex(
   copy: WithdrawalLibraryCopy,
-  snapshot: WithdrawalPublicListSnapshot,
+  versionsByName: ReadonlyMap<string, ReadonlySet<string>> | null,
 ): WithdrawalPublicListRow["publicStatus"] {
-  if (snapshot.refreshFailed) return "unavailable";
-  if (
-    snapshot.entries.some(
-      (entry) => entry.name === copy.name && entry.version === copy.version,
-    )
-  ) {
-    return "present";
-  }
-  if (snapshot.entries.some((entry) => entry.name === copy.name)) {
-    return "reappeared-different-version";
-  }
-  return "absent";
+  if (versionsByName === null) return "unavailable";
+  const versions = versionsByName.get(copy.name);
+  if (versions === undefined) return "absent";
+  return versions.has(copy.version)
+    ? "present"
+    : "reappeared-different-version";
 }
 
 /** Reconcile library copies with public presence while leaving withdrawal decisions to the notice checker. */
@@ -67,6 +77,11 @@ export function reconcileWithdrawalPublicList(o: {
   ) {
     throw new TypeError("publicList must be a public list snapshot");
   }
+
+  const versionsByName =
+    o.publicList.refreshFailed || o.library.length === 0
+      ? null
+      : indexPublicListEntries(o.publicList.entries);
 
   const rows = o.library.map((copy): WithdrawalPublicListRow => {
     if (
@@ -90,7 +105,7 @@ export function reconcileWithdrawalPublicList(o: {
       origin: copy.origin,
       name: copy.name,
       version: copy.version,
-      publicStatus: publicStatus(copy, o.publicList),
+      publicStatus: publicStatusFromIndex(copy, versionsByName),
       noticeCheck,
       reason: noticeCheck.notice?.reason ?? null,
       lastChecked: noticeCheck.lastChecked,
