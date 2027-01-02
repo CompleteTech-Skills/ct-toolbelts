@@ -34,27 +34,104 @@ export type PinCoverageResult = {
   onlySome: PartialPinCoverage[];
 };
 
-function sameProject(left: string, right: string): boolean {
-  const a = resolve(left);
-  const b = resolve(right);
-  return process.platform === "win32"
-    ? a.toLowerCase() === b.toLowerCase()
-    : a === b;
+type IndexedBelt = {
+  belt: string;
+  order: number;
+};
+
+type BeltIndex = {
+  belts: Set<string>;
+  ordered: IndexedBelt[];
+};
+
+type AgentPinIndex = {
+  global: BeltIndex;
+  byProject: Map<string, BeltIndex>;
+};
+
+function projectKey(path: string): string {
+  const resolved = resolve(path);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
-function hasPinForProject(
+function createBeltIndex(): BeltIndex {
+  return { belts: new Set(), ordered: [] };
+}
+
+function recordBelt(index: BeltIndex, belt: string, order: number): void {
+  if (!index.belts.has(belt)) {
+    index.belts.add(belt);
+    index.ordered.push({ belt, order });
+  }
+}
+
+function indexPinsByAgent(
   pins: readonly SavedPin[],
-  agent: PinAgent,
-  belt: string,
-  project: string,
-): boolean {
-  return pins.some(
-    (pin) =>
-      pin.agent === agent &&
-      pin.belt === belt &&
-      pin.project !== null &&
-      sameProject(pin.project, project),
-  );
+  targetAgent: PinAgent,
+): Map<PinAgent, AgentPinIndex> {
+  const byAgent = new Map<PinAgent, AgentPinIndex>();
+  for (let order = 0; order < pins.length; order += 1) {
+    const pin = pins[order];
+    const agent = pin.agent;
+    if (agent !== targetAgent) continue;
+
+    let agentIndex = byAgent.get(agent);
+    if (!agentIndex) {
+      agentIndex = {
+        global: createBeltIndex(),
+        byProject: new Map(),
+      };
+      byAgent.set(agent, agentIndex);
+    }
+
+    const project = pin.project;
+    if (project === null) {
+      recordBelt(agentIndex.global, pin.belt, order);
+    } else {
+      const key = projectKey(project);
+      let projectIndex = agentIndex.byProject.get(key);
+      if (!projectIndex) {
+        projectIndex = createBeltIndex();
+        agentIndex.byProject.set(key, projectIndex);
+      }
+      recordBelt(projectIndex, pin.belt, order);
+    }
+  }
+  return byAgent;
+}
+
+function mergeProjectBelts(
+  globalOrdered: readonly IndexedBelt[],
+  projectOrdered: readonly IndexedBelt[],
+): string[] {
+  const seen = new Set<string>();
+  const belts: string[] = [];
+  let gi = 0;
+  let pi = 0;
+
+  while (gi < globalOrdered.length || pi < projectOrdered.length) {
+    let next: IndexedBelt;
+    if (pi >= projectOrdered.length) {
+      next = globalOrdered[gi];
+      gi += 1;
+    } else if (gi >= globalOrdered.length) {
+      next = projectOrdered[pi];
+      pi += 1;
+    } else if (globalOrdered[gi].order < projectOrdered[pi].order) {
+      next = globalOrdered[gi];
+      gi += 1;
+    } else {
+      next = projectOrdered[pi];
+      pi += 1;
+    }
+
+    if (!seen.has(next.belt)) {
+      seen.add(next.belt);
+      belts.push(next.belt);
+    }
+  }
+
+  return belts;
 }
 
 /** Compare effective pinned belts for named projects without changing the store. */
@@ -66,31 +143,32 @@ export async function comparePinCoverageAcrossProjects(
   }
 
   const pins = await input.store.list();
+  const agentIndex = indexPinsByAgent(pins, input.agent).get(input.agent);
+  const globalBelts = agentIndex?.global.belts ?? new Set<string>();
+  const globalOrdered = agentIndex?.global.ordered ?? [];
+
   const projects: PinCoverageProjectResult[] = [];
+  const beltProjects = new Map<string, string[]>();
+  const beltExplicitProjects = new Map<string, string[]>();
+
   for (const project of input.projects) {
-    const seen = new Set<string>();
-    const belts: string[] = [];
-    for (const pin of pins) {
-      if (pin.agent !== input.agent) continue;
-      if (pin.project !== null && !sameProject(pin.project, project.path)) {
-        continue;
-      }
-      if (!seen.has(pin.belt)) {
-        seen.add(pin.belt);
-        belts.push(pin.belt);
-      }
-    }
+    const projectIndex = agentIndex?.byProject.get(projectKey(project.path));
+    const belts = mergeProjectBelts(globalOrdered, projectIndex?.ordered ?? []);
     projects.push({
       ...project,
       belts,
     });
-  }
-  const beltProjects = new Map<string, string[]>();
-  for (const project of projects) {
-    for (const belt of project.belts) {
+
+    for (const belt of belts) {
       const names = beltProjects.get(belt) ?? [];
       names.push(project.name);
       beltProjects.set(belt, names);
+
+      if (projectIndex?.belts.has(belt)) {
+        const explicitNames = beltExplicitProjects.get(belt) ?? [];
+        explicitNames.push(project.name);
+        beltExplicitProjects.set(belt, explicitNames);
+      }
     }
   }
 
@@ -98,17 +176,8 @@ export async function comparePinCoverageAcrossProjects(
   const onlySome: PartialPinCoverage[] = [];
   for (const [belt, names] of beltProjects) {
     if (names.length === projects.length) {
-      const everySession = pins.some(
-        (pin) =>
-          pin.agent === input.agent &&
-          pin.belt === belt &&
-          pin.project === null,
-      );
-      const projectPins = projects
-        .filter((project) =>
-          hasPinForProject(pins, input.agent, belt, project.path),
-        )
-        .map((project) => project.name);
+      const everySession = globalBelts.has(belt);
+      const projectPins = beltExplicitProjects.get(belt) ?? [];
       shared.push({
         belt,
         source:
