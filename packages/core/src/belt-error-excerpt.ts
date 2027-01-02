@@ -154,6 +154,42 @@ function mapCodePoints(text: string): {
   return { points, unitToPoint };
 }
 
+function mapGraphemeBoundaries(text: string, unitToPoint: readonly number[]) {
+  const boundaries = [0];
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  for (const segment of segmenter.segment(text)) {
+    const point = unitToPoint[segment.index];
+    if (point !== undefined && point !== boundaries.at(-1)) {
+      boundaries.push(point);
+    }
+  }
+  const end = unitToPoint.at(-1);
+  if (end !== undefined && end !== boundaries.at(-1)) boundaries.push(end);
+  return boundaries;
+}
+
+function alignGraphemeStart(boundaries: readonly number[], point: number) {
+  let low = 0;
+  let high = boundaries.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (boundaries[middle]! <= point) low = middle + 1;
+    else high = middle;
+  }
+  return boundaries[Math.max(0, low - 1)]!;
+}
+
+function alignGraphemeEnd(boundaries: readonly number[], point: number) {
+  let low = 0;
+  let high = boundaries.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (boundaries[middle]! < point) low = middle + 1;
+    else high = middle;
+  }
+  return boundaries[Math.min(low, boundaries.length - 1)]!;
+}
+
 function formatCompactSourceLine(
   rawLine: string,
   lineProblems: readonly BeltProblem[] | undefined,
@@ -164,10 +200,15 @@ function formatCompactSourceLine(
   if (points.length <= maxLineLength) {
     return { line: rawLine, notes: [] };
   }
+  const graphemeBoundaries = mapGraphemeBoundaries(rawLine, unitToPoint);
 
   if (!lineProblems || lineProblems.length === 0) {
+    const end = alignGraphemeEnd(
+      graphemeBoundaries,
+      Math.min(maxLineLength, points.length),
+    );
     return {
-      line: `${points.slice(0, maxLineLength).join("")}${ELLIPSIS}`,
+      line: `${points.slice(0, end).join("")}${ELLIPSIS}`,
       notes: [],
     };
   }
@@ -182,12 +223,18 @@ function formatCompactSourceLine(
     if (span) {
       const startPt = unitToPoint[span.start] ?? 0;
       const endPt = unitToPoint[span.end] ?? points.length;
-      const winStart = Math.max(0, startPt - contextChars);
+      const winStart = alignGraphemeStart(
+        graphemeBoundaries,
+        Math.max(0, startPt - contextChars),
+      );
       const boundedEnd = Math.min(
         endPt + contextChars,
         winStart + maxLineLength,
       );
-      const winEnd = Math.min(points.length, Math.max(startPt + 1, boundedEnd));
+      const winEnd = alignGraphemeEnd(
+        graphemeBoundaries,
+        Math.min(points.length, Math.max(startPt + 1, boundedEnd)),
+      );
       spans.push({ start: winStart, end: winEnd });
     } else if (!seenAmbiguous.has(problem.field)) {
       seenAmbiguous.add(problem.field);
