@@ -41,11 +41,17 @@ export async function checkOfflineRequiredFileCoverage(options: {
     })),
   });
 
+  const resultsByRequest: Array<
+    Array<(typeof copied.results)[number] | undefined>
+  > = requests.map(() => []);
+  for (const result of copied.results) {
+    const requestResults = resultsByRequest[result.requestIndex];
+    if (requestResults) requestResults[result.fileIndex] = result;
+  }
+
   return requests.map((request, requestIndex) => {
-    const results = copied.results.filter(
-      (result) => result.requestIndex === requestIndex,
-    );
-    const entryResult = results.find((result) => result.fileIndex === 0);
+    const results = resultsByRequest[requestIndex]!;
+    const entryResult = results[0];
     const entry =
       entryResult?.status === "read"
         ? "present"
@@ -53,7 +59,7 @@ export async function checkOfflineRequiredFileCoverage(options: {
           ? "missing"
           : "unavailable";
     const supportingFiles = request.supportingFiles.map((path, index) => {
-      const result = results.find((item) => item.fileIndex === index + 1);
+      const result = results[index + 1];
       return {
         fileIndex: index,
         path,
