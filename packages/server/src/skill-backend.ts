@@ -7,6 +7,21 @@ import type {
   CachedSkillFolder,
   SkillFolderIdentity,
 } from "../../core/src/skill-folder-cache.ts";
+import {
+  createSessionAllowances,
+  effectiveScan,
+  pauseScreen,
+  resolvePause,
+  type FlaggedItem,
+  type PauseScreen,
+} from "../../core/src/flagged-items.ts";
+import {
+  createOverrides,
+  isMalwareType,
+  overrideCovers,
+  scanType,
+  type ScanOverride,
+} from "../../core/src/scan-overrides.ts";
 import type { ScanReport } from "../../core/src/scan-runner.ts";
 import { calculateLoadScore } from "../../core/src/load-score.ts";
 import type { SourceListing } from "../../connectors/src/connector-contract.ts";
@@ -18,7 +33,7 @@ import { createSkillReader, describeSkill } from "./skill-delivery.ts";
 export type Answer = "this-version" | "with-updates" | "no" | "unavailable";
 export type AskPerson = (question: {
   message: string;
-  kind: "search" | "skill" | "tool";
+  kind: "search" | "skill" | "tool" | "flagged" | "flagged-once";
 }) => Promise<Answer>;
 
 export type SkillSearch = (text: string) => Promise<{
@@ -53,6 +68,11 @@ export type SkillBackendDeps = {
   ask: AskPerson;
   grants: GrantStore;
   origins: OriginStore;
+  /** Findings that the person allowed for good. */
+  overrides: {
+    list(): Promise<readonly ScanOverride[]>;
+    add(added: readonly ScanOverride[]): Promise<void>;
+  };
   contextWindow(): Promise<number | null>;
 };
 
@@ -92,16 +112,55 @@ function placeOf(listing: SourceListing): { id: string; place: Place } | null {
   };
 }
 
-function pausedMessage(id: string, report: ScanReport): string {
+const MAX_REASONS = 20;
+const REASON_LIMIT = 300;
+
+/**
+ * What the scan found. "text" is for the person, and "complete" is false when
+ * some of it had to be left out. "forAgent" leaves out the file names: the
+ * author of the skill chose them, so they could hold orders for the agent.
+ */
+function flagReasons(screen: PauseScreen): {
+  text: string;
+  complete: boolean;
+  forAgent: string;
+} {
+  const findings = screen.blocking.flatMap((group) => group.findings);
+  const failures = screen.failures.map(
+    (f) => `${f.scanner}: ${f.reason.replace(/\.$/, "")}`,
+  );
+  const list = (reasons: readonly string[]) => {
+    const more = reasons.length - MAX_REASONS;
+    return `${reasons
+      .slice(0, MAX_REASONS)
+      .map((reason) => plainLine(reason, REASON_LIMIT))
+      .join("; ")}${more > 0 ? `; and ${more} more` : ""}`;
+  };
+  // One line for each finding, because "always" covers each of them.
   const reasons = [
-    ...report.findings
-      .filter((f) => f.severity === "high" || f.severity === "critical")
-      .map((f) => `${f.scanner}: ${f.severity}, ${f.type}, rule ${f.rule}`),
-    ...report.failures.map((f) => `${f.scanner}: ${f.reason}`),
+    ...findings.map((finding) => {
+      const place = finding.file
+        ? ` in "${finding.file.replaceAll('"', "'")}"${finding.line === null ? "" : `, line ${finding.line}`}`
+        : "";
+      return `${finding.severity}, ${finding.type}${place} (${finding.scanner}, rule ${finding.rule})`;
+    }),
+    ...failures,
   ];
-  const shown = reasons.slice(0, 5).map((reason) => plainLine(reason, 160));
-  const more = reasons.length > 5 ? ` And ${reasons.length - 5} more.` : "";
-  return `${id} is paused by the security scan and was not loaded. ${shown.join(". ")}.${more} Tell the user. Only the user can decide what happens next.`;
+  return {
+    text: `${list(reasons)}${findings.some(({ file }) => file) ? ". The skill's author chose the names in quotes" : ""}`,
+    complete:
+      reasons.length <= MAX_REASONS &&
+      reasons.every((reason) => [...reason].length <= REASON_LIMIT),
+    forAgent: list([
+      ...new Set(
+        findings.map(
+          ({ severity, type, scanner, rule }) =>
+            `${severity}, ${type} (${scanner}, rule ${rule})`,
+        ),
+      ),
+      ...failures,
+    ]),
+  };
 }
 
 export function createSkillBackend(deps: SkillBackendDeps): Backend {
@@ -110,6 +169,7 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
   const inMemory = new Set<string>();
   const loadedIdentity = new Map<string, SkillFolderIdentity>();
   let searchAllowed = false;
+  const allowances = createSessionAllowances();
 
   async function maySearch(): Promise<Answer | "allowed"> {
     if (searchAllowed) return "allowed";
@@ -187,6 +247,58 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
       approvedVersion: identity.commit,
     };
     return grant;
+  }
+
+  /** Lets the person decide about a flagged skill. Null means it stays paused. */
+  async function askAboutFlags(
+    screen: PauseScreen,
+  ): Promise<"once" | "for-good" | null> {
+    const reasons = flagReasons(screen);
+    // Nobody can allow something that the question does not show.
+    if (!reasons.complete || !screen.choices.includes("allow-once"))
+      return null;
+    const forGood = screen.choices.includes("override");
+    // Malware is only ever allowed finding by finding. Other types are not.
+    const wholeTypes = [
+      ...new Set(
+        screen.blocking
+          .map((group) => scanType(group.type))
+          .filter((type) => !isMalwareType(type)),
+      ),
+    ];
+    const always =
+      forGood && wholeTypes.length
+        ? ` "Always" also covers later findings of this type in this skill: ${plainLine(wholeTypes.join(", "), 200)}.`
+        : "";
+    const answer = await deps.ask({
+      kind: forGood ? "flagged" : "flagged-once",
+      message: `${
+        screen.blocking.length
+          ? `The security scan paused the skill ${screen.item.id}. It found: ${reasons.text}. This can be a false alarm or a real attack. Load it anyway?`
+          : `The skill ${screen.item.id} could not be checked: ${reasons.text}. Load it without a complete check?`
+      } Only say yes if you trust github.com/${screen.item.repository}.${always}`,
+    });
+    if (answer === "this-version") {
+      const done = resolvePause(screen, "allow-once", "person", allowances);
+      return done.status === "allowed-once" ? "once" : null;
+    }
+    if (answer === "with-updates" && forGood) {
+      const done = resolvePause(screen, "override", "person", allowances);
+      if (done.status !== "override") return null;
+      await deps.overrides.add(
+        createOverrides(
+          {
+            repository: screen.item.repository,
+            path: screen.item.path,
+            skillSha256: screen.skillSha256,
+          },
+          done.covers,
+          { by: "person", now: () => new Date() },
+        ),
+      );
+      return "for-good";
+    }
+    return null;
   }
 
   async function deliver(id: string, folder: CachedSkillFolder) {
@@ -270,15 +382,41 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
 
       const folder = await deps.download(identity);
       const report = await deps.scan(folder);
-      let decision = decide(
-        "load",
-        name,
-        identity.commit,
-        report.evidence,
-        grant,
-      );
-      if (decision.outcome === "paused")
-        return { status: "refused", message: pausedMessage(name, report) };
+      const item: FlaggedItem = {
+        id: name,
+        version: identity.commit,
+        repository: identity.repository,
+        path: identity.folder,
+      };
+      const saidYes = await deps.overrides.list();
+      const covered = (finding: ScanReport["findings"][number]) =>
+        overrideCovers(
+          saidYes,
+          {
+            repository: item.repository,
+            path: item.path,
+            skillSha256: report.skillSha256,
+          },
+          finding,
+        );
+      let evidence = effectiveScan(item, report, covered, allowances);
+      const screen = pauseScreen(item, report, covered, allowances);
+      if (screen) {
+        if ((await askAboutFlags(screen)) === null) {
+          const { forAgent, complete } = flagReasons(screen);
+          const next = !complete
+            ? "It can't be allowed, because one question can't show everything that was found."
+            : screen.choices.includes("allow-once")
+              ? "Only the user can allow it."
+              : "It can't be allowed without a complete check.";
+          return {
+            status: "refused",
+            message: `${name} is paused by the security scan and was not loaded. It found: ${forAgent}. Tell the user. ${next}`,
+          };
+        }
+        evidence = "passed";
+      }
+      let decision = decide("load", name, identity.commit, evidence, grant);
       if (decision.outcome === "approval-required") {
         // An update that is covered by the grant but was not scanned.
         const answer = await askForSkill(name, identity, saved !== undefined);
@@ -292,13 +430,7 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
                 status: "waiting",
                 message: `${name} was not loaded. ${waiting}`,
               };
-        decision = decide(
-          "load",
-          name,
-          identity.commit,
-          report.evidence,
-          answer,
-        );
+        decision = decide("load", name, identity.commit, evidence, answer);
         grant = answer;
         saveGrant = true;
       }
@@ -317,6 +449,9 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
           ? "Changed since the user approved it."
           : "",
         report.evidence === "disabled" ? "Not scanned." : "",
+        report.evidence === "failed"
+          ? "The scan flagged it, and the user allowed it."
+          : "",
       ].filter(Boolean);
       return {
         status: "loaded",

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createAgentskillShConnector } from "../../connectors/src/agentskill-sh.ts";
 import type {
@@ -12,7 +12,7 @@ import { createHeadReader } from "../../connectors/src/git-protocol.ts";
 import { createSkillsmpConnector } from "../../connectors/src/skillsmp.ts";
 import type { ApprovalEvidence } from "../../core/src/approval-decisions.ts";
 import { libraryRoot } from "../../core/src/belt-library.ts";
-import { openLockFile, type LockFileHandle } from "../../core/src/lock-file.ts";
+import { lockedUpdate } from "../../core/src/locked-update.ts";
 import { searchAllSources } from "../../core/src/parallel-search.ts";
 import {
   runScanners,
@@ -26,6 +26,12 @@ import {
   type ScannerChoice,
 } from "../../core/src/scanner-choice.ts";
 import { runProgram } from "../../core/src/scanner-process.ts";
+import {
+  addOverrides,
+  checkOverrides,
+  isMalwareType,
+  type ScanOverride,
+} from "../../core/src/scan-overrides.ts";
 import { skillSpector } from "../../core/src/scanners.ts";
 import { ciscoSkillScanner } from "../../core/src/scanners/cisco-skill-scanner.ts";
 import { razin } from "../../core/src/scanners/razin.ts";
@@ -91,6 +97,10 @@ async function readJson(path: string): Promise<unknown> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
+  return parseJson(path, text);
+}
+
+function parseJson(path: string, text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -98,11 +108,19 @@ async function readJson(path: string): Promise<unknown> {
   }
 }
 
+const jsonText = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+
+/** Changes a file that other Tool Belts programs may be changing too. */
+const updateJson = (path: string, change: (value: unknown) => unknown) =>
+  lockedUpdate(path, (text) =>
+    jsonText(change(text === undefined ? undefined : parseJson(path, text))),
+  );
+
 async function writeJson(path: string, value: unknown): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const temporary = `${path}.${randomBytes(8).toString("hex")}.tmp`;
   try {
-    await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {
+    await writeFile(temporary, jsonText(value), {
       mode: 0o600,
       flag: "wx",
     });
@@ -113,79 +131,13 @@ async function writeJson(path: string, value: unknown): Promise<void> {
 }
 
 /** Approvals live in a file of their own. No tool the agent has can change them. */
-const STALE_LOCK_MS = 10_000;
 const grantWrites = new Map<string, Promise<void>>();
-async function withGrantFileLock<T>(
-  path: string,
-  operation: () => Promise<T>,
-): Promise<T> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const lock = `${path}.lock`;
-  const handle = await openLockFile(lock, {
-    async onExist() {
-      // A save takes milliseconds. An old lock was left by a program that stopped.
-      const age = await stat(lock).then(
-        ({ mtimeMs }) => Date.now() - mtimeMs,
-        () => 0,
-      );
-      if (age > STALE_LOCK_MS) {
-        // Only one process may remove a stale lock. Without this guard, two
-        // readers can both observe the old mtime and the slower one can remove
-        // the fresh lock created by the faster one.
-        let recovery: LockFileHandle | undefined;
-        try {
-          recovery = await openLockFile(`${lock}.recovery`, { maxAttempts: 0 });
-        } catch (recoveryError) {
-          if ((recoveryError as NodeJS.ErrnoException).code !== "EEXIST")
-            throw recoveryError;
-        }
-        if (recovery) {
-          try {
-            const currentAge = await stat(lock).then(
-              ({ mtimeMs }) => Date.now() - mtimeMs,
-              () => 0,
-            );
-            if (currentAge > STALE_LOCK_MS) await rm(lock, { force: true });
-          } finally {
-            await recovery.close();
-            await rm(`${lock}.recovery`, { force: true });
-          }
-        } else {
-          // A stopped process may have left the recovery claim behind too.
-          // Recheck its age after observing EEXIST so a live claim is not
-          // removed merely because another process previously saw it stale.
-          const recoveryPath = `${lock}.recovery`;
-          const recoveryAge = await stat(recoveryPath).then(
-            ({ mtimeMs }) => Date.now() - mtimeMs,
-            () => 0,
-          );
-          if (recoveryAge > STALE_LOCK_MS) {
-            const currentRecoveryAge = await stat(recoveryPath).then(
-              ({ mtimeMs }) => Date.now() - mtimeMs,
-              () => 0,
-            );
-            if (currentRecoveryAge > STALE_LOCK_MS)
-              await rm(recoveryPath, { force: true });
-          }
-        }
-      }
-    },
-  });
-  try {
-    await handle.close();
-    return await operation();
-  } finally {
-    await rm(lock, { force: true });
-  }
-}
 
 export function openGrants(path: string, now: () => Date): GrantStore {
   type Saved = { grant: ApprovalEvidence; label: string; savedAt: string };
-  const read = async (): Promise<{
-    grants: Saved[];
-    organizations: unknown[];
-  }> => {
-    const value = await readJson(path);
+  const check = (
+    value: unknown,
+  ): { grants: Saved[]; organizations: unknown[] } => {
     if (value === undefined) return { grants: [], organizations: [] };
     if (
       !isRecord(value) ||
@@ -201,26 +153,26 @@ export function openGrants(path: string, now: () => Date): GrantStore {
   };
   return {
     async find(scope, scopeId) {
-      return (await read()).grants.find(
+      return check(await readJson(path)).grants.find(
         ({ grant }) => grant.scope === scope && grant.scopeId === scopeId,
       )?.grant;
     },
     async save(grant, label) {
       const previous = grantWrites.get(path) ?? Promise.resolve();
-      const write = previous.then(async () => {
-        await withGrantFileLock(path, async () => {
-          const saved = await read();
+      const write = previous.then(() =>
+        updateJson(path, (value) => {
+          const saved = check(value);
           const others = saved.grants.filter(
             (entry) =>
               entry.grant.scope !== grant.scope ||
               entry.grant.scopeId !== grant.scopeId,
           );
-          await writeJson(path, {
+          return {
             ...saved,
             grants: [...others, { grant, label, savedAt: now().toISOString() }],
-          });
-        });
-      });
+          };
+        }),
+      );
       grantWrites.set(
         path,
         write.catch(() => {}),
@@ -256,6 +208,27 @@ function openOrigins(path: string): OriginStore {
       );
       await writeJson(path, Object.fromEntries([...entries, [name, identity]]));
     },
+  };
+}
+
+export function openOverrides(path: string) {
+  const check = (value: unknown) => {
+    if (value === undefined) return [];
+    // A type that is allowed finding by finding by now does not count for the
+    // whole type any more. Leaving it out only means asking again.
+    const outdated = (entry: unknown) =>
+      isRecord(entry) &&
+      entry.kind === "type" &&
+      typeof entry.type === "string" &&
+      isMalwareType(entry.type);
+    return checkOverrides(
+      Array.isArray(value) ? value.filter((entry) => !outdated(entry)) : value,
+    );
+  };
+  return {
+    list: async () => check(await readJson(path)),
+    add: (added: readonly ScanOverride[]) =>
+      updateJson(path, (value) => addOverrides(check(value), added)),
   };
 }
 
@@ -446,6 +419,7 @@ export async function runProgramCommand(
         ask: questions.ask,
         grants,
         origins: openOrigins(join(root, "origins", `${file}.json`)),
+        overrides: openOverrides(join(root, "overrides.json")),
         contextWindow: async () => null,
       });
       const tools = createToolBackend({
@@ -456,7 +430,6 @@ export async function runProgramCommand(
         grants,
         fingerprints: openFingerprints(join(root, "tools", `${file}.json`)),
         timeoutMs: o.serverTimeoutMs ?? 60_000,
-        scannersEnabled: choice.enabled.length > 0,
       });
       closers.push(tools.close);
       return createServer({

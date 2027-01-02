@@ -13,6 +13,15 @@ const choices = {
     ["Yes, this tool as it is now", "this-version"],
     ["No", "no"],
   ],
+  flagged: [
+    ["No, keep it paused", "no"],
+    ["Yes, for this session", "this-version"],
+    ["Yes, always allow what was found", "with-updates"],
+  ],
+  "flagged-once": [
+    ["No, keep it paused", "no"],
+    ["Yes, for this session", "this-version"],
+  ],
   search: [
     ["Yes, for this session", "this-version"],
     ["Yes, always", "with-updates"],

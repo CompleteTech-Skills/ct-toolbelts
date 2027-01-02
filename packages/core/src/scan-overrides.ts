@@ -26,7 +26,8 @@ export type ScanOverride =
       createdAt: string;
     };
 
-const TYPE_SCOPED_TYPES = new Set(["prompt-injection", "data-exfiltration"]);
+// Data theft is not here: one harmless finding must not allow every later one.
+const TYPE_SCOPED_TYPES = new Set(["prompt-injection"]);
 
 const FINDING_KEYS = new Set(["kind", "identity", "type", "createdAt"]);
 const TYPE_KEYS = new Set(["kind", "repository", "path", "type", "createdAt"]);

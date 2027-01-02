@@ -14,18 +14,9 @@ agent has no such form, nothing is searched or loaded.
 
 # Tools from other servers
 
-**By default, search lists MCP tools as paused.** Loading stops before the
-person is asked for approval. Without a `scanners.json` file, Tool Belts
-selects Cisco AI Skill Scanner. None of the connected scanners checks MCP tool
-definitions, so selecting any scanner keeps these tools paused.
-
-MCP tools can load only after the user turns off **all** scanners. This also
-disables scanning for skills. Tool Belts reads this choice at startup from
-`scanners.json` in the data folder. An empty `enabled` array and the user's
-confirmation time in `allOffConfirmedAt` record that choice.
-
-With all scanners off, tools are marked `Not scanned`. The built-in description
-check still pauses tools with hostile descriptions. For other tools, the person
+None of the connected scanners reads MCP tool definitions, so every tool is
+marked `Not scanned`, whichever scanners are on. A built-in check pauses tools
+whose description gives the agent instructions. For other tools, the person
 approves each tool by name and sees its server and description. A changed
 definition needs fresh approval. A matching definition fingerprint cannot show
 whether the server changed what the tool does.

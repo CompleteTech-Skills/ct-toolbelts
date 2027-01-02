@@ -107,7 +107,7 @@ test("isMalwareType detects all malware keywords and treats blank as malware", (
   assert.equal(isMalwareType("prompt-injection"), false);
   assert.equal(isMalwareType("Prompt Injection"), false);
   assert.equal(isMalwareType("prompt_injection"), false);
-  assert.equal(isMalwareType("data-exfiltration"), false);
+  assert.equal(isMalwareType("data-exfiltration"), true);
   assert.equal(isMalwareType("wormhole"), true);
 });
 
@@ -237,7 +237,7 @@ test("unknown scan types stay finding scoped by default", () => {
     );
   }
   assert.equal(isMalwareType("prompt-injection"), false);
-  assert.equal(isMalwareType("data-exfiltration"), false);
+  assert.equal(isMalwareType("data-exfiltration"), true);
 });
 
 test("createOverrides refuses agent and empty findings without calling now", () => {

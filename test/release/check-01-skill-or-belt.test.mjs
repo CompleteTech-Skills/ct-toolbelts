@@ -494,6 +494,7 @@ test("searching never loads or downloads", async (t) => {
 
   const root = await tempDir(t);
   const backend = createSkillBackend({
+    overrides: { list: async () => [], add: async () => {} },
     siteNames: [SOURCE_IDS[0]],
     async search(text) {
       recorded.searches.push(text);

@@ -104,6 +104,7 @@ async function openClient(root, sessionId, origins, identity) {
         cacheRoot: join(root, "cache"),
         readSnapshot: async () => assert.fail("Expected the cached skill"),
       }),
+    overrides: { list: async () => [], add: async () => {} },
     grants: { find: async () => undefined, save: async () => {} },
     ask: async () => "this-version",
     scanners: { names: ["fixture"], sendDataOut: false },

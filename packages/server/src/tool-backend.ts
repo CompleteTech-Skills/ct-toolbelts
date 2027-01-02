@@ -37,13 +37,9 @@ export type ToolBackendDeps = {
   timeoutMs: number;
   /** Maximum time a tool search waits for each user's server. */
   searchTimeoutMs?: number;
-  /** Whether the user selected any scanners for tool definitions. */
-  scannersEnabled: boolean;
 };
 
 const MAX_TOOLS = 10;
-const scannerNotice =
-  "MCP tools can load only after the user turns off all scanners and confirms the choice (allOffConfirmedAt in scanners.json). This also disables skill scanning.";
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -87,13 +83,18 @@ export function readServers(value: unknown): Map<string, ServerEntry> {
   return servers;
 }
 
-/** One connection that starts its server when needed, and again after a stop. */
-function lastingConnection(
+/**
+ * One connection that starts its server when needed, and again after a stop.
+ * A call only goes to a server that was already running: one that is still
+ * starting may offer other tools than those that were checked.
+ */
+export function lastingConnection(
   start: () => Promise<{ connection: McpConnection; closed: Promise<void> }>,
 ): McpConnection {
   const listeners = new Set<() => void>();
   let current: Promise<McpConnection> | undefined;
   let startedBefore = false;
+  let running: Promise<McpConnection> | undefined;
   let finished = false;
   const live = () => {
     if (finished) return Promise.reject(new Error("The session has ended."));
@@ -106,6 +107,7 @@ function lastingConnection(
       // A server that came back may offer other tools, so they are checked again.
       if (startedBefore) listeners.forEach((tell) => tell());
       startedBefore = true;
+      running = starting;
       return connection;
     });
     current = starting;
@@ -117,7 +119,10 @@ function lastingConnection(
   return {
     listTools: async () => (await live()).listTools(),
     callTool: async (name, args) => {
-      const restarting = startedBefore && current === undefined;
+      // Another call may have started it again already, so "current" alone is
+      // not enough.
+      const restarting =
+        startedBefore && (current === undefined || current !== running);
       const connection = await live();
       if (restarting) throw new ToolServerRestartedError();
       return connection.callTool(name, args);
@@ -147,7 +152,6 @@ export function createToolBackend(deps: ToolBackendDeps): {
 } {
   const connections = new Map<string, McpConnection>();
   const outcome = new Map<string, { waiting: boolean; message: string }>();
-  const notScanned = new Set<string>();
   const ready = new Map<string, string>();
 
   const connect = (server: string): McpConnection => {
@@ -187,15 +191,9 @@ export function createToolBackend(deps: ToolBackendDeps): {
     const id = `tool:${name}`;
     const fingerprint = await toolFingerprint(tool);
     const check = checkToolDefinition(tool);
-    // The built-in description check is not one of the user's selected
-    // scanners. Current selected scanners scan skill folders, not MCP tool
-    // definitions, so selected scanning has no evidence for this definition.
-    const scan =
-      check.evidence === "failed"
-        ? "failed"
-        : deps.scannersEnabled
-          ? "missing"
-          : "disabled";
+    // No connected scanner can read a tool definition, whatever the user chose.
+    // So every tool counts as unscanned, and each exact version asks first.
+    const scan = check.evidence === "failed" ? "failed" : "disabled";
     const decide = (evidence: ApprovalEvidence | undefined) =>
       decideApproval({
         operation: "load",
@@ -211,20 +209,15 @@ export function createToolBackend(deps: ToolBackendDeps): {
     const saved = await deps.grants.find("skill", id);
     let decision = decide(saved);
     if (decision.outcome === "paused") {
-      const why = check.findings
-        .filter((f) => f.severity === "high" || f.severity === "critical")
-        .slice(0, 3)
-        .map((f) => plainLine(f.message, 160));
+      // Only our own names for what was found: the rest can quote the server.
+      const why = new Set(
+        check.findings
+          .filter((f) => f.severity === "high" || f.severity === "critical")
+          .map((f) => f.rule),
+      );
       outcome.set(name, {
         waiting: false,
-        message: `${name} is paused, because its description did not pass the check and was not loaded. ${why.join(" ")} Tell the user.`,
-      });
-      return "hold";
-    }
-    if (decision.outcome === "unverified" && scan === "missing") {
-      outcome.set(name, {
-        waiting: false,
-        message: `${name} is paused because no selected scanner checked its tool definition. ${scannerNotice}`,
+        message: `${name} is paused, because its description did not pass the check and was not loaded. It found: ${[...why].join(", ")}. Tell the user.`,
       });
       return "hold";
     }
@@ -258,13 +251,9 @@ export function createToolBackend(deps: ToolBackendDeps): {
         await deps.grants.save(grant, `Tool ${name}`);
     }
     if (decision.outcome === "allowed") {
-      if (scan === "disabled") notScanned.add(name);
-      else notScanned.delete(name);
       return "load";
     }
     if (decision.outcome === "soft-warning") {
-      if (scan === "disabled") notScanned.add(name);
-      else notScanned.delete(name);
       return "warn";
     }
     outcome.set(name, {
@@ -350,9 +339,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
                 line:
                   check.evidence === "failed"
                     ? `tool ${server}/${tool.name}: paused: its description did not pass the check`
-                    : deps.scannersEnabled
-                      ? `tool ${server}/${tool.name}: paused: no selected scanner checked its definition`
-                      : `tool ${server}/${tool.name}: ${plainLine(about, 160)} (Not scanned.)`,
+                    : `tool ${server}/${tool.name}: ${plainLine(about, 160)} (Not scanned.)`,
               });
           }
         }),
@@ -361,9 +348,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
       const lines = matches.slice(0, MAX_TOOLS).map(({ line }) => line);
       if (lines.length)
         lines.unshift(
-          deps.scannersEnabled
-            ? scannerNotice
-            : "To load an unpaused tool, use the name before the colon.",
+          "To load an unpaused tool, use the name before the colon.",
         );
       return { lines, missed: missed.sort() };
     },
@@ -395,7 +380,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
             kind: "tool",
             server,
             name: tool,
-            shown: `${item.shown}${notScanned.has(name) ? " (Not scanned.)" : ""}`,
+            shown: `${item.shown} (Not scanned.)`,
           },
         ],
       };

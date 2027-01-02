@@ -172,12 +172,7 @@ test("changed definitions follow update approval rules", () => {
 });
 
 test("scanner defences cover selected scanners and the all-off case", () => {
-  const scannerRows = [
-    "Harmful skill",
-    "Hostile tool description",
-    "Tool definition changed after approval",
-    "Skill built to attack the scanner",
-  ];
+  const scannerRows = ["Harmful skill", "Skill built to attack the scanner"];
 
   for (const threat of scannerRows) {
     const row = rows.find((line) => line.startsWith(`| ${threat} `));
@@ -186,5 +181,26 @@ test("scanner defences cover selected scanners and the all-off case", () => {
     assert.match(row, /If all scanners are off/, threat);
     assert.match(row, /“not scanned”/, threat);
     assert.match(row, /approval for every new version/, threat);
+  }
+});
+
+test("tools count as not scanned, whichever scanners are on", async () => {
+  const design = (
+    await readFile(
+      new URL("../docs/defensive-design.md", import.meta.url),
+      "utf8",
+    )
+  ).split("\n");
+  for (const [lines, name] of [
+    [rows, "Hostile tool description"],
+    [rows, "Tool definition changed after approval"],
+    [design, "Belt input and tool definitions"],
+    [design, "Tool descriptions"],
+  ]) {
+    const row = lines.find((line) => line.startsWith(`| ${name} `));
+    assert.ok(row, `missing row: ${name}`);
+    assert.match(row, /No connected scanner reads tool definitions yet/, name);
+    assert.match(row, /mark every tool “not scanned”/, name);
+    assert.match(row, /every exact version, whichever scanners are on/, name);
   }
 });
