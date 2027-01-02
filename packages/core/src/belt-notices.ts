@@ -38,12 +38,32 @@ function assertKnownFields(
   }
 }
 
-function isDate(value: unknown): value is string {
+const isoDateTimePattern =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z|z|([+-])(\d{2})(?::?(\d{2}))?)?)?$/;
+
+function isRealCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const probe = new Date(0);
+  probe.setUTCFullYear(year, month - 1, day);
   return (
-    typeof value === "string" &&
-    value.trim().length > 0 &&
-    Number.isFinite(Date.parse(value))
+    probe.getUTCFullYear() === year &&
+    probe.getUTCMonth() === month - 1 &&
+    probe.getUTCDate() === day
   );
+}
+
+/** Return true for a finite ISO date or date-time string whose calendar day exists. */
+export function isBeltNoticeDate(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return false;
+  const match = isoDateTimePattern.exec(trimmed);
+  if (match === null) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!isRealCalendarDate(year, month, day)) return false;
+  return Number.isFinite(Date.parse(trimmed));
 }
 
 function assertMaxAge(maxAgeMs: number): void {
@@ -70,7 +90,7 @@ export function readBeltNotices(value: unknown): BeltNoticeList {
   assertKnownFields(value, noticeListFields);
   if (value.format_version !== 1)
     throw new TypeError("Unsupported belt notice list format");
-  if (!isDate(value.generated_at))
+  if (!isBeltNoticeDate(value.generated_at))
     throw new TypeError("Invalid belt notice list date");
   if (!Array.isArray(value.notices) || value.notices.length > 10_000) {
     throw new TypeError("Invalid number of belt notices");
@@ -98,7 +118,8 @@ export function readBeltNotices(value: unknown): BeltNoticeList {
     ) {
       throw new TypeError("Invalid belt notice reason");
     }
-    if (!isDate(entry.at)) throw new TypeError("Invalid belt notice date");
+    if (!isBeltNoticeDate(entry.at))
+      throw new TypeError("Invalid belt notice date");
     return {
       belt: entry.belt,
       version: entry.version,
@@ -119,7 +140,7 @@ export function needsRefresh(
 ): boolean {
   const currentTime = assertNow(now);
   assertMaxAge(maxAgeMs);
-  if (saved === null || !isDate(saved.checkedAt)) return true;
+  if (saved === null || !isBeltNoticeDate(saved.checkedAt)) return true;
   const checkedTime = Date.parse(saved.checkedAt);
   return checkedTime > currentTime || currentTime - checkedTime > maxAgeMs;
 }
@@ -140,7 +161,7 @@ export function checkBeltNotice(o: {
 
   const stale = needsRefresh(o.saved, o.now, o.maxAgeMs);
   const checkedAt =
-    o.saved && isDate(o.saved.checkedAt) ? o.saved.checkedAt : null;
+    o.saved && isBeltNoticeDate(o.saved.checkedAt) ? o.saved.checkedAt : null;
   if (o.saved === null) {
     return {
       status: "unknown",
