@@ -95,6 +95,159 @@ function matchesAny(filePath, matchers) {
   return matchers.some((matcher) => matcher.test(filePath));
 }
 
+const strictFamilyOptions = [
+  "alwaysStrict",
+  "noImplicitAny",
+  "noImplicitThis",
+  "strictBindCallApply",
+  "strictBuiltinIteratorReturn",
+  "strictFunctionTypes",
+  "strictNullChecks",
+  "strictPropertyInitialization",
+  "useUnknownInCatchVariables",
+];
+const disabledCliBooleanFlags = new Set([
+  "noEmit",
+  "strict",
+  "erasableSyntaxOnly",
+  "verbatimModuleSyntax",
+  "allowImportingTsExtensions",
+  ...strictFamilyOptions,
+]);
+const ineffectiveTypecheckFlags = new Set([
+  "-v",
+  "--version",
+  "-h",
+  "--help",
+  "--init",
+  "--showConfig",
+  "--listFilesOnly",
+  "-w",
+  "--watch",
+  "-b",
+  "--build",
+]);
+const shellOperatorPattern = /&&|\|\||[;|&><`\r\n]|\$\(/;
+
+function hasUnquotedShellOperator(command) {
+  let quote = null;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    const rest = command.slice(i);
+    if (shellOperatorPattern.test(rest.slice(0, 2))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateTypecheckScript(command, projectRoot) {
+  const problems = [];
+  if (typeof command !== "string" || command.trim() === "") {
+    return ["typecheck script is missing or empty"];
+  }
+  if (hasUnquotedShellOperator(command)) {
+    problems.push(`typecheck script contains shell chaining: ${command}`);
+  }
+  const args = parseCommandArgs(command);
+  if (args.length === 0) {
+    return ["typecheck script is missing or empty"];
+  }
+  if (args[0] !== "tsc") {
+    problems.push(`typecheck script must invoke tsc (found: ${args[0]})`);
+  }
+
+  let projectArg = null;
+  for (let i = 1; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--project" || arg === "-p") {
+      if (projectArg !== null) {
+        problems.push("typecheck script specifies --project more than once");
+      }
+      const next = args[i + 1];
+      if (!next || next.startsWith("-")) {
+        problems.push("typecheck script --project flag is missing a path");
+      } else {
+        projectArg = next;
+        i += 1;
+      }
+      continue;
+    }
+    if (arg.startsWith("--project=")) {
+      if (projectArg !== null) {
+        problems.push("typecheck script specifies --project more than once");
+      }
+      const value = arg.slice("--project=".length);
+      if (!value) {
+        problems.push("typecheck script --project flag is missing a path");
+      } else {
+        projectArg = value;
+      }
+      continue;
+    }
+    if (ineffectiveTypecheckFlags.has(arg)) {
+      problems.push(`typecheck script uses ineffective flag ${arg}`);
+      continue;
+    }
+    if (arg === "--noCheck") {
+      const next = args[i + 1];
+      if (next === "false") {
+        i += 1;
+      } else if (next === "true") {
+        problems.push("typecheck script disables checking with --noCheck");
+        i += 1;
+      } else {
+        problems.push("typecheck script disables checking with --noCheck");
+      }
+      continue;
+    }
+    if (arg.startsWith("--noCheck=")) {
+      if (arg.slice("--noCheck=".length) !== "false") {
+        problems.push("typecheck script disables checking with --noCheck");
+      }
+      continue;
+    }
+    if (arg.startsWith("--")) {
+      const eqIndex = arg.indexOf("=");
+      const flagName = eqIndex === -1 ? arg.slice(2) : arg.slice(2, eqIndex);
+      if (disabledCliBooleanFlags.has(flagName)) {
+        const value = eqIndex === -1 ? args[i + 1] : arg.slice(eqIndex + 1);
+        if (eqIndex === -1 && (value === "true" || value === "false")) {
+          i += 1;
+        }
+        if (value === "false") {
+          problems.push(`typecheck script disables --${flagName}`);
+        }
+      }
+      continue;
+    }
+    if (!arg.startsWith("-")) {
+      problems.push(`typecheck script has unexpected argument: ${arg}`);
+    }
+  }
+
+  if (projectArg === null) {
+    problems.push("typecheck script must target tsconfig.json with --project");
+  } else {
+    const expectedConfig = resolve(projectRoot, "tsconfig.json");
+    const actualConfig = resolve(projectRoot, projectArg);
+    if (actualConfig !== expectedConfig) {
+      problems.push(
+        `typecheck script targets ${projectArg} instead of tsconfig.json`,
+      );
+    }
+  }
+  return problems;
+}
+
 function parseCommandArgs(command) {
   const args = [];
   let current = "";
@@ -154,6 +307,10 @@ async function checkTypeScriptProject(projectRoot) {
 
   const strictChecks = {
     strict: parsed.options.strict === true,
+    ...Object.fromEntries(
+      strictFamilyOptions.map((name) => [name, parsed.options[name] !== false]),
+    ),
+    noCheck: parsed.options.noCheck !== true,
     noEmit: parsed.options.noEmit === true,
     erasableSyntaxOnly: parsed.options.erasableSyntaxOnly === true,
     moduleNodeNext: parsed.options.module === ts.ModuleKind.NodeNext,
@@ -370,6 +527,11 @@ async function checkManifestCoverage(projectRoot, files) {
     .filter((filePath) => !matchesAny(filePath, testMatchers))
     .sort();
 
+  const typecheckProblems = validateTypecheckScript(
+    scripts.typecheck,
+    projectRoot,
+  );
+
   return {
     formatTargets,
     testTargets,
@@ -379,6 +541,7 @@ async function checkManifestCoverage(projectRoot, files) {
     ignoredFormat,
     unsupportedFormat,
     missingTests,
+    typecheckProblems,
   };
 }
 
@@ -557,6 +720,15 @@ async function createSyntheticRepo(overrides = {}) {
     const fullPath = join(tempDir, relPath);
     await mkdir(dirname(fullPath), { recursive: true });
     await writeFile(fullPath, content, "utf8");
+  }
+  for (const [relPath, content] of Object.entries(overrides.files ?? {})) {
+    const fullPath = join(tempDir, relPath);
+    await mkdir(dirname(fullPath), { recursive: true });
+    await writeFile(
+      fullPath,
+      typeof content === "string" ? content : JSON.stringify(content, null, 2),
+      "utf8",
+    );
   }
   for (const [name, version] of Object.entries(
     overrides.installed ?? { typescript: "5.9.3", prettier: "3.10.3" },
@@ -807,6 +979,11 @@ test("manifest format:check, test, and check targets cover tracked locations", a
     [],
     `Tracked tests missing from test targets: ${result.missingTests.join(", ")}`,
   );
+  assert.deepEqual(
+    result.typecheckProblems,
+    [],
+    `Invalid typecheck script: ${result.typecheckProblems.join("; ")}`,
+  );
 });
 
 test("synthetic configurations catch coverage gaps without running the suite", async (t) => {
@@ -824,10 +1001,251 @@ test("synthetic configurations catch coverage gaps without running the suite", a
       assert.deepEqual(manifestResult.ignoredFormat, []);
       assert.deepEqual(manifestResult.unsupportedFormat, []);
       assert.deepEqual(manifestResult.missingTests, []);
+      assert.deepEqual(manifestResult.typecheckProblems, []);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  await t.test("accepts valid inherited strict configuration", async () => {
+    const dir = await createSyntheticRepo({
+      files: {
+        "tsconfig.base.json": {
+          compilerOptions: {
+            target: "ES2023",
+            lib: ["ES2023"],
+            module: "NodeNext",
+            moduleResolution: "NodeNext",
+            allowImportingTsExtensions: true,
+            verbatimModuleSyntax: true,
+            strict: true,
+            noEmit: true,
+            erasableSyntaxOnly: true,
+            types: ["node"],
+            skipLibCheck: true,
+          },
+        },
+      },
+      tsconfig: {
+        extends: "./tsconfig.base.json",
+        include: ["packages/**/*.ts", "experiments/**/*.ts"],
+      },
+    });
+    try {
+      const tsResult = await checkTypeScriptProject(dir);
+      assert.deepEqual(tsResult.failedOptions, []);
+      assert.deepEqual(tsResult.missing, []);
+      assert.deepEqual(tsResult.extra, []);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("detects inherited strict opt-outs in base config", async () => {
+    const dir = await createSyntheticRepo({
+      files: {
+        "tsconfig.base.json": {
+          compilerOptions: {
+            target: "ES2023",
+            lib: ["ES2023"],
+            module: "NodeNext",
+            moduleResolution: "NodeNext",
+            allowImportingTsExtensions: true,
+            verbatimModuleSyntax: true,
+            strict: true,
+            strictNullChecks: false,
+            noEmit: true,
+            erasableSyntaxOnly: true,
+            types: ["node"],
+            skipLibCheck: true,
+          },
+        },
+      },
+      tsconfig: {
+        extends: "./tsconfig.base.json",
+        include: ["packages/**/*.ts", "experiments/**/*.ts"],
+      },
+    });
+    try {
+      const tsResult = await checkTypeScriptProject(dir);
+      assert.deepEqual(tsResult.failedOptions, ["strictNullChecks"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test(
+    "detects explicit strictNullChecks and noImplicitAny opt-outs",
+    async () => {
+      const dir = await createSyntheticRepo({
+        tsconfig: {
+          compilerOptions: {
+            target: "ES2023",
+            lib: ["ES2023"],
+            module: "NodeNext",
+            moduleResolution: "NodeNext",
+            allowImportingTsExtensions: true,
+            verbatimModuleSyntax: true,
+            strict: true,
+            strictNullChecks: false,
+            noImplicitAny: false,
+            noEmit: true,
+            erasableSyntaxOnly: true,
+            types: ["node"],
+            skipLibCheck: true,
+          },
+          include: ["packages/**/*.ts", "experiments/**/*.ts"],
+        },
+      });
+      try {
+        const tsResult = await checkTypeScriptProject(dir);
+        assert.deepEqual(tsResult.failedOptions, [
+          "noImplicitAny",
+          "strictNullChecks",
+        ]);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  await t.test("detects noCheck enabled in tsconfig.json", async () => {
+    const dir = await createSyntheticRepo({
+      tsconfig: {
+        compilerOptions: {
+          target: "ES2023",
+          lib: ["ES2023"],
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          allowImportingTsExtensions: true,
+          verbatimModuleSyntax: true,
+          strict: true,
+          noCheck: true,
+          noEmit: true,
+          erasableSyntaxOnly: true,
+          types: ["node"],
+          skipLibCheck: true,
+        },
+        include: ["packages/**/*.ts", "experiments/**/*.ts"],
+      },
+    });
+    try {
+      const tsResult = await checkTypeScriptProject(dir);
+      assert.deepEqual(tsResult.failedOptions, ["noCheck"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test(
+    "detects typecheck script pointed at another config",
+    async () => {
+      const dir = await createSyntheticRepo({
+        files: {
+          "tsconfig.other.json": {
+            compilerOptions: { noEmit: true },
+          },
+        },
+        manifest: {
+          name: "synthetic-toolbelts",
+          type: "module",
+          scripts: {
+            "format:check":
+              'prettier --check package.json tsconfig.json ".github/workflows/*.yml" "{packages,experiments}/**/*.ts" "{test,bin}/**/*.mjs"',
+            typecheck: "tsc --project tsconfig.other.json --noEmit",
+            test: 'node --experimental-strip-types --test "test/**/*.test.mjs"',
+            check: "npm run format:check && npm run typecheck && npm test",
+          },
+        },
+      });
+      try {
+        const files = await walkFiles(dir);
+        const manifestResult = await checkManifestCoverage(dir, files);
+        assert.ok(
+          manifestResult.typecheckProblems.some((problem) =>
+            problem.includes("tsconfig.other.json"),
+          ),
+          manifestResult.typecheckProblems.join("; "),
+        );
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  await t.test(
+    "detects missing, chained, or ineffective typecheck scripts",
+    async () => {
+      const cases = [
+        {
+          name: "missing script",
+          typecheck: undefined,
+          expected: "missing or empty",
+        },
+        {
+          name: "non-tsc command",
+          typecheck: "echo ok",
+          expected: "must invoke tsc",
+        },
+        {
+          name: "noCheck flag",
+          typecheck: "tsc --project tsconfig.json --noEmit --noCheck",
+          expected: "--noCheck",
+        },
+        {
+          name: "shell chaining",
+          typecheck: "tsc --project tsconfig.json --noEmit || true",
+          expected: "shell chaining",
+        },
+        {
+          name: "version flag",
+          typecheck: "tsc --project tsconfig.json --version",
+          expected: "--version",
+        },
+        {
+          name: "missing --project flag",
+          typecheck: "tsc --noEmit",
+          expected: "--project",
+        },
+        {
+          name: "CLI strict opt-out",
+          typecheck:
+            "tsc --project tsconfig.json --noEmit --strictNullChecks false",
+          expected: "--strictNullChecks",
+        },
+      ];
+      for (const testCase of cases) {
+        const scripts = {
+          "format:check":
+            'prettier --check package.json tsconfig.json ".github/workflows/*.yml" "{packages,experiments}/**/*.ts" "{test,bin}/**/*.mjs"',
+          test: 'node --experimental-strip-types --test "test/**/*.test.mjs"',
+          check: "npm run format:check && npm run typecheck && npm test",
+        };
+        if (testCase.typecheck !== undefined) {
+          scripts.typecheck = testCase.typecheck;
+        }
+        const dir = await createSyntheticRepo({
+          manifest: {
+            name: "synthetic-toolbelts",
+            type: "module",
+            scripts,
+          },
+        });
+        try {
+          const files = await walkFiles(dir);
+          const manifestResult = await checkManifestCoverage(dir, files);
+          assert.ok(
+            manifestResult.typecheckProblems.some((problem) =>
+              problem.includes(testCase.expected),
+            ),
+            `${testCase.name}: expected "${testCase.expected}" in ${JSON.stringify(manifestResult.typecheckProblems)}`,
+          );
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      }
+    },
+  );
 
   await t.test(
     "detects an omitted adapter in tsconfig and format:check",
