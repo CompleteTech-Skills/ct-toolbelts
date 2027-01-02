@@ -1,5 +1,5 @@
 import {
-  calculateLoadScore,
+  prepareRepeatedLoadScore,
   type LoadItem,
   type LoadScore,
   type LoadScoreInput,
@@ -17,36 +17,13 @@ export type RecurringMixedBatchCapacity = {
   firstCrossingScore: LoadScore | null;
 };
 
-function expandedScore(
-  initial: LoadScoreInput,
-  batch: readonly LoadItem[],
-  repetitions: number,
-): LoadScore {
-  return calculateLoadScore({
-    ...initial,
-    items: [
-      ...initial.items,
-      ...Array.from({ length: repetitions }, () =>
-        batch.map((item) => ({
-          ...item,
-          resident: false,
-          residentTokens: undefined,
-        })),
-      ).flat(),
-    ],
-  });
-}
-
 /** Find how many complete repetitions of distinct new mixed items stay below each default warning. */
 export function calculateRecurringMixedBatchCapacities(
   initial: LoadScoreInput,
   batch: readonly LoadItem[],
 ): RecurringMixedBatchCapacity[] {
-  const baseline = calculateLoadScore(initial);
-  const once = expandedScore(initial, batch, 1);
-  const contributes =
-    once.itemCount !== baseline.itemCount ||
-    once.tokensUsed !== baseline.tokensUsed;
+  const { baseline, contributes, itemGrowth, scoreAt } =
+    prepareRepeatedLoadScore(initial, batch);
 
   return DEFAULT_WARNING_THRESHOLDS.map((threshold) => {
     if (
@@ -80,7 +57,6 @@ export function calculateRecurringMixedBatchCapacities(
       };
     }
 
-    const itemGrowth = once.itemCount - baseline.itemCount;
     // Every visible definition adds at least 0.5 to the score. This bounds
     // the search even when the batch has no token cost.
     let low = 0;
@@ -88,7 +64,6 @@ export function calculateRecurringMixedBatchCapacities(
       1,
       Math.ceil((threshold * 2 - baseline.itemCount) / itemGrowth),
     );
-    const scoreAt = (count: number) => expandedScore(initial, batch, count);
     while (Number(scoreAt(high).display) < threshold) high *= 2;
     while (high - low > 1) {
       const middle = low + Math.floor((high - low) / 2);

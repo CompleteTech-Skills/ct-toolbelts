@@ -356,10 +356,17 @@ export function exactLoadScoreRaw(
   return { numerator, denominator };
 }
 
-export function calculateLoadScore(
-  input: LoadScoreInput,
-  itemCountAdjustment: -1 | 0 = 0,
-): LoadScore {
+type LoadScoreTotals = {
+  multiplier: number;
+  unlistedResidentCount: number;
+  listedCount: bigint;
+  exactTokens: Fraction;
+  residentTokens: Fraction;
+  freeContext: number | undefined;
+  totalContext: number | undefined;
+};
+
+function collectLoadScoreTotals(input: LoadScoreInput): LoadScoreTotals {
   const multiplier = nonNegativeFinite("multiplier", input.multiplier ?? 5);
   if (
     (input.residentTokens === undefined) !==
@@ -379,7 +386,7 @@ export function calculateLoadScore(
       "residentTokens must be zero when residentCount is zero",
     );
   }
-  let itemCount = BigInt(unlistedResidentCount);
+  let listedCount = 0n;
   let exactTokens: Fraction = decimalFraction(unlistedResidentTokens);
   const residentTokens = measuredResidentTokens(input);
 
@@ -388,7 +395,7 @@ export function calculateLoadScore(
     if (item.inContext !== undefined || item.residentTokens !== undefined) {
       const present = itemIsPresent(item);
       if (present) {
-        itemCount += 1n;
+        listedCount += 1n;
         exactTokens = add(exactTokens, decimalFraction(tokens));
       }
       continue;
@@ -398,30 +405,45 @@ export function calculateLoadScore(
       (item.kind === "tool" && item.definitionInContext === false)
     )
       continue;
-    itemCount += 1n;
+    listedCount += 1n;
     exactTokens = add(exactTokens, decimalFraction(tokens));
   }
 
+  return {
+    multiplier,
+    unlistedResidentCount,
+    listedCount,
+    exactTokens,
+    residentTokens,
+    freeContext: input.freeContext,
+    totalContext: input.totalContext,
+  };
+}
+
+function finalizeLoadScore(
+  totals: LoadScoreTotals,
+  itemCountAdjustment: -1 | 0 = 0,
+): LoadScore {
   let contextCapacity: number | null = null;
   let capacityFraction: Fraction | null = null;
-  if (input.freeContext !== undefined) {
-    const free = nonNegativeFinite("freeContext", input.freeContext);
-    capacityFraction = add(decimalFraction(free), residentTokens);
+  if (totals.freeContext !== undefined) {
+    const free = nonNegativeFinite("freeContext", totals.freeContext);
+    capacityFraction = add(decimalFraction(free), totals.residentTokens);
     contextCapacity = finiteFractionToNumber(
       "contextCapacity",
       capacityFraction,
     );
-  } else if (input.totalContext !== undefined) {
-    contextCapacity = nonNegativeFinite("totalContext", input.totalContext);
+  } else if (totals.totalContext !== undefined) {
+    contextCapacity = nonNegativeFinite("totalContext", totals.totalContext);
     capacityFraction = decimalFraction(contextCapacity);
   }
   const exactItemCount = validateCombinedCount(
-    unlistedResidentCount,
-    itemCount - BigInt(unlistedResidentCount),
+    totals.unlistedResidentCount,
+    totals.listedCount,
     itemCountAdjustment,
   );
   const scoredItemCount = Number(exactItemCount);
-  const tokensUsed = finiteFractionToNumber("tokensUsed", exactTokens);
+  const tokensUsed = finiteFractionToNumber("tokensUsed", totals.exactTokens);
   if (contextCapacity === null || contextCapacity === 0 || !capacityFraction) {
     return {
       itemCount: scoredItemCount,
@@ -437,22 +459,22 @@ export function calculateLoadScore(
   const { percent: percentFraction, rawScore: rawScoreFraction } =
     exactScoreFractions(
       scoredItemCount,
-      exactTokens,
+      totals.exactTokens,
       capacityFraction,
-      multiplier,
+      totals.multiplier,
     );
   const quotient = tokensUsed / contextCapacity;
   const rawPercentUsed = quotient * 100;
   const percentUsed =
-    exactTokens.num === 0n
+    totals.exactTokens.num === 0n
       ? 0
       : Number.isFinite(rawPercentUsed) && quotient >= MIN_NORMAL_NUMBER
         ? rawPercentUsed
         : fractionToNumber(percentFraction);
-  const product = multiplier * percentUsed;
+  const product = totals.multiplier * percentUsed;
   const rawFloat = (scoredItemCount + product) / 2;
   const rawScore =
-    multiplier === 0 || exactTokens.num === 0n
+    totals.multiplier === 0 || totals.exactTokens.num === 0n
       ? scoredItemCount / 2
       : Number.isFinite(rawFloat) &&
           Number.isFinite(product) &&
@@ -479,4 +501,70 @@ export function calculateLoadScore(
     display,
     level,
   };
+}
+
+export type RepeatedLoadScore = {
+  baseline: LoadScore;
+  contributes: boolean;
+  itemGrowth: number;
+  scoreAt: (repetitions: number) => LoadScore;
+};
+
+/**
+ * Prepare a pure scorer that adds repeated non-resident batch items to an initial
+ * load without expanding item arrays.
+ */
+export function prepareRepeatedLoadScore(
+  initial: LoadScoreInput,
+  batch: readonly LoadItem[],
+): RepeatedLoadScore {
+  const baseTotals = collectLoadScoreTotals(initial);
+  const baseline = finalizeLoadScore(baseTotals);
+
+  let batchCount = 0n;
+  let batchTokens: Fraction = { num: 0n, den: 1n };
+  for (const item of batch) {
+    const tokens = nonNegativeFinite("item tokens", item.tokens);
+    const present =
+      item.inContext !== false &&
+      Boolean(item.loaded || item.inContext) &&
+      !(item.kind === "tool" && item.definitionInContext === false);
+    if (present) {
+      batchCount += 1n;
+      batchTokens = add(batchTokens, decimalFraction(tokens));
+    }
+  }
+
+  const contributes = batchCount > 0n || batchTokens.num > 0n;
+  const scoreAt = (repetitions: number): LoadScore => {
+    if (!Number.isSafeInteger(repetitions) || repetitions < 0) {
+      throw new RangeError("repetitions must be a non-negative safe integer");
+    }
+    if (repetitions === 0 || !contributes) {
+      return finalizeLoadScore(baseTotals);
+    }
+    const repeat = BigInt(repetitions);
+    return finalizeLoadScore({
+      ...baseTotals,
+      listedCount: baseTotals.listedCount + batchCount * repeat,
+      exactTokens: add(baseTotals.exactTokens, {
+        num: batchTokens.num * repeat,
+        den: batchTokens.den,
+      }),
+    });
+  };
+
+  return {
+    baseline,
+    contributes,
+    itemGrowth: Number(batchCount),
+    scoreAt,
+  };
+}
+
+export function calculateLoadScore(
+  input: LoadScoreInput,
+  itemCountAdjustment: -1 | 0 = 0,
+): LoadScore {
+  return finalizeLoadScore(collectLoadScoreTotals(input), itemCountAdjustment);
 }
