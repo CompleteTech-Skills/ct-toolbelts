@@ -2,6 +2,7 @@
 // IndexEntry array expected by createPublicBeltIndex.
 // Listing a belt adds no approval, trust, rank, or starter privilege.
 
+import type { BeltListEntry } from "./belt-list.ts";
 import {
   CATEGORIES,
   checkIndexEntry,
@@ -92,96 +93,111 @@ export function parsePublicBeltList(text: string): IndexEntry[] {
 
   const rawBelts = requireDenseArray(envelope.belts, "public belt list.belts");
   const seenLower = new Set<string>();
-  const entries: IndexEntry[] = [];
+  return rawBelts.map((value, index) =>
+    parseListEntry(value, index, seenLower),
+  );
+}
 
-  for (let i = 0; i < rawBelts.length; i++) {
-    const label = `public belt list.belts[${i}]`;
-    const record = plainObject(rawBelts[i], label);
-    exactKeys(record, ["file", "sha256", "belt"], label);
+// One decision per original position, including blank labels that search omits.
+type TaskConversion =
+  | { kind: "task"; raw: string; task: Task }
+  | { kind: "source-tag"; raw: string }
+  | { kind: "blank" };
 
-    if (
-      typeof record.file !== "string" ||
-      !record.file.startsWith(BELT_FILE_PREFIX)
-    ) {
-      throw new TypeError(
-        `${label}.file must start with "${BELT_FILE_PREFIX}"`,
-      );
-    }
-    const fileName = record.file.slice(BELT_FILE_PREFIX.length);
-    if (!isPublicBeltFileName(fileName)) {
-      throw new TypeError(`${label}.file is not a valid public belt file name`);
-    }
+/** @internal Convert one builder record with the same checks as a one-belt list. */
+export function convertPublicBeltWithTaskTrace(record: BeltListEntry) {
+  const trace: TaskConversion[] = [];
+  const entry = parseListEntry(record, 0, new Set(), trace);
+  return { entry, trace };
+}
 
-    const lowerFile = fileName.toLowerCase();
-    if (seenLower.has(lowerFile)) {
-      throw new TypeError(
-        `${label}.file duplicates another belt ignoring case`,
-      );
-    }
-    seenLower.add(lowerFile);
+function parseListEntry(
+  value: unknown,
+  index: number,
+  seenLower: Set<string>,
+  trace?: TaskConversion[],
+): IndexEntry {
+  const label = `public belt list.belts[${index}]`;
+  const record = plainObject(value, label);
+  exactKeys(record, ["file", "sha256", "belt"], label);
 
-    if (
-      typeof record.sha256 !== "string" ||
-      !SHA256_HEX_RE.test(record.sha256)
-    ) {
-      throw new TypeError(`${label}.sha256 must be a 64-character hex digest`);
-    }
-
-    plainObject(record.belt, `${label}.belt`);
-    const checked = checkPublicBelt(fileName, JSON.stringify(record.belt));
-    if (!checked.ok) {
-      const detail = checked.problems
-        .map((problem) => `${problem.field}: ${problem.message}`)
-        .join("; ");
-      throw new TypeError(`${label}.belt is invalid: ${detail}`);
-    }
-
-    const belt = checked.belt;
-    const entry: IndexEntry = {
-      id: `belt:${JSON.stringify(["public-list", record.file])}`,
-      name: belt.name,
-      version: belt.version,
-      kind: { value: "belt", origin: "stated" },
-      sources: { value: [PUBLIC_LIST_SOURCE], origin: "stated" },
-      private: false,
-      mayBeSaved: true,
-    };
-
-    if (belt.description !== undefined && belt.description.trim().length > 0) {
-      entry.description = belt.description;
-    }
-
-    if (belt.tasks !== undefined) {
-      const parsedTasks: Task[] = [];
-      const incompatibleTasks: string[] = [];
-      for (const rawTask of belt.tasks) {
-        const parsed = parseBeltTask(rawTask);
-        if (parsed !== undefined) {
-          parsedTasks.push(parsed);
-        } else if (rawTask.trim().length > 0) {
-          incompatibleTasks.push(rawTask);
-        }
-      }
-      if (parsedTasks.length > 0) {
-        entry.tasks = { value: parsedTasks, origin: "stated" };
-      }
-      if (incompatibleTasks.length > 0) {
-        entry.sourceTags = incompatibleTasks;
-      }
-    }
-
-    if (belt.category !== undefined && belt.category.trim().length > 0) {
-      entry.sourceCategories = [belt.category];
-      if (CATEGORY_SET.has(belt.category)) {
-        entry.category = {
-          value: belt.category as Category,
-          origin: "stated",
-        };
-      }
-    }
-
-    entries.push(checkIndexEntry(entry));
+  if (
+    typeof record.file !== "string" ||
+    !record.file.startsWith(BELT_FILE_PREFIX)
+  ) {
+    throw new TypeError(`${label}.file must start with "${BELT_FILE_PREFIX}"`);
+  }
+  const fileName = record.file.slice(BELT_FILE_PREFIX.length);
+  if (!isPublicBeltFileName(fileName)) {
+    throw new TypeError(`${label}.file is not a valid public belt file name`);
   }
 
-  return entries;
+  const lowerFile = fileName.toLowerCase();
+  if (seenLower.has(lowerFile)) {
+    throw new TypeError(`${label}.file duplicates another belt ignoring case`);
+  }
+  seenLower.add(lowerFile);
+
+  if (typeof record.sha256 !== "string" || !SHA256_HEX_RE.test(record.sha256)) {
+    throw new TypeError(`${label}.sha256 must be a 64-character hex digest`);
+  }
+
+  plainObject(record.belt, `${label}.belt`);
+  const checked = checkPublicBelt(fileName, JSON.stringify(record.belt));
+  if (!checked.ok) {
+    const detail = checked.problems
+      .map((problem) => `${problem.field}: ${problem.message}`)
+      .join("; ");
+    throw new TypeError(`${label}.belt is invalid: ${detail}`);
+  }
+
+  const belt = checked.belt;
+  const entry: IndexEntry = {
+    id: `belt:${JSON.stringify(["public-list", record.file])}`,
+    name: belt.name,
+    version: belt.version,
+    kind: { value: "belt", origin: "stated" },
+    sources: { value: [PUBLIC_LIST_SOURCE], origin: "stated" },
+    private: false,
+    mayBeSaved: true,
+  };
+
+  if (belt.description !== undefined && belt.description.trim().length > 0) {
+    entry.description = belt.description;
+  }
+
+  if (belt.tasks !== undefined) {
+    const parsedTasks: Task[] = [];
+    const incompatibleTasks: string[] = [];
+    for (const rawTask of belt.tasks) {
+      const parsed = parseBeltTask(rawTask);
+      if (parsed !== undefined) {
+        parsedTasks.push(parsed);
+        trace?.push({ kind: "task", raw: rawTask, task: parsed });
+      } else if (rawTask.trim().length > 0) {
+        incompatibleTasks.push(rawTask);
+        trace?.push({ kind: "source-tag", raw: rawTask });
+      } else {
+        trace?.push({ kind: "blank" });
+      }
+    }
+    if (parsedTasks.length > 0) {
+      entry.tasks = { value: parsedTasks, origin: "stated" };
+    }
+    if (incompatibleTasks.length > 0) {
+      entry.sourceTags = incompatibleTasks;
+    }
+  }
+
+  if (belt.category !== undefined && belt.category.trim().length > 0) {
+    entry.sourceCategories = [belt.category];
+    if (CATEGORY_SET.has(belt.category)) {
+      entry.category = {
+        value: belt.category as Category,
+        origin: "stated",
+      };
+    }
+  }
+
+  return checkIndexEntry(entry);
 }
