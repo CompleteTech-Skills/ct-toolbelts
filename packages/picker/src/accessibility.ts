@@ -136,6 +136,45 @@ function textOf(nodes: readonly ViewNode[]): string {
     .trim();
 }
 
+function hasReferencedName(
+  node: ElementNode,
+  textById: ReadonlyMap<string, string>,
+): boolean {
+  return (attribute(node, "aria-labelledby") ?? "")
+    .split(/\s+/)
+    .some((target) => target !== "" && textById.get(target));
+}
+
+function unnamedOptionPositions(
+  select: ElementNode,
+  textById: ReadonlyMap<string, string>,
+): number[] {
+  const positions: number[] = [];
+  let position = 0;
+  for (const option of select.children) {
+    if (typeof option === "string" || option.tag.toLowerCase() !== "option") {
+      continue;
+    }
+    position += 1;
+    if (
+      hasAttribute(option, "disabled") ||
+      hasAttribute(option, "hidden") ||
+      hasAttribute(option, "inert")
+    ) {
+      continue;
+    }
+    if (
+      !textOf(option.children) &&
+      !attribute(option, "label")?.trim() &&
+      !attribute(option, "aria-label")?.trim() &&
+      !hasReferencedName(option, textById)
+    ) {
+      positions.push(position);
+    }
+  }
+  return positions;
+}
+
 function collect(
   nodes: readonly ViewNode[],
   ancestors: readonly ElementNode[] = [],
@@ -229,6 +268,7 @@ export function accessibilityProblems(
     }
   }
   const checkedRadioGroups = new Map<ElementNode | undefined, Set<string>>();
+  let selectPosition = 0;
   let firstHeadingSeen = false;
   let previousHeading = 2;
 
@@ -323,6 +363,25 @@ export function accessibilityProblems(
       });
     }
 
+    if (tag === "select") {
+      selectPosition += 1;
+      if (!isHiddenOrInert && !isDisabledControl(node, tag, ancestors)) {
+        const control = describeAction(
+          node,
+          `select ${selectPosition}`,
+          "",
+          ariaLabel,
+          id,
+        );
+        for (const position of unnamedOptionPositions(node, textById)) {
+          problems.push({
+            rule: "name",
+            message: `${control} option ${position} needs a readable name.`,
+          });
+        }
+      }
+    }
+
     if (/^h[1-6]$/.test(tag)) {
       const level = Number(tag[1]);
       if (
@@ -338,15 +397,7 @@ export function accessibilityProblems(
       }
       firstHeadingSeen = true;
       previousHeading = level;
-      const labelledBy = (attribute(node, "aria-labelledby") ?? "")
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean);
-      const referencedName = labelledBy
-        .map((target) => textById.get(target) ?? "")
-        .join(" ")
-        .trim();
-      if (!text && !ariaLabel && !referencedName) {
+      if (!text && !ariaLabel && !hasReferencedName(node, textById)) {
         problems.push({
           rule: "heading",
           message: `View heading ${tag} needs a readable name.`,
