@@ -48,6 +48,25 @@ export type MixedAgePageOverlapSummary = {
 const compareText = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
+function copyValidatedIdentities(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) {
+    throw new RangeError("Invalid page result identities.");
+  }
+  const length = value.length;
+  const copied: string[] = [];
+  for (let index = 0; index < length; index += 1) {
+    if (!Object.hasOwn(value, index)) {
+      throw new RangeError("Invalid page result identities.");
+    }
+    const identity: unknown = value[index];
+    if (typeof identity !== "string" || identity.length === 0) {
+      throw new RangeError("Invalid page result identities.");
+    }
+    copied.push(identity);
+  }
+  return copied;
+}
+
 /**
  * Correlate caller supplied result identities with a cache age summary. This
  * function only inspects its arguments; it does not access the cache or results.
@@ -73,7 +92,15 @@ export function summarizeMixedAgePageOverlaps(
       typeof page.source !== "string" ||
       page.source.length === 0 ||
       !Number.isSafeInteger(page.page) ||
-      page.page < 1
+      page.page < 1 ||
+      (page.outcome !== "success" && page.outcome !== "skipped") ||
+      typeof page.empty !== "boolean" ||
+      typeof page.fromCache !== "boolean" ||
+      (page.fetchedAt !== null &&
+        (typeof page.fetchedAt !== "number" ||
+          !Number.isFinite(page.fetchedAt))) ||
+      (page.retryAt !== undefined &&
+        (typeof page.retryAt !== "number" || !Number.isFinite(page.retryAt)))
     ) {
       throw new RangeError("Invalid cache page age entry.");
     }
@@ -91,21 +118,24 @@ export function summarizeMixedAgePageOverlaps(
       typeof input.source !== "string" ||
       input.source.length === 0 ||
       !Number.isSafeInteger(input.page) ||
-      input.page < 1 ||
-      !Array.isArray(input.identities) ||
-      input.identities.some(
-        (identity: unknown) =>
-          typeof identity !== "string" || identity.length === 0,
-      )
+      input.page < 1
     ) {
       throw new RangeError("Invalid page result identities.");
     }
     const key = JSON.stringify([input.source, input.page]);
-    if (!ageByKey.has(key))
+    const age = ageByKey.get(key);
+    if (!age)
       throw new RangeError("Page identities have no matching cache age entry.");
     if (identityByKey.has(key))
       throw new RangeError("Duplicate page result identity entry.");
-    identityByKey.set(key, input.identities);
+    const identities = copyValidatedIdentities(input.identities);
+    if (age.outcome === "skipped" && identities.length > 0) {
+      throw new RangeError("Skipped cache page cannot report identities.");
+    }
+    if (age.outcome === "success" && age.empty && identities.length > 0) {
+      throw new RangeError("Empty cache page cannot report identities.");
+    }
+    identityByKey.set(key, identities);
   }
   if (identityByKey.size !== ageByKey.size) {
     throw new RangeError(
