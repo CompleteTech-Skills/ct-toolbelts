@@ -320,6 +320,36 @@ function serialized<T>(
   return result;
 }
 
+function snapshotPolicy(policy: SourcePolicy): SourcePolicy {
+  if (typeof policy !== "object" || policy === null) {
+    throw new TypeError("Search cache policy must be an object");
+  }
+  const { saveToDisk, keepMs, dailyLimit } = policy;
+  if (typeof saveToDisk !== "boolean") {
+    throw new TypeError("Search cache saveToDisk must be a boolean");
+  }
+  if (typeof keepMs !== "number" || !Number.isFinite(keepMs) || keepMs < 0) {
+    throw new RangeError(
+      "Search cache keepMs must be a finite nonnegative number",
+    );
+  }
+  if (
+    dailyLimit !== undefined &&
+    (typeof dailyLimit !== "number" ||
+      !Number.isSafeInteger(dailyLimit) ||
+      dailyLimit < 0)
+  ) {
+    throw new RangeError(
+      "Search cache dailyLimit must be a nonnegative safe integer",
+    );
+  }
+  return {
+    saveToDisk,
+    keepMs: keepMs === 0 ? 0 : keepMs,
+    dailyLimit: dailyLimit === 0 ? 0 : dailyLimit,
+  };
+}
+
 /** Create a cache that keeps source results in memory and selected results on disk. */
 export function createSearchCache(options: {
   file: CacheFile;
@@ -476,12 +506,8 @@ export function createSearchCache(options: {
       policy: SourcePolicy,
       ask: () => Promise<A>,
     ): Promise<CachedAnswer<A>> {
+      const snapshot = snapshotPolicy(policy);
       const key = searchKey(source, input);
-      const snapshot: SourcePolicy = {
-        saveToDisk: policy.saveToDisk,
-        keepMs: policy.keepMs,
-        dailyLimit: policy.dailyLimit,
-      };
       const { promise } = await serialized(file, async () => {
         const immediate = await withState((state) =>
           reserve(state, source, key, snapshot),
