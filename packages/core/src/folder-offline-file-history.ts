@@ -41,6 +41,25 @@ export type OfflineSkillFileHistory = {
   changes: OfflineSkillFileChange[];
 };
 
+type IndexedRevisionDiff = {
+  executableOnly: Set<string>;
+  executableChanged: Set<string>;
+};
+
+function revisionPairKey(
+  from: SkillFolderIdentity,
+  to: SkillFolderIdentity,
+): string {
+  return JSON.stringify([
+    from.repository,
+    from.folder,
+    from.commit,
+    to.repository,
+    to.folder,
+    to.commit,
+  ]);
+}
+
 function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
   return (
     left.length === right.length &&
@@ -73,6 +92,39 @@ export async function compareOfflineSkillFileHistory(
     cacheRoot,
     readSnapshotOnMiss,
   });
+
+  const revisionDiffs = new Map<string, Promise<IndexedRevisionDiff>>();
+  const getRevisionDiff = (
+    from: SkillFolderIdentity,
+    to: SkillFolderIdentity,
+  ): Promise<IndexedRevisionDiff> => {
+    const key = revisionPairKey(from, to);
+    const existing = revisionDiffs.get(key);
+    if (existing) return existing;
+    const pending = compareCachedSkillFolderRevisions({
+      from: {
+        repository: from.repository,
+        folder: from.folder,
+        commit: from.commit,
+      },
+      to: {
+        repository: to.repository,
+        folder: to.folder,
+        commit: to.commit,
+      },
+      cacheRoot,
+    }).then((diff) => {
+      if (!diff.complete)
+        throw new Error("Read observations must have complete cached pins");
+      return {
+        executableOnly: new Set(diff.executableOnly),
+        executableChanged: new Set(diff.executableChanged),
+      };
+    });
+    revisionDiffs.set(key, pending);
+    return pending;
+  };
+
   return Promise.all(
     paths.map(async (path, fileIndex) => {
       const observations = identities.map((identity, position) => {
@@ -121,23 +173,9 @@ export async function compareOfflineSkillFileHistory(
         }
         const before = previousRead;
         const byteChanged = !sameBytes(before.bytes!, after.bytes!);
-        const diff = await compareCachedSkillFolderRevisions({
-          from: {
-            repository: before.identity.repository,
-            folder: before.identity.folder,
-            commit: before.identity.commit,
-          },
-          to: {
-            repository: after.identity.repository,
-            folder: after.identity.folder,
-            commit: after.identity.commit,
-          },
-          cacheRoot,
-        });
-        if (!diff.complete)
-          throw new Error("Read observations must have complete cached pins");
-        const executableOnly = diff.executableOnly.includes(path);
-        const executableChanged = diff.executableChanged.includes(path);
+        const diff = await getRevisionDiff(before.identity, after.identity);
+        const executableOnly = diff.executableOnly.has(path);
+        const executableChanged = diff.executableChanged.has(path);
         if (byteChanged || executableOnly || executableChanged) {
           changes.push({
             fromPosition: before.position,
