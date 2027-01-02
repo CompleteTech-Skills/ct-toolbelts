@@ -2,6 +2,7 @@ const { open } = process.getBuiltinModule("node:fs/promises");
 const { setTimeout: delay } = process.getBuiltinModule("node:timers/promises");
 
 const WINDOWS_TRANSIENT_LOCK_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+const MAX_TIMER_MS = 2_147_483_647;
 
 export interface LockFileHandle {
   close(): Promise<void>;
@@ -16,14 +17,41 @@ export interface LockFileOptions {
   delay?: (ms: number) => Promise<void>;
   /** File mode passed to `open`. Defaults to `0o600`. */
   mode?: number;
-  /** Maximum retries on `EEXIST`. Defaults to `500` (~5s at 10ms). */
+  /** Retries on `EEXIST`. A non-negative safe integer, default `500` (~5s at 10ms). */
   maxAttempts?: number;
-  /** Maximum retries on Windows transient delete errors. Defaults to `20` (~200ms at 10ms). */
+  /** Retries on Windows transient delete errors. A non-negative safe integer, default `20` (~200ms at 10ms). */
   maxTransientAttempts?: number;
-  /** Delay between retries in milliseconds. Defaults to `10`. */
+  /** Whole milliseconds between retries, from 1 to 2,147,483,647. Defaults to `10`. */
   delayMs?: number;
   /** Optional hook run after `EEXIST` before waiting for the next attempt. */
   onExist?: () => Promise<void>;
+}
+
+type WindowsRetryOptions = Pick<
+  LockFileOptions,
+  "platform" | "delay" | "delayMs" | "maxTransientAttempts"
+>;
+
+function validateRetryCount(name: string, count: number): void {
+  if (!Number.isSafeInteger(count) || count < 0) {
+    throw new RangeError(`${name} must be a non-negative safe integer`);
+  }
+}
+
+function windowsRetrySettings(options: WindowsRetryOptions) {
+  const { maxTransientAttempts = 20, delayMs = 10 } = options;
+  validateRetryCount("maxTransientAttempts", maxTransientAttempts);
+  if (!Number.isInteger(delayMs) || delayMs < 1 || delayMs > MAX_TIMER_MS) {
+    throw new RangeError(
+      `delayMs must be an integer between 1 and ${MAX_TIMER_MS}`,
+    );
+  }
+  return {
+    maxTransientAttempts,
+    delayMs,
+    platform: options.platform ?? process.platform,
+    wait: options.delay ?? delay,
+  };
 }
 
 export function isWindowsTransientLockError(
@@ -38,23 +66,20 @@ export function isWindowsTransientLockError(
 /** Retry a single file operation while Windows finishes releasing a handle. */
 export async function retryWindowsFileOperation<T>(
   operation: () => Promise<T>,
-  options: Pick<
-    LockFileOptions,
-    "platform" | "delay" | "delayMs" | "maxTransientAttempts"
-  > = {},
+  options: WindowsRetryOptions = {},
 ): Promise<T> {
-  const wait = options.delay ?? delay;
-  const limit = options.maxTransientAttempts ?? 20;
+  const { maxTransientAttempts, delayMs, platform, wait } =
+    windowsRetrySettings(options);
   for (let attempt = 0; ; attempt++) {
     try {
       return await operation();
     } catch (error) {
       if (
-        attempt >= limit ||
-        !isWindowsTransientLockError(error, options.platform)
+        attempt >= maxTransientAttempts ||
+        !isWindowsTransientLockError(error, platform)
       )
         throw error;
-      await wait(options.delayMs ?? 10);
+      await wait(delayMs);
     }
   }
 }
@@ -71,13 +96,12 @@ export async function openLockFile(
   path: string,
   options: LockFileOptions = {},
 ): Promise<LockFileHandle> {
+  const { maxAttempts = 500 } = options;
+  validateRetryCount("maxAttempts", maxAttempts);
+  const { maxTransientAttempts, delayMs, platform, wait } =
+    windowsRetrySettings(options);
   const openFile = options.open ?? open;
-  const platform = options.platform ?? process.platform;
-  const wait = options.delay ?? delay;
   const mode = options.mode ?? 0o600;
-  const maxAttempts = options.maxAttempts ?? 500;
-  const maxTransientAttempts = options.maxTransientAttempts ?? 20;
-  const delayMs = options.delayMs ?? 10;
   let existAttempts = 0;
   let transientAttempts = 0;
 
