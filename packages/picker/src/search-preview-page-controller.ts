@@ -18,6 +18,7 @@ import {
   type BeltViewInput,
   type BeltViewItem,
 } from "./belt-view.ts";
+import { pickerSelectionCostDelta } from "./picker-selection-cost-delta.ts";
 import { describeScore } from "./score-warning.ts";
 import {
   returnToSearchResults,
@@ -74,6 +75,8 @@ type ActivePreview = {
   beltInput: BeltViewInput;
   view: PickerView;
   snapshotUpdated: boolean;
+  lastScorePreview: ScorePreviewResult | null;
+  previousScorePreview: ScorePreviewResult | null;
 };
 
 const RETURN_ACTION = "return-to-results";
@@ -181,9 +184,22 @@ function renderPreviewView(
       "Back to results",
     ),
   );
+  const comparison =
+    preview.previousScorePreview !== null && preview.lastScorePreview !== null
+      ? [
+          pickerSelectionCostDelta({
+            current: preview.previousScorePreview,
+            projected: preview.lastScorePreview,
+            sectionLabel: "Preview score comparison",
+            currentLabel: "Previous preview",
+            projectedLabel: "Revised preview",
+          }),
+        ]
+      : [];
   const body: ViewNode[] = [
     ...(message !== null && message !== "" ? [noticeNode(message)] : []),
     ...preview.view.body,
+    ...comparison,
     backForm,
   ];
   return {
@@ -191,6 +207,28 @@ function renderPreviewView(
     body,
     announcement:
       message !== null && message !== "" ? message : preview.view.announcement,
+  };
+}
+
+function cloneScorePreviewResult(
+  preview: ScorePreviewResult,
+): ScorePreviewResult {
+  return {
+    score: structuredClone(preview.score),
+    estimate: preview.estimate,
+    personPresent: preview.personPresent,
+    ...(preview.usageBasis === undefined
+      ? {}
+      : { usageBasis: preview.usageBasis }),
+    ...(preview.contextBasis === undefined
+      ? {}
+      : { contextBasis: preview.contextBasis }),
+    ...(preview.usageEstimate === undefined
+      ? {}
+      : { usageEstimate: preview.usageEstimate }),
+    ...(preview.contextEstimate === undefined
+      ? {}
+      : { contextEstimate: preview.contextEstimate }),
   };
 }
 
@@ -379,12 +417,17 @@ export function createSearchPreviewPageController(
     const selectionSeq = ++latestSelectionSeq;
     const requestId = nextRequestId();
 
+    let capturedScorePreview: ScorePreviewResult | null = null;
     const outcome = await selectSearchResult({
       requestId,
       values,
       snapshot: snapshotAtStart,
       resolveItems: options.resolveItems,
-      previewScore: options.previewScore,
+      previewScore: async (request) => {
+        const result = await options.previewScore(request);
+        capturedScorePreview = cloneScorePreviewResult(result);
+        return result;
+      },
     });
 
     if (
@@ -431,6 +474,8 @@ export function createSearchPreviewPageController(
       beltInput: cloneBeltInput(outcome.beltInput),
       view: outcome.view,
       snapshotUpdated,
+      lastScorePreview: capturedScorePreview,
+      previousScorePreview: null,
     };
     notice = snapshotUpdated ? SNAPSHOT_UPDATED_OPEN_NOTICE : null;
     return renderUpdate(buildCurrentView());
@@ -545,6 +590,8 @@ export function createSearchPreviewPageController(
       ...previewAtStart,
       beltInput: nextBeltInput,
       view: beltView(nextBeltInput),
+      lastScorePreview: cloneScorePreviewResult(preview),
+      previousScorePreview: previewAtStart.lastScorePreview,
     };
     notice = previewAtStart.snapshotUpdated
       ? SNAPSHOT_UPDATED_OPEN_NOTICE
