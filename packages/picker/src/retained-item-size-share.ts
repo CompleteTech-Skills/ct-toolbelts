@@ -104,6 +104,18 @@ function formatPercent(percent: number): string {
   return Number.isInteger(percent) ? `${percent}%` : `${percent.toFixed(1)}%`;
 }
 
+function formatSharePercent(
+  percent: number,
+  numerator: number,
+  denominator: number,
+): string {
+  if (numerator === 0) return "0%";
+  if (numerator === denominator) return "100%";
+  if (percent === 0) return "less than 0.1%";
+  if (percent === 100) return "more than 99.9%";
+  return formatPercent(percent);
+}
+
 function duplicateNames(items: readonly RetainedItem[]): Set<string> {
   const counts = new Map<string, number>();
   for (const item of items) {
@@ -143,7 +155,12 @@ function shareSummaryText(summary: RetainedItemSizeShareSummary): string {
   if (summary.retainedSharePercent === null) {
     return `About ${summary.retainedTokens} retained tokens out of ${summary.totalTokens} counted item tokens (estimate from ${summary.evidenceLabel}).`;
   }
-  return `About ${summary.retainedTokens} retained tokens out of ${summary.totalTokens} counted item tokens (${formatPercent(summary.retainedSharePercent)} — estimate from ${summary.evidenceLabel}).`;
+  const shareText = formatSharePercent(
+    summary.retainedSharePercent,
+    summary.retainedTokens,
+    summary.totalTokens,
+  );
+  return `About ${summary.retainedTokens} retained tokens out of ${summary.totalTokens} counted item tokens (${shareText} — estimate from ${summary.evidenceLabel}).`;
 }
 
 /**
@@ -246,7 +263,7 @@ export function buildRetainedItemSizeShareView(
           const detail =
             item.sharePercent === null
               ? `${item.kind}: ${display} — about ${item.tokens} tokens (estimate)`
-              : `${item.kind}: ${display} — about ${item.tokens} tokens (${formatPercent(item.sharePercent)} of counted items, estimate)`;
+              : `${item.kind}: ${display} — about ${item.tokens} tokens (${formatSharePercent(item.sharePercent, item.tokens, summary.totalTokens)} of counted items, estimate)`;
           return el("li", {}, detail);
         }),
       ),
