@@ -132,15 +132,94 @@ export async function openSessionEvents(o: {
   );
   const { files, now } = o;
   await files.mkdir(root);
+  type ReplayState = {
+    fileText: string | null;
+    prefixText: string;
+    events: SessionEvent[];
+    loaded: Set<string>;
+    used: Set<string>;
+    round: number;
+  };
+
   let events: SessionEvent[] = [];
   let loaded = new Set<string>();
   let used = new Set<string>();
   let round = 1;
+  let cachedPrefix = "";
+  let cachedEvents: SessionEvent[] = [];
+  let cachedLoaded = new Set<string>();
+  let cachedUsed = new Set<string>();
+  let cachedRound = 1;
 
-  async function replay() {
+  function publish(state: ReplayState) {
+    events = state.events;
+    loaded = state.loaded;
+    used = state.used;
+    round = state.round;
+    if (state.prefixText.length === 0 || state.prefixText.endsWith("\n")) {
+      cachedPrefix = state.prefixText;
+      cachedEvents = state.events;
+      cachedLoaded = state.loaded;
+      cachedUsed = state.used;
+      cachedRound = state.round;
+    } else {
+      cachedPrefix = "";
+      cachedEvents = [];
+      cachedLoaded = new Set<string>();
+      cachedUsed = new Set<string>();
+      cachedRound = 1;
+    }
+  }
+
+  async function replay(): Promise<ReplayState> {
     let fileText = await files.read(path);
-    const restored: SessionEvent[] = [];
     if (fileText !== null && fileText.length > 0) {
+      if (
+        cachedPrefix.length > 0 &&
+        fileText.endsWith("\n") &&
+        fileText.startsWith(cachedPrefix)
+      ) {
+        const tail = fileText.slice(cachedPrefix.length);
+        const restored = [...cachedEvents];
+        const nextLoaded = new Set(cachedLoaded);
+        const nextUsed = new Set(cachedUsed);
+        let nextRound = cachedRound;
+        if (tail.length > 0) {
+          const lines = tail.split("\n");
+          const newlyParsed: SessionEvent[] = [];
+          for (let index = 0; index < lines.length - 1; index++) {
+            if (!lines[index]) invalid();
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(lines[index]);
+            } catch {
+              invalid();
+            }
+            newlyParsed.push(readStored(parsed));
+          }
+          for (const event of newlyParsed) {
+            if (event.round !== nextRound) invalid();
+            if (event.type === "load") nextLoaded.add(itemKey(event.item));
+            if (event.type === "unload") nextLoaded.delete(itemKey(event.item));
+            if (event.type === "use") {
+              if (!nextLoaded.has(itemKey(event.item))) invalid();
+              nextUsed.add(itemKey(event.item));
+            }
+            if (event.type === "round-end") nextRound++;
+            restored.push(event);
+          }
+        }
+        return {
+          fileText,
+          prefixText: fileText,
+          events: restored,
+          loaded: nextLoaded,
+          used: nextUsed,
+          round: nextRound,
+        };
+      }
+
+      const restored: SessionEvent[] = [];
       const lines = fileText.split("\n");
       const hasTornLastLine = !fileText.endsWith("\n");
       const completeCount = hasTornLastLine
@@ -193,6 +272,7 @@ export async function openSessionEvents(o: {
 
       return {
         fileText,
+        prefixText: fileText.endsWith("\n") ? fileText : "",
         events: restored,
         loaded: nextLoaded,
         used: nextUsed,
@@ -202,17 +282,15 @@ export async function openSessionEvents(o: {
 
     return {
       fileText,
-      events: restored,
+      prefixText: "",
+      events: [],
       loaded: new Set<string>(),
       used: new Set<string>(),
       round: 1,
     };
   }
   const initial = await files.withLock(path, replay);
-  events = initial.events;
-  loaded = initial.loaded;
-  used = initial.used;
-  round = initial.round;
+  publish(initial);
 
   let queue: Promise<void> = Promise.resolve();
   return {
@@ -229,10 +307,7 @@ export async function openSessionEvents(o: {
             if (!state.loaded.has(key))
               throw new Error("Cannot use an item that is not loaded");
             if (state.used.has(key)) {
-              events = state.events;
-              loaded = state.loaded;
-              used = state.used;
-              round = state.round;
+              publish(state);
               return null;
             }
           }
@@ -270,10 +345,15 @@ export async function openSessionEvents(o: {
           if (event.type === "load") nextLoaded.add(key);
           if (event.type === "unload") nextLoaded.delete(key);
           if (event.type === "use") nextUsed.add(key);
-          events = [...state.events, stored];
-          loaded = nextLoaded;
-          used = nextUsed;
-          round = state.round + (event.type === "round-end" ? 1 : 0);
+          const nextFileText = (fileText ?? "") + serialized;
+          publish({
+            fileText: nextFileText,
+            prefixText: nextFileText,
+            events: [...state.events, stored],
+            loaded: nextLoaded,
+            used: nextUsed,
+            round: state.round + (event.type === "round-end" ? 1 : 0),
+          });
           return stored;
         }),
       );
@@ -287,10 +367,7 @@ export async function openSessionEvents(o: {
       const pending = queue.then(() =>
         files.withLock(path, async () => {
           const state = await replay();
-          events = state.events;
-          loaded = state.loaded;
-          used = state.used;
-          round = state.round;
+          publish(state);
           return Object.freeze([...events]);
         }),
       );
