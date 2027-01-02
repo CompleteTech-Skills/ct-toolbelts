@@ -1,6 +1,7 @@
 import {
   addDecimalNumbers,
   calculateLoadScore,
+  type LoadItem,
   type LoadScore,
   type LoadScoreInput,
 } from "./load-score.ts";
@@ -43,6 +44,72 @@ function isCounted(input: LoadScoreInput, index: number): boolean {
   );
 }
 
+function isNonNegativeSafeInteger(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function canUseWholeTokenFastPath(
+  input: LoadScoreInput,
+  expansions: readonly ScoreJointExpansion[],
+  baseline: LoadScore,
+): boolean {
+  if (
+    !Number.isSafeInteger(baseline.itemCount) ||
+    baseline.itemCount < 1 ||
+    !isNonNegativeSafeInteger(baseline.tokensUsed)
+  ) {
+    return false;
+  }
+  if (
+    baseline.contextCapacity !== null &&
+    !isNonNegativeSafeInteger(baseline.contextCapacity)
+  ) {
+    return false;
+  }
+  if (
+    input.freeContext !== undefined &&
+    !isNonNegativeSafeInteger(input.freeContext)
+  ) {
+    return false;
+  }
+  if (
+    input.totalContext !== undefined &&
+    !isNonNegativeSafeInteger(input.totalContext)
+  ) {
+    return false;
+  }
+  if (
+    input.residentTokens !== undefined &&
+    !isNonNegativeSafeInteger(input.residentTokens)
+  ) {
+    return false;
+  }
+  for (const item of input.items) {
+    const tokens = item.tokens;
+    if (!isNonNegativeSafeInteger(tokens)) {
+      return false;
+    }
+    const residentTokens = item.residentTokens;
+    if (
+      residentTokens !== undefined &&
+      !isNonNegativeSafeInteger(residentTokens)
+    ) {
+      return false;
+    }
+  }
+  let remaining = Number.MAX_SAFE_INTEGER - baseline.tokensUsed;
+  for (const expansion of expansions) {
+    if (
+      !Number.isSafeInteger(expansion.additionalTokens) ||
+      expansion.additionalTokens > remaining
+    ) {
+      return false;
+    }
+    remaining -= expansion.additionalTokens;
+  }
+  return true;
+}
+
 /**
  * Applies ordered token expansions to distinct counted items while retaining
  * the original context measurement and scoring each prefix with load scoring.
@@ -78,27 +145,55 @@ export function calculateScoreJointExpansion(
     }
   }
 
-  let items = [...input.items];
   let previousScore = baseline;
   let firstCrossing: ScoreJointExpansionResult["firstCrossing"] = null;
   const steps: ScoreJointExpansionResult["steps"][number][] = [];
+  if (expansions.length === 0) {
+    return { baseline, steps, finalScore: previousScore, firstCrossing };
+  }
+
+  const useFastPath = canUseWholeTokenFastPath(input, expansions, baseline);
+  let runningTokens = baseline.tokensUsed;
+  const fixedCapacity = baseline.contextCapacity;
+  const residentCount = baseline.itemCount - 1;
+  let items = useFastPath ? [] : [...input.items];
+
   for (let index = 0; index < expansions.length; index += 1) {
     const expansion = expansions[index];
-    items = items.map((current, itemIndex) =>
-      itemIndex === expansion.itemIndex
-        ? {
-            ...current,
-            tokens: addDecimalNumbers(
-              current.tokens,
-              expansion.additionalTokens,
-            ),
-            ...(current.resident && current.residentTokens === undefined
-              ? { residentTokens: current.tokens }
-              : {}),
-          }
-        : current,
-    );
-    const score = calculateLoadScore({ ...input, items });
+    let score: LoadScore;
+    if (useFastPath) {
+      runningTokens += expansion.additionalTokens;
+      const aggregateItem: LoadItem = {
+        kind: "skill",
+        tokens: runningTokens,
+        loaded: true,
+      };
+      score = calculateLoadScore({
+        items: [aggregateItem],
+        ...(fixedCapacity !== null ? { totalContext: fixedCapacity } : {}),
+        residentCount,
+        residentTokens: 0,
+        ...(input.multiplier !== undefined
+          ? { multiplier: input.multiplier }
+          : {}),
+      });
+    } else {
+      items = items.map((current, itemIndex) =>
+        itemIndex === expansion.itemIndex
+          ? {
+              ...current,
+              tokens: addDecimalNumbers(
+                current.tokens,
+                expansion.additionalTokens,
+              ),
+              ...(current.resident && current.residentTokens === undefined
+                ? { residentTokens: current.tokens }
+                : {}),
+            }
+          : current,
+      );
+      score = calculateLoadScore({ ...input, items });
+    }
     steps.push({
       step: index + 1,
       itemIndex: expansion.itemIndex,

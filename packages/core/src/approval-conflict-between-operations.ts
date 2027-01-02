@@ -58,16 +58,41 @@ function combinations(
   return result;
 }
 
-function intersection(
+function hasCommonPosition(
   operations: readonly ApprovalOperation[],
-  matches: Readonly<Partial<Record<ApprovalOperation, readonly number[]>>>,
-): number[] {
-  const first = matches[operations[0]!] ?? [];
-  return first.filter((position) =>
-    operations
-      .slice(1)
-      .every((operation) => (matches[operation] ?? []).includes(position)),
-  );
+  matchSets: ReadonlyMap<ApprovalOperation, ReadonlySet<number>>,
+): boolean {
+  let smallest = matchSets.get(operations[0]!);
+  if (smallest === undefined || smallest.size === 0) {
+    return false;
+  }
+  let smallestIndex = 0;
+  for (let index = 1; index < operations.length; index += 1) {
+    const candidate = matchSets.get(operations[index]!);
+    if (candidate === undefined || candidate.size === 0) {
+      return false;
+    }
+    if (candidate.size < smallest.size) {
+      smallest = candidate;
+      smallestIndex = index;
+    }
+  }
+  for (const position of smallest) {
+    let inAll = true;
+    for (let index = 0; index < operations.length; index += 1) {
+      if (index === smallestIndex) {
+        continue;
+      }
+      if (!matchSets.get(operations[index]!)!.has(position)) {
+        inAll = false;
+        break;
+      }
+    }
+    if (inAll) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -83,40 +108,44 @@ export function reviewApprovalConflictBetweenOperations(
     const operationMatchingPositions: Partial<
       Record<ApprovalOperation, readonly number[]>
     > = {};
-    for (const operationMatch of pattern.perOperation) {
+    const matchSets = new Map<ApprovalOperation, ReadonlySet<number>>();
+    const operationBit = new Map<ApprovalOperation, number>();
+    for (let index = 0; index < pattern.perOperation.length; index += 1) {
+      const operationMatch = pattern.perOperation[index]!;
       operationMatchingPositions[operationMatch.operation] =
         operationMatch.matchingPositions;
+      matchSets.set(
+        operationMatch.operation,
+        new Set(operationMatch.matchingPositions),
+      );
+      operationBit.set(operationMatch.operation, 1 << index);
     }
 
     const missingMatchOperations = pattern.perOperation
       .filter((match) => match.matchingPositions.length === 0)
       .map((match) => match.operation);
     const minimalEmptyIntersections: ApprovalOperationConflictSet[] = [];
+    const minimalConflictMasks: number[] = [];
 
     if (!pattern.hasFullMatch) {
-      for (let size = 1; size <= pattern.perOperation.length; size += 1) {
-        for (const operations of combinations(
-          pattern.perOperation.map((match) => match.operation),
-          size,
-        )) {
+      const operationOrder = pattern.perOperation.map(
+        (match) => match.operation,
+      );
+      for (let size = 1; size <= operationOrder.length; size += 1) {
+        for (const operations of combinations(operationOrder, size)) {
+          let candidateMask = 0;
+          for (const operation of operations) {
+            candidateMask |= operationBit.get(operation)!;
+          }
           if (
-            operations.some((operation) =>
-              minimalEmptyIntersections.some(
-                (entry) =>
-                  entry.operations.includes(operation) &&
-                  entry.operations.every((member) =>
-                    operations.includes(member),
-                  ),
-              ),
+            minimalConflictMasks.some(
+              (conflictMask) => (candidateMask & conflictMask) === conflictMask,
             )
           ) {
             continue;
           }
-          const matchingRecordPositions = intersection(
-            operations,
-            operationMatchingPositions,
-          );
-          if (matchingRecordPositions.length === 0) {
+          if (!hasCommonPosition(operations, matchSets)) {
+            minimalConflictMasks.push(candidateMask);
             minimalEmptyIntersections.push(
               Object.freeze({
                 operations: Object.freeze(operations),
@@ -124,7 +153,7 @@ export function reviewApprovalConflictBetweenOperations(
                   operations.length === 1
                     ? "missing-operation-match"
                     : "cross-operation-conflict",
-                matchingRecordPositions: Object.freeze(matchingRecordPositions),
+                matchingRecordPositions: Object.freeze([] as number[]),
               }),
             );
           }
