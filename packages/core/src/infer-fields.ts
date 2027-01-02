@@ -315,6 +315,8 @@ function inferCategory(entry: IndexEntry): Category | undefined {
 
 const emptyCallPrefixPattern =
   /(?:^|[^\p{L}\p{N}_$])[\p{L}_$][\p{L}\p{N}_$]*$/u;
+const paragraphBreakPattern =
+  /(?:\r\n|\n|\r(?!\n))(?:[^\S\r\n]*(?:\r\n|\n|\r(?!\n)))+/uy;
 
 function splitTaskSentences(description: string): string[] {
   const sentences: string[] = [];
@@ -349,6 +351,21 @@ function splitTaskSentences(description: string): string[] {
       continue;
     }
     if (depth > 0) continue;
+
+    if (ch === "\r" || ch === "\n") {
+      paragraphBreakPattern.lastIndex = i;
+      const breakMatch = paragraphBreakPattern.exec(description);
+      if (breakMatch) {
+        if (!unbalanced) {
+          const cleaned = current.replace(/\s+/gu, " ").trim();
+          if (cleaned) sentences.push(cleaned);
+        }
+        current = "";
+        unbalanced = false;
+        i += breakMatch[0].length - 1;
+        continue;
+      }
+    }
 
     if (ch === "." || ch === "!" || ch === "?") {
       let end = i;
