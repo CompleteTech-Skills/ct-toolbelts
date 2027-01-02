@@ -235,12 +235,14 @@ export function createWaitingRequests(o: {
   }
 
   const byId = new Map<string, WaitingRequest>();
+  const waitingByKey = new Map<string, WaitingRequest>();
   const usedIds = new Set<string>();
   const takenIds = new Set<string>();
 
   if (o.saved !== undefined) {
     for (const entry of validateSaved(o.saved)) {
       byId.set(entry.id, entry);
+      waitingByKey.set(tupleKey(entry), entry);
       usedIds.add(entry.id);
     }
   }
@@ -248,16 +250,10 @@ export function createWaitingRequests(o: {
   return {
     add(input: WaitingInput): WaitingRequest {
       const valid = validateInput(input);
-      for (const existing of byId.values()) {
-        if (
-          existing.status === "waiting" &&
-          existing.kind === valid.kind &&
-          existing.itemId === valid.itemId &&
-          existing.version === valid.version &&
-          existing.operation === valid.operation
-        ) {
-          return cloneRequest(existing);
-        }
+      const key = tupleKey(valid);
+      const existing = waitingByKey.get(key);
+      if (existing) {
+        return cloneRequest(existing);
       }
 
       const id = o.newId();
@@ -277,6 +273,7 @@ export function createWaitingRequests(o: {
       };
       usedIds.add(id);
       byId.set(id, request);
+      waitingByKey.set(key, request);
       return cloneRequest(request);
     },
 
@@ -303,6 +300,7 @@ export function createWaitingRequests(o: {
       }
       request.answeredAt = readTimestamp(o.now);
       request.status = answer === "yes" ? "approved" : "refused";
+      waitingByKey.delete(tupleKey(request));
       return Object.freeze({ status: "answered" as const });
     },
 
