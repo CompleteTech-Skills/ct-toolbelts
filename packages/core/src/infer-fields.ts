@@ -605,23 +605,47 @@ const USE_CASE_PATTERN =
 const NEGATION_BEFORE_PATTERN =
   /\b(?:avoid|(?:(?:do|does|did|should|must|can|will|may|would|could|shall)\s+not)|(?:(?:do|does|did|should|must|would|could|shall)n['’]t)|can['’]t|shan['’]t|won['’]t|cannot|never)\s*$/iu;
 
+const BLOCK_QUOTE_LINE_PATTERN = /^ {0,3}>/u;
+
+function splitOrdinaryUseCaseSegments(description: string): string[] {
+  const segments: string[] = [];
+  let current: string[] = [];
+  for (const line of description.split(/\r?\n/u)) {
+    if (BLOCK_QUOTE_LINE_PATTERN.test(line)) {
+      if (current.length > 0) {
+        segments.push(current.join("\n"));
+        current = [];
+      }
+      continue;
+    }
+    current.push(line);
+  }
+  if (current.length > 0) segments.push(current.join("\n"));
+  return segments;
+}
+
 /**
  * Infer complete use case phrases from a description without clipping overlong
  * matches. Any candidate exceeding MAX_USE_CASE_LENGTH UTF-16 code units is
  * abstained from while later complete candidates continue to be considered.
+ * Lines starting with Markdown block quote markers (including nested quotes)
+ * are skipped as separate boundaries so quoted examples neither consume slots
+ * nor continue a cue split across the quote boundary.
  */
 export function inferUseCasesWithoutCutoff(
   description: string | undefined,
 ): string[] | undefined {
   if (!description) return undefined;
   const result: string[] = [];
-  for (const match of description.matchAll(USE_CASE_PATTERN)) {
-    const before = description.slice(0, match.index).trimEnd();
-    if (NEGATION_BEFORE_PATTERN.test(before)) continue;
-    const value = (match[1] ?? "").trim();
-    if (!value || value.length > MAX_USE_CASE_LENGTH) continue;
-    if (!result.includes(value)) result.push(value);
-    if (result.length === MAX_INFERRED_USE_CASES) break;
+  for (const segment of splitOrdinaryUseCaseSegments(description)) {
+    for (const match of segment.matchAll(USE_CASE_PATTERN)) {
+      const before = segment.slice(0, match.index).trimEnd();
+      if (NEGATION_BEFORE_PATTERN.test(before)) continue;
+      const value = (match[1] ?? "").trim();
+      if (!value || value.length > MAX_USE_CASE_LENGTH) continue;
+      if (!result.includes(value)) result.push(value);
+      if (result.length === MAX_INFERRED_USE_CASES) return result;
+    }
   }
   return result.length > 0 ? result : undefined;
 }
