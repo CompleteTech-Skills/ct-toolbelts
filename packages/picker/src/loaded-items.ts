@@ -18,6 +18,7 @@ export type LoadedRow = {
   kind: "skill" | "tool";
   name: string;
   tokens: number;
+  estimated?: boolean;
 };
 
 export type LoadedSnapshot = {
@@ -71,6 +72,9 @@ export function sortBySize(rows: readonly LoadedRow[]): LoadedRow[] {
 }
 
 function rowText(row: LoadedRow): string {
+  if (row.estimated === false) {
+    return `${row.kind}: ${row.name} — ${row.tokens} tokens (reported)`;
+  }
   return `${row.kind}: ${row.name} — about ${row.tokens} tokens (estimate)`;
 }
 

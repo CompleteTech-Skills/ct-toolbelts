@@ -105,6 +105,7 @@ export function buildLoadedSnapshot(
         kind: item.kind,
         name,
         tokens,
+        ...(item.estimated === undefined ? {} : { estimated: item.estimated }),
       });
     } else {
       sessionItems.push({
@@ -114,6 +115,7 @@ export function buildLoadedSnapshot(
         tokens,
         loaded: false,
         inContext,
+        ...(item.estimated === undefined ? {} : { estimated: item.estimated }),
         ...(definitionInContext === undefined ? {} : { definitionInContext }),
       });
     }

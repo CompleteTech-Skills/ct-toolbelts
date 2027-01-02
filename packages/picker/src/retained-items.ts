@@ -6,6 +6,7 @@ export type RetainedItem = {
   kind: "skill" | "tool";
   name: string;
   tokens: number;
+  estimated?: boolean;
 };
 
 export type ItemInSession = RetainedItem & {
@@ -45,7 +46,13 @@ export function findRetained(items: readonly ItemInSession[]): RetainedItem[] {
         item.inContext &&
         !(item.kind === "tool" && item.definitionInContext === false),
     )
-    .map(({ id, kind, name, tokens }) => ({ id, kind, name, tokens }));
+    .map(({ id, kind, name, tokens, estimated }) => ({
+      id,
+      kind,
+      name,
+      tokens,
+      ...(estimated === undefined ? {} : { estimated }),
+    }));
 }
 
 type DisambiguatedItem = {
@@ -98,7 +105,13 @@ export function retainedSection(
       suffix
         ? el("strong", {}, item.kind, ": ", item.name, suffix)
         : el("strong", {}, item.kind, ": ", item.name),
-      el("p", {}, `about ${item.tokens} tokens (estimate)`),
+      el(
+        "p",
+        {},
+        item.estimated === false
+          ? `${item.tokens} tokens (reported)`
+          : `about ${item.tokens} tokens (estimate)`,
+      ),
       el("p", {}, "Unloaded, still in context"),
     ),
   );
