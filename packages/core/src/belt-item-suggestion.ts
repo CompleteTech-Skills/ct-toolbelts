@@ -24,6 +24,58 @@ export type ItemSuggestion = {
   originalOrder?: string[];
 };
 
+const CANCELLED = Symbol("suggestion cancelled");
+
+async function waitForAnswer(
+  answer: Promise<{ needed: boolean; confidence: number }>,
+  signal: AbortSignal | undefined,
+): Promise<{ needed: boolean; confidence: number } | typeof CANCELLED> {
+  if (signal === undefined) return answer;
+  if (signal.aborted) {
+    answer.catch(() => {});
+    return CANCELLED;
+  }
+
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(CANCELLED);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    answer.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+    if (signal.aborted) onAbort();
+  });
+}
+
+function buildSuggestion(
+  snapshot: SuggestItem[],
+  keep: SuggestItem[],
+  leaveOut: SuggestItem[],
+  context: Omit<LoadScoreInput, "items">,
+): ItemSuggestion {
+  const result: ItemSuggestion = {
+    keep,
+    leaveOut,
+    suggestedScore: score(keep, context),
+    fullScore: score(snapshot, context),
+    choices: leaveOut.length
+      ? ["suggested", "full", "cancel"]
+      : ["full", "cancel"],
+    originalOrder: snapshot.map((item) => item.id),
+  };
+  fullBelts.set(result, snapshot.map(cloneItem));
+  return result;
+}
+
 const fullBelts = new WeakMap<ItemSuggestion, SuggestItem[]>();
 
 function cloneItem(item: SuggestItem): SuggestItem {
@@ -86,6 +138,7 @@ export async function suggestItems(o: {
   mayAskPrivate: boolean;
   minConfidence: number;
   context: Omit<LoadScoreInput, "items">;
+  signal?: AbortSignal;
 }): Promise<ItemSuggestion> {
   const minConfidence = o.minConfidence;
   if (
@@ -101,11 +154,15 @@ export async function suggestItems(o: {
   const mayAsk = o.mayAsk;
   const mayAskPrivate = o.mayAskPrivate;
   const context: Omit<LoadScoreInput, "items"> = { ...o.context };
+  const signal = o.signal;
   const snapshot = o.items.map(cloneItem);
 
   const keep: SuggestItem[] = [];
   const leaveOut: SuggestItem[] = [];
   for (const item of snapshot) {
+    if (signal?.aborted) {
+      return buildSuggestion(snapshot, snapshot.map(cloneItem), [], context);
+    }
     if (
       ask === null ||
       mayAsk !== true ||
@@ -116,10 +173,14 @@ export async function suggestItems(o: {
     }
 
     try {
-      const answer: unknown = await ask({
+      const pendingAnswer = ask({
         job,
         item: { name: item.name, description: item.description },
       });
+      const answer: unknown = await waitForAnswer(pendingAnswer, signal);
+      if (answer === CANCELLED || signal?.aborted) {
+        return buildSuggestion(snapshot, snapshot.map(cloneItem), [], context);
+      }
       if (
         typeof answer === "object" &&
         answer !== null &&
@@ -149,8 +210,15 @@ export async function suggestItems(o: {
         keep.push(item);
       }
     } catch {
+      if (signal?.aborted) {
+        return buildSuggestion(snapshot, snapshot.map(cloneItem), [], context);
+      }
       keep.push(item);
     }
+  }
+
+  if (signal?.aborted) {
+    return buildSuggestion(snapshot, snapshot.map(cloneItem), [], context);
   }
 
   if (keep.length === 0 || leaveOut.length === 0) {
@@ -158,18 +226,7 @@ export async function suggestItems(o: {
     leaveOut.length = 0;
   }
 
-  const result: ItemSuggestion = {
-    keep,
-    leaveOut,
-    suggestedScore: score(keep, context),
-    fullScore: score(snapshot, context),
-    choices: leaveOut.length
-      ? ["suggested", "full", "cancel"]
-      : ["full", "cancel"],
-    originalOrder: snapshot.map((item) => item.id),
-  };
-  fullBelts.set(result, snapshot.map(cloneItem));
-  return result;
+  return buildSuggestion(snapshot, keep, leaveOut, context);
 }
 
 export function chooseSuggestion(
