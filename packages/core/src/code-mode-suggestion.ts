@@ -45,60 +45,41 @@ export function compareCodeMode(o: {
       ? { definitionInContext: false }
       : {}),
   }));
-  // Fold listing text into an item already present in context, so it adds tokens
-  // without changing the loaded item count.
-  const listingItem = codeItems.find(
-    (item) =>
-      item.inContext !== false &&
-      (item.loaded || item.resident || item.inContext) &&
-      !(item.kind === "tool" && item.definitionInContext === false),
+  // Score listing text separately and cancel its item count so it cannot change
+  // the resident baseline or depend on which visible item appears first.
+  const calculatedItems = [
+    ...codeItems,
+    {
+      kind: "skill" as const,
+      tokens: o.listingTokens,
+      loaded: false,
+      inContext: true,
+    },
+  ];
+  const raw = calculateLoadScore(
+    {
+      ...o.context,
+      items: calculatedItems,
+      ...(o.settings ? { multiplier: o.settings.multiplier } : {}),
+    },
+    -1,
   );
-  if (listingItem) {
-    if (listingItem.resident && listingItem.residentTokens === undefined) {
-      listingItem.residentTokens = listingItem.tokens;
-    }
-    listingItem.tokens += o.listingTokens;
-  }
-  const calculatedItems = listingItem
-    ? codeItems
-    : [
-        ...codeItems,
-        {
-          kind: "skill" as const,
-          tokens: o.listingTokens,
-          loaded: false,
-          inContext: true,
-        },
-      ];
-  const calculated = o.settings
-    ? listingItem
-      ? score(calculatedItems)
-      : (() => {
-          const raw = calculateLoadScore(
-            {
-              ...o.context,
-              items: calculatedItems,
-              multiplier: o.settings!.multiplier,
-            },
-            -1,
-          );
-          const shown = Number(raw.display);
-          const level: LoadScore["level"] =
-            raw.level === null
-              ? null
-              : shown >= o.settings!.strongWarning
-                ? "strong-warning"
-                : shown >= o.settings!.slowDown
-                  ? "slow-down"
-                  : shown >= o.settings!.warning
-                    ? "warning"
-                    : "good";
-          return { ...raw, level };
-        })()
-    : calculateLoadScore(
-        { ...o.context, items: calculatedItems },
-        listingItem ? 0 : -1,
-      );
+  const shown = Number(raw.display);
+  const calculated: LoadScore = o.settings
+    ? {
+        ...raw,
+        level:
+          raw.level === null
+            ? null
+            : shown >= o.settings.strongWarning
+              ? "strong-warning"
+              : shown >= o.settings.slowDown
+                ? "slow-down"
+                : shown >= o.settings.warning
+                  ? "warning"
+                  : "good",
+      }
+    : raw;
   const codeMode = calculated;
   const rank = (level: LoadScore["level"]): number =>
     level === null ? -1 : levels.indexOf(level);
