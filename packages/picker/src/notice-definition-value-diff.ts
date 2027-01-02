@@ -9,6 +9,8 @@ import { el, type ViewElement, type ViewNode } from "./picker-view.ts";
 const fingerprintPattern = /^sha256:[0-9a-f]{64}$/;
 const defaultPreviewLimit = 400;
 const maxLcsCells = 250_000;
+const omissionMarker = "...";
+const displayEscapePattern = /^\\u[0-9a-f]{4}/;
 
 const unsafeLabelPattern =
   /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
@@ -161,6 +163,45 @@ function splitLines(text: string): string[] {
   return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
 }
 
+function nextTokenEnd(text: string, index: number): number {
+  if (index >= text.length) return text.length;
+  if (text[index] === "\\") {
+    if (text[index + 1] === "\\") return index + 2;
+    if (displayEscapePattern.test(text.slice(index, index + 6))) {
+      return index + 6;
+    }
+  }
+  const codePoint = text.codePointAt(index)!;
+  return index + (codePoint > 0xffff ? 2 : 1);
+}
+
+function tokenBoundaryAtOrBefore(text: string, target: number): number {
+  const clamped = Math.max(0, Math.min(target, text.length));
+  let index = 0;
+  while (index < text.length) {
+    const end = nextTokenEnd(text, index);
+    if (end > clamped) return index;
+    index = end;
+  }
+  return text.length;
+}
+
+function findFirstDifferenceOffset(previous: string, current: string): number {
+  let index = 0;
+  while (index < previous.length && index < current.length) {
+    const prevEnd = nextTokenEnd(previous, index);
+    const currEnd = nextTokenEnd(current, index);
+    if (
+      prevEnd !== currEnd ||
+      previous.slice(index, prevEnd) !== current.slice(index, currEnd)
+    ) {
+      return index;
+    }
+    index = prevEnd;
+  }
+  return index;
+}
+
 function previewText(
   text: string,
   fullText: boolean,
@@ -169,7 +210,101 @@ function previewText(
   if (fullText || text.length <= limit) {
     return { text, truncated: false };
   }
-  return { text: text.slice(0, limit), truncated: true };
+  let end = tokenBoundaryAtOrBefore(text, limit);
+  if (end === 0) {
+    end = nextTokenEnd(text, 0);
+  }
+  return { text: text.slice(0, end), truncated: end < text.length };
+}
+
+type ComparisonPreview = {
+  readonly previousText: string;
+  readonly currentText: string;
+  readonly truncated: boolean;
+  readonly windowed: boolean;
+  readonly omittedBefore: boolean;
+  readonly omittedAfter: boolean;
+};
+
+function buildComparisonPreview(
+  previous: string,
+  current: string,
+  fullText: boolean,
+  limit: number,
+): ComparisonPreview {
+  if (fullText || (previous.length <= limit && current.length <= limit)) {
+    return {
+      previousText: previous,
+      currentText: current,
+      truncated: false,
+      windowed: false,
+      omittedBefore: false,
+      omittedAfter: false,
+    };
+  }
+
+  const prevStartPreview = previewText(previous, false, limit);
+  const currStartPreview = previewText(current, false, limit);
+  if (prevStartPreview.text !== currStartPreview.text) {
+    const truncated = prevStartPreview.truncated || currStartPreview.truncated;
+    return {
+      previousText: prevStartPreview.text,
+      currentText: currStartPreview.text,
+      truncated,
+      windowed: false,
+      omittedBefore: false,
+      omittedAfter: truncated,
+    };
+  }
+
+  const diffIndex = findFirstDifferenceOffset(previous, current);
+  const leadingContext = Math.floor(limit / 3);
+  const windowStart = tokenBoundaryAtOrBefore(
+    previous,
+    Math.max(0, diffIndex - leadingContext),
+  );
+  const rawEnd = windowStart + limit;
+
+  let prevEnd = tokenBoundaryAtOrBefore(previous, rawEnd);
+  if (prevEnd <= diffIndex && diffIndex < previous.length) {
+    prevEnd = nextTokenEnd(previous, diffIndex);
+  }
+  let currEnd = tokenBoundaryAtOrBefore(current, rawEnd);
+  if (currEnd <= diffIndex && diffIndex < current.length) {
+    currEnd = nextTokenEnd(current, diffIndex);
+  }
+
+  const omittedBefore = windowStart > 0;
+  const prevOmittedAfter = prevEnd < previous.length;
+  const currOmittedAfter = currEnd < current.length;
+  const prefix = omittedBefore ? omissionMarker : "";
+
+  return {
+    previousText: `${prefix}${previous.slice(windowStart, prevEnd)}${prevOmittedAfter ? omissionMarker : ""}`,
+    currentText: `${prefix}${current.slice(windowStart, currEnd)}${currOmittedAfter ? omissionMarker : ""}`,
+    truncated: omittedBefore || prevOmittedAfter || currOmittedAfter,
+    windowed: true,
+    omittedBefore,
+    omittedAfter: prevOmittedAfter || currOmittedAfter,
+  };
+}
+
+function truncationNotice(
+  preview: ComparisonPreview,
+  total: number,
+  unitLabel: string,
+): string {
+  if (!preview.windowed) {
+    return `[Preview truncated; request full text to view all ${total} ${unitLabel}.]`;
+  }
+  const omittedParts: string[] = [];
+  if (preview.omittedBefore) omittedParts.push("before");
+  if (preview.omittedAfter) omittedParts.push("after");
+  const omissionDetail =
+    omittedParts.length > 0
+      ? `; text omitted ${omittedParts.join(" and ")} excerpt`
+      : "";
+  return `[Preview truncated around the first difference${omissionDetail}. Request full text to view all ${total} ${unitLabel}.]`;
 }
 
 /**
@@ -592,20 +727,27 @@ export async function compareToolDescriptionDetail(
       summary = "Whitespace-only change detected in tool description.";
       const prevDisplay = safeBody(prevDesc.text);
       const currDisplay = safeBody(currDesc.text);
-      const prevPreview = previewText(prevDisplay, fullText, limit);
-      const currPreview = previewText(currDisplay, fullText, limit);
-      truncated = prevPreview.truncated || currPreview.truncated;
-      lines = formatToolDescriptionDiff(prevPreview.text, currPreview.text);
+      const preview = buildComparisonPreview(
+        prevDisplay,
+        currDisplay,
+        fullText,
+        limit,
+      );
+      truncated = preview.truncated;
+      lines = formatToolDescriptionDiff(
+        preview.previousText,
+        preview.currentText,
+      );
       diffBodyLines = [
         "Whitespace-only change detected.",
-        `Previous (escaped): ${JSON.stringify(prevPreview.text)}`,
-        `Current (escaped): ${JSON.stringify(currPreview.text)}`,
+        `Previous (escaped): ${JSON.stringify(preview.previousText)}`,
+        `Current (escaped): ${JSON.stringify(preview.currentText)}`,
         ...prefixDiffLines(lines),
       ];
       if (truncated) {
-        const total = Math.max(prevDesc.text.length, currDesc.text.length);
+        const total = Math.max(prevDisplay.length, currDisplay.length);
         diffBodyLines.push(
-          `[Preview truncated; request full text to view all ${total} characters.]`,
+          truncationNotice(preview, total, "display characters"),
         );
       }
     } else {
@@ -613,15 +755,22 @@ export async function compareToolDescriptionDetail(
       summary = "Tool description changed.";
       const prevDisplay = safeBody(prevDesc.text);
       const currDisplay = safeBody(currDesc.text);
-      const prevPreview = previewText(prevDisplay, fullText, limit);
-      const currPreview = previewText(currDisplay, fullText, limit);
-      truncated = prevPreview.truncated || currPreview.truncated;
-      lines = formatToolDescriptionDiff(prevPreview.text, currPreview.text);
+      const preview = buildComparisonPreview(
+        prevDisplay,
+        currDisplay,
+        fullText,
+        limit,
+      );
+      truncated = preview.truncated;
+      lines = formatToolDescriptionDiff(
+        preview.previousText,
+        preview.currentText,
+      );
       diffBodyLines = prefixDiffLines(lines);
       if (truncated) {
-        const total = Math.max(prevDesc.text.length, currDesc.text.length);
+        const total = Math.max(prevDisplay.length, currDisplay.length);
         diffBodyLines.push(
-          `[Preview truncated; request full text to view all ${total} characters.]`,
+          truncationNotice(preview, total, "display characters"),
         );
       }
     }
