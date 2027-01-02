@@ -34,17 +34,64 @@ export function explainListingMergeWitnesses<L extends MergeableListing>(
   for (const merged of mergedListings) {
     const members = merged.listings;
     const repoRoots = new Set<string>();
-    for (const listing of members) {
-      if (suppliedListings.has(listing) && listing.repo !== undefined) {
-        repoRoots.add(listing.repo.toLowerCase());
-      }
-    }
+    const knownFolders = new Map<string, Map<string, Set<string>>>();
     const evidenceByMember = new Map<L, ListingMergeEvidence[]>();
     const neighbors = new Map<L, Set<L>>();
     for (const listing of members) {
       evidenceByMember.set(listing, []);
       neighbors.set(listing, new Set());
+      if (listing.repo !== undefined) {
+        const repoKey = listing.repo.toLowerCase();
+        if (suppliedListings.has(listing)) repoRoots.add(repoKey);
+        if (listing.path !== undefined) {
+          let byName = knownFolders.get(repoKey);
+          if (byName === undefined) {
+            byName = new Map();
+            knownFolders.set(repoKey, byName);
+          }
+          let paths = byName.get(listing.name);
+          if (paths === undefined) {
+            paths = new Set();
+            byName.set(listing.name, paths);
+          }
+          paths.add(listing.path);
+        }
+      }
     }
+    const suffixPathsByKey = new Map<
+      string,
+      Map<string, Map<string, Set<string>>>
+    >();
+    const getSuffixPaths = (
+      repoKey: string,
+      name: string,
+      refAndPath: string,
+    ): Set<string> => {
+      let byName = suffixPathsByKey.get(repoKey);
+      if (byName === undefined) {
+        byName = new Map();
+        suffixPathsByKey.set(repoKey, byName);
+      }
+      let byRef = byName.get(name);
+      if (byRef === undefined) {
+        byRef = new Map();
+        byName.set(name, byRef);
+      }
+      let cached = byRef.get(refAndPath);
+      if (cached !== undefined) return cached;
+      cached = new Set();
+      const folders = knownFolders.get(repoKey)?.get(name);
+      if (folders !== undefined) {
+        let slashIndex = refAndPath.indexOf("/");
+        while (slashIndex !== -1) {
+          const suffix = refAndPath.slice(slashIndex + 1);
+          if (folders.has(suffix)) cached.add(suffix);
+          slashIndex = refAndPath.indexOf("/", slashIndex + 1);
+        }
+      }
+      byRef.set(refAndPath, cached);
+      return cached;
+    };
     const link = (
       left: L,
       right: L,
@@ -94,36 +141,18 @@ export function explainListingMergeWitnesses<L extends MergeableListing>(
             refListing.refAndPath !== undefined &&
             pathListing.path !== undefined
           ) {
-            const suffixPaths = new Set(
-              members.flatMap((candidate) =>
-                candidate.repo?.toLowerCase() ===
-                  refListing.repo!.toLowerCase() &&
-                candidate.name === refListing.name &&
-                candidate.path !== undefined &&
-                refListing
-                  .refAndPath!.split("/")
-                  .some(
-                    (_, start, parts) =>
-                      start > 0 &&
-                      parts.slice(start).join("/") === candidate.path,
-                  )
-                  ? [candidate.path]
-                  : [],
-              ),
+            const repoKey = refListing.repo!.toLowerCase();
+            const suffixPaths = getSuffixPaths(
+              repoKey,
+              refListing.name,
+              refListing.refAndPath,
             );
             const pathMatches =
-              pathListing.path !== undefined &&
-              suffixPaths.has(pathListing.path) &&
-              suffixPaths.size === 1;
+              suffixPaths.has(pathListing.path) && suffixPaths.size === 1;
             const rootMatches =
               pathListing.path === "." &&
-              members.some(
-                (candidate) =>
-                  candidate.repo?.toLowerCase() ===
-                    refListing.repo!.toLowerCase() &&
-                  candidate.name === refListing.name &&
-                  candidate.path === ".",
-              ) &&
+              (knownFolders.get(repoKey)?.get(refListing.name)?.has(".") ??
+                false) &&
               (suffixPaths.size === 0 ||
                 (suffixPaths.size === 1 && suffixPaths.has(".")));
             if (pathMatches || rootMatches) {
