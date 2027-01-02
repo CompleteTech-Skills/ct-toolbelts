@@ -92,12 +92,13 @@ function resolveControlDescription(html, byId, item, control, row, index) {
   if (row.scores.length > 0) {
     expectedIds.push(`result-scores-${index}`);
   }
-  if (
-    row.kind === "belt" &&
-    row.beltMatch !== undefined &&
-    !row.beltMatch.covers
-  ) {
-    expectedIds.push(`result-missing-needs-${index}`);
+  if (row.kind === "belt" && row.beltMatch !== undefined) {
+    if (row.beltMatch.matched.length > 0) {
+      expectedIds.push(`result-matched-needs-${index}`);
+    }
+    if (!row.beltMatch.covers && row.beltMatch.missing.length > 0) {
+      expectedIds.push(`result-missing-needs-${index}`);
+    }
   }
   assert.deepEqual(ids, expectedIds);
 
@@ -199,12 +200,13 @@ test("partial belt View belt button references missing needs alongside details, 
     if (row.id === partialWithScores.id) {
       assert.deepEqual(
         targets.map((node) => node.tag),
-        ["dl", "p", "ul", "p"],
+        ["dl", "p", "ul", "p", "p"],
       );
       assert.match(textOf(targets[0]), /Ops Team/);
       assert.equal(textOf(targets[1]), "Run release gates.");
       assert.equal(textOf(targets[2]), "index: Rating 4 / 5");
-      assert.equal(textOf(targets[3]), "Does not cover: deploy, rollback");
+      assert.equal(textOf(targets[3]), "Covers: lint");
+      assert.equal(textOf(targets[4]), "Does not cover: deploy, rollback");
       assert.equal(control.attrs.id, "view-belt-0");
       assert.equal(textOf(control), "View belt: Release checks");
     } else if (row.id === partialNoScores.id) {
@@ -344,8 +346,9 @@ test("refresh swapping two namesake belts updates missing-needs descriptions and
       assert.equal(row.id, "belt-alpha");
       assert.deepEqual(
         targets.map((node) => node.tag),
-        ["dl", "p", "ul"],
+        ["dl", "p", "ul", "p"],
       );
+      assert.equal(textOf(targets[3]), "Covers: links, images");
       assert.ok(
         !refreshedHtml.includes("Does not cover: images"),
         "complete match must not display old missing needs",
@@ -402,7 +405,8 @@ test("offline view also describes partial belt buttons with their missing needs"
   assertMissingNeedsOnce(html, row, 0);
   assert.deepEqual(
     targets.map((node) => node.tag),
-    ["dl", "p"],
+    ["dl", "p", "p"],
   );
-  assert.equal(textOf(targets[1]), "Does not cover: links");
+  assert.equal(textOf(targets[1]), "Covers: syntax");
+  assert.equal(textOf(targets[2]), "Does not cover: links");
 });
