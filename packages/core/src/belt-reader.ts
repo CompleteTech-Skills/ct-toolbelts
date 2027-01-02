@@ -924,10 +924,18 @@ function validate(
       fix: "Use the required integer value.",
     });
   if (rule.oneOf) {
-    const kind =
-      value && typeof value === "object" && !Array.isArray(value)
-        ? (value as Record<string, unknown>).kind
-        : undefined;
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      problems.push({
+        line,
+        field,
+        message: "Expected a mapping.",
+        fix: "Replace this entry with a skill or tool server mapping that includes kind: skill or kind: tool.",
+      });
+      return;
+    }
+    const obj = value as Record<string, unknown>;
+    const hasKind = Object.hasOwn(obj, "kind");
+    const kind = hasKind ? obj.kind : undefined;
     const branch = rule.oneOf.find((r: any) => {
       const target = r.$ref?.startsWith("#/$defs/")
         ? schema.$defs[r.$ref.slice(8)]
@@ -937,12 +945,26 @@ function validate(
       );
     });
     if (branch) validate(value, branch, field, line, mode, problems);
+    else if (!hasKind)
+      problems.push({
+        line,
+        field,
+        message: "Required item kind is missing.",
+        fix: "Add kind: skill or kind: tool to this item mapping.",
+      });
+    else if (typeof kind !== "string")
+      problems.push({
+        line: location(`${field}.kind`, line),
+        field: `${field}.kind`,
+        message: "Expected text for item kind.",
+        fix: "Use the text value skill or tool for kind.",
+      });
     else
       problems.push({
-        line: kind !== undefined ? location(`${field}.kind`, line) : line,
-        field: kind !== undefined ? `${field}.kind` : field,
+        line: location(`${field}.kind`, line),
+        field: `${field}.kind`,
         message: "Item kind is unknown or invalid.",
-        fix: "Use a valid skill or tool server item.",
+        fix: "Use kind: skill or kind: tool.",
       });
   }
 }
