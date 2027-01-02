@@ -227,13 +227,16 @@ function pageView(
     );
   }
 
+  const isPresent = reviewing !== null && currentByLogin.has(reviewing);
   return {
     title: "Organization membership check",
     body,
     announcement:
       reviewing === null
         ? `Showing ${current.organizations.length} supplied marked organizations; ${unchecked.length} still need membership evidence.`
-        : `Refreshed review for ${reviewing}.`,
+        : isPresent
+          ? `Refreshed review for ${reviewing}.`
+          : `${reviewing} is no longer present in the fresh marked organization list.`,
   };
 }
 
@@ -303,11 +306,22 @@ export function readOrganizationCheckPage(
     return organizationCheckPage(input);
   const login = normalizedLogin(singleValue(values, "organization"));
   const current = input.current ?? input.previous;
-  const exists =
+  const inCurrent =
     login !== null &&
     current.organizations.some(
       (entry) => normalizedLogin(entry.login) === login,
     );
+  const inPrevious =
+    login !== null &&
+    input.previous.organizations.some(
+      (entry) => normalizedLogin(entry.login) === login,
+    );
+  const returningFromRemovedRow =
+    action === REVIEW_ACTION &&
+    login !== null &&
+    !inCurrent &&
+    normalizedLogin(input.reviewing) === login;
+  const exists = inCurrent || (inPrevious && !returningFromRemovedRow);
   return organizationCheckPage({
     ...input,
     reviewing: exists ? login : undefined,
