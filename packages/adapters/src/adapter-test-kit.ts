@@ -3,6 +3,7 @@ import type {
   AgentAdapter,
   ContextReport,
   Pin,
+  PinDelivery,
   RoundEnd,
 } from "./adapter-contract.ts";
 
@@ -25,21 +26,118 @@ const parts = [
   "presence",
 ] as const;
 
-function isSupport(
-  value: unknown,
-): value is
-  { supported: true; use: unknown } | { supported: false; reason: string } {
-  if (typeof value !== "object" || value === null || !("supported" in value)) {
-    return false;
+type Part = (typeof parts)[number];
+
+type PinningMethods = {
+  select: (pin: Pin) => Promise<PinDelivery>;
+  deliver: (pin: Pin, destination: PinDelivery) => Promise<void>;
+};
+
+type ValidatedCapability<T> =
+  | { supported: true; receiver: object; use: T }
+  | { supported: false; reason: string };
+
+type CapabilityMap = {
+  openPicker?: ValidatedCapability<
+    (url: string) => Promise<"opened" | "link-shown">
+  >;
+  contextSize?: ValidatedCapability<() => Promise<ContextReport>>;
+  rounds?: ValidatedCapability<
+    (onEnd: (event: RoundEnd) => void) => () => void
+  >;
+  pinning?: ValidatedCapability<PinningMethods>;
+  reload?: ValidatedCapability<
+    () => Promise<"reloaded" | "new-session-needed">
+  >;
+  presence?: ValidatedCapability<
+    () => Promise<"present" | "absent" | "unknown">
+  >;
+};
+
+function readCapability(
+  adapter: AgentAdapter,
+  part: Part,
+  problems: string[],
+): ValidatedCapability<unknown> | undefined {
+  let value: unknown;
+  try {
+    value = adapter[part];
+  } catch {
+    problems.push(`${part} threw while reading declaration`);
+    return undefined;
   }
-  const support = value as {
-    supported?: unknown;
-    use?: unknown;
-    reason?: unknown;
-  };
-  return support.supported === true
-    ? support.use !== undefined
-    : support.supported === false && typeof support.reason === "string";
+  if (typeof value !== "object" || value === null) {
+    problems.push(`${part} is missing or malformed`);
+    return undefined;
+  }
+  let supported: unknown;
+  try {
+    supported = (value as { supported?: unknown }).supported;
+  } catch {
+    problems.push(`${part} threw while reading declaration`);
+    return undefined;
+  }
+  if (supported === false) {
+    let reason: unknown;
+    try {
+      reason = (value as { reason?: unknown }).reason;
+    } catch {
+      problems.push(`${part} threw while reading declaration`);
+      return undefined;
+    }
+    if (typeof reason !== "string") {
+      problems.push(`${part} is missing or malformed`);
+      return undefined;
+    }
+    if (reason.trim().length === 0) {
+      problems.push(`${part} has an empty unsupported reason`);
+      return undefined;
+    }
+    return { supported: false, reason };
+  }
+  if (supported !== true) {
+    problems.push(`${part} is missing or malformed`);
+    return undefined;
+  }
+  let use: unknown;
+  try {
+    use = (value as { use?: unknown }).use;
+  } catch {
+    problems.push(`${part} threw while reading declaration`);
+    return undefined;
+  }
+  if (part === "pinning") {
+    if (typeof use !== "object" || use === null) {
+      problems.push(`${part} is missing or malformed`);
+      return undefined;
+    }
+    let select: unknown;
+    let deliver: unknown;
+    try {
+      select = (use as { select?: unknown }).select;
+      deliver = (use as { deliver?: unknown }).deliver;
+    } catch {
+      problems.push(`${part} threw while reading declaration`);
+      return undefined;
+    }
+    if (typeof select !== "function" || typeof deliver !== "function") {
+      problems.push(`${part} is missing or malformed`);
+      return undefined;
+    }
+    return {
+      supported: true,
+      receiver: use,
+      use: {
+        select: select as PinningMethods["select"],
+        deliver: deliver as PinningMethods["deliver"],
+      },
+    };
+  }
+  if (typeof use !== "function") {
+    problems.push(`${part} is missing or malformed`);
+    return undefined;
+  }
+  return { supported: true, receiver: value, use };
 }
 
 function isContextReport(value: unknown): value is ContextReport {
@@ -57,29 +155,37 @@ export async function checkAdapter(
 ): Promise<string[]> {
   const problems: string[] = [];
   if (!adapter || typeof adapter !== "object") return ["adapter is missing"];
-  if (!["claude-code", "codex", "antigravity", "pi"].includes(adapter.agent)) {
+  let agent: AgentAdapter["agent"] | undefined;
+  let agentReadable = true;
+  try {
+    agent = adapter.agent;
+  } catch {
+    agentReadable = false;
+    problems.push("agent threw while reading declaration");
+  }
+  if (
+    agentReadable &&
+    !["claude-code", "codex", "antigravity", "pi"].includes(agent as string)
+  ) {
     problems.push("agent is missing or invalid");
   }
 
+  const capabilities: CapabilityMap = {};
   for (const part of parts) {
-    const support: unknown = adapter[part];
-    if (!isSupport(support)) {
-      problems.push(`${part} is missing or malformed`);
-    } else if (
-      support.supported &&
-      part !== "pinning" &&
-      typeof support.use !== "function"
-    ) {
-      problems.push(`${part} is missing or malformed`);
-    } else if (!support.supported && support.reason.trim().length === 0) {
-      problems.push(`${part} has an empty unsupported reason`);
+    const validated = readCapability(adapter, part, problems);
+    if (validated) {
+      (capabilities as Record<Part, ValidatedCapability<unknown>>)[part] =
+        validated;
     }
   }
 
-  const picker = adapter.openPicker;
-  if (isSupport(picker) && picker.supported) {
+  const picker = capabilities.openPicker;
+  if (picker && picker.supported) {
     try {
-      const result = await picker.use("http://127.0.0.1:1/");
+      const result = await picker.use.call(
+        picker.receiver,
+        "http://127.0.0.1:1/",
+      );
       if (result !== "opened" && result !== "link-shown") {
         problems.push("openPicker returned an invalid result");
       }
@@ -88,10 +194,10 @@ export async function checkAdapter(
     }
   }
 
-  const context = adapter.contextSize;
-  if (isSupport(context) && context.supported) {
+  const context = capabilities.contextSize;
+  if (context && context.supported) {
     try {
-      if (!isContextReport(await context.use())) {
+      if (!isContextReport(await context.use.call(context.receiver))) {
         problems.push("contextSize returned invalid values");
       }
     } catch {
@@ -99,8 +205,8 @@ export async function checkAdapter(
     }
   }
 
-  const rounds = adapter.rounds;
-  if (isSupport(rounds) && rounds.supported) {
+  const rounds = capabilities.rounds;
+  if (rounds && rounds.supported) {
     if (!options.endRound) {
       problems.push("rounds needs an endRound trigger to be checked");
     } else {
@@ -115,7 +221,7 @@ export async function checkAdapter(
       let unsubscribe: (() => void) | undefined;
       let cleaned = false;
       try {
-        unsubscribe = rounds.use((event: RoundEnd) => {
+        unsubscribe = rounds.use.call(rounds.receiver, (event: RoundEnd) => {
           phaseCalls[phase]++;
           if (
             !event ||
@@ -174,27 +280,26 @@ export async function checkAdapter(
     }
   }
 
-  const pinning = adapter.pinning;
-  if (isSupport(pinning) && pinning.supported) {
+  const pinning = capabilities.pinning;
+  if (pinning && pinning.supported && agentReadable) {
+    const validatedAgent = agent as AgentAdapter["agent"];
     const pin: Pin = {
       belt: "adapter-test-belt",
-      agent: adapter.agent,
+      agent: validatedAgent,
       project: "/adapter-test-project",
     };
     const expected = { ...pin };
     const methods = pinning.use;
-    if (
-      !methods ||
-      typeof methods.select !== "function" ||
-      typeof methods.deliver !== "function"
-    ) {
-      problems.push("pinning is missing or malformed");
-    } else if (!options.inspectServerPins || !options.inspectPinWrites) {
+    if (!options.inspectServerPins || !options.inspectPinWrites) {
       problems.push(
         "pinning needs isolated server and write inspection hooks to be checked",
       );
     } else {
       const inspectPinWrites = options.inspectPinWrites;
+      const unused = {
+        supported: false as const,
+        reason: "not used by pinning check",
+      };
       try {
         const before = await options.inspectServerPins();
         if (before.length !== 0) {
@@ -206,7 +311,12 @@ export async function checkAdapter(
         let selected: unknown;
         let delivered = 0;
         const checkedAdapter: AgentAdapter = {
-          ...adapter,
+          agent: validatedAgent,
+          openPicker: unused,
+          contextSize: unused,
+          rounds: unused,
+          reload: unused,
+          presence: unused,
           pinning: {
             supported: true,
             use: {
@@ -219,7 +329,10 @@ export async function checkAdapter(
                   problems.push("pinning selection received an invalid pin");
                 }
                 try {
-                  selected = await methods.select(received);
+                  selected = await methods.select.call(
+                    pinning.receiver,
+                    received,
+                  );
                 } finally {
                   if ((await inspectPinWrites()).length !== 0) {
                     problems.push("pinning selection wrote to the environment");
@@ -244,7 +357,11 @@ export async function checkAdapter(
                 ) {
                   problems.push("pinning delivery received invalid arguments");
                 }
-                await methods.deliver(received, destination);
+                await methods.deliver.call(
+                  pinning.receiver,
+                  received,
+                  destination,
+                );
               },
             },
           },
@@ -295,10 +412,10 @@ export async function checkAdapter(
     }
   }
 
-  const reload = adapter.reload;
-  if (isSupport(reload) && reload.supported) {
+  const reload = capabilities.reload;
+  if (reload && reload.supported) {
     try {
-      const result = await reload.use();
+      const result = await reload.use.call(reload.receiver);
       if (result !== "reloaded" && result !== "new-session-needed") {
         problems.push("reload returned an invalid result");
       }
@@ -307,10 +424,10 @@ export async function checkAdapter(
     }
   }
 
-  const presence = adapter.presence;
-  if (isSupport(presence) && presence.supported) {
+  const presence = capabilities.presence;
+  if (presence && presence.supported) {
     try {
-      const result = await presence.use();
+      const result = await presence.use.call(presence.receiver);
       if (!["present", "absent", "unknown"].includes(result)) {
         problems.push("presence returned an invalid result");
       }
