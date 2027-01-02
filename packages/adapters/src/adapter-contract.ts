@@ -75,13 +75,20 @@ export async function pinBelt(
   if (original.agent !== adapter.agent) {
     return { by: "unavailable", reason: "agent-mismatch" };
   }
-  if (!adapter.pinning.supported) {
-    return { by: "unavailable", reason: adapter.pinning.reason };
+  const initialPinning = adapter.pinning;
+  if (!initialPinning.supported) {
+    return { by: "unavailable", reason: initialPinning.reason };
   }
+  const initialImplementation = initialPinning.use;
+  const select = initialImplementation.select;
+  const deliver = initialImplementation.deliver;
   // Selection must not write. No folder is established as exclusive by this
   // contract yet, so every folder destination is rejected before delivery.
   const selectionPin = { ...original };
-  const delivery: unknown = await adapter.pinning.use.select(selectionPin);
+  const delivery: unknown = await select.call(
+    initialImplementation,
+    selectionPin,
+  );
   if (
     selectionPin.agent !== original.agent ||
     selectionPin.belt !== original.belt ||
@@ -97,7 +104,26 @@ export async function pinBelt(
   ) {
     return { by: "unavailable", reason: "unverified-destination" };
   }
+  if (adapter.agent !== original.agent) {
+    return { by: "unavailable", reason: "agent-mismatch" };
+  }
+  const currentPinning = adapter.pinning;
+  if (!currentPinning.supported) {
+    return { by: "unavailable", reason: currentPinning.reason };
+  }
+  const currentImplementation = currentPinning.use;
+  if (
+    currentImplementation !== initialImplementation ||
+    currentImplementation.select !== select ||
+    currentImplementation.deliver !== deliver
+  ) {
+    return { by: "unavailable", reason: "pinning-changed" };
+  }
   const destination: PinDelivery = { by: "server" };
-  await adapter.pinning.use.deliver({ ...original }, destination);
+  await deliver.call(
+    currentImplementation,
+    { ...original },
+    { ...destination },
+  );
   return destination;
 }
