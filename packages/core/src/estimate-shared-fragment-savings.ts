@@ -1,4 +1,8 @@
-import { contextUsage, type SeenEvent } from "./estimated-usage.ts";
+import {
+  contextUsage,
+  type SeenEvent,
+  type UsageEventTrace,
+} from "./estimated-usage.ts";
 
 export type FragmentDeliveryOutcome =
   "added" | "duplicate" | "replaced" | "removed" | "no-text";
@@ -124,15 +128,17 @@ function appendCodePoints(acc: CodePointAccumulator, text: string): void {
 export function estimateSharedFragmentSavings(
   events: readonly SeenEvent[],
 ): SharedFragmentSavings[] {
-  // Validate the complete history up front, including histories with no text.
-  contextUsage({ events });
+  // Validate the complete history and collect per-event checkpoints in one pass.
+  const usage = contextUsage({ events, trace: true });
+  const traceByPosition = new Map<number, UsageEventTrace>();
+  for (const checkpoint of usage.eventTrace ?? []) {
+    traceByPosition.set(checkpoint.position, checkpoint);
+  }
 
   const trackers = new Map<string, SkillTracker>();
-  const prefixes: SeenEvent[] = [];
 
   for (let eventIndex = 0; eventIndex < events.length; eventIndex += 1) {
     const event = events[eventIndex];
-    prefixes.push(event);
     if (event.kind !== "skill") continue;
 
     let tracker = trackers.get(event.name);
@@ -171,12 +177,19 @@ export function estimateSharedFragmentSavings(
     }
 
     const { result } = tracker;
-    const beforeTokens = result.currentTokens;
-    const currentTokens =
-      contextUsage({ events: prefixes }).items.find(
-        (item) => item.kind === "skill" && item.name === event.name,
-      )?.tokens ?? 0;
-    const deltaTokens = currentTokens - beforeTokens;
+    const checkpoint = traceByPosition.get(eventIndex);
+    if (
+      checkpoint === undefined ||
+      checkpoint.kind !== "skill" ||
+      checkpoint.name !== event.name ||
+      checkpoint.event !== event.event
+    ) {
+      throw new Error(
+        `Missing matching usage trace checkpoint at event ${eventIndex}`,
+      );
+    }
+    const currentTokens = checkpoint.afterTokens;
+    const deltaTokens = checkpoint.tokenDelta;
 
     let outcome: FragmentDeliveryOutcome = "no-text";
     let sharedTextAcrossParts = false;
