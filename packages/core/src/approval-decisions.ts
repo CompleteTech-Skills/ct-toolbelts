@@ -103,6 +103,35 @@ function everyPresent<T>(
   return true;
 }
 
+/** Return whether supplied evidence covers this fact's operation and scope. */
+export function approvalEvidenceCoversOperation(
+  facts: ApprovalFacts,
+  evidence: ApprovalEvidence | undefined = facts.evidence,
+): boolean {
+  if (!evidence) return false;
+  // Never-ask grants cover the scope; versions remain tied to each item.
+  const scopeGrant = facts.setting === "never-ask";
+  return (
+    evidence.valid === true &&
+    scopes.includes(evidence.scope) &&
+    settings.includes(evidence.setting) &&
+    evidence.scope === facts.scope &&
+    evidence.scopeId === facts.scopeId &&
+    evidence.setting === facts.setting &&
+    Array.isArray(evidence.operations) &&
+    everyPresent(evidence.operations, (operation) =>
+      operations.includes(operation),
+    ) &&
+    (evidence.operations.includes(facts.operation) ||
+      (scopeGrant &&
+        facts.operation === "download" &&
+        evidence.operations.includes("load"))) &&
+    (facts.operation === "search" ||
+      scopeGrant ||
+      evidence.itemId === facts.itemId)
+  );
+}
+
 /** Evaluate supplied immutable facts without changing or persisting them. */
 export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
   const versioned =
@@ -160,26 +189,7 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
   // Never-ask grants cover the scope; versions remain tied to each item.
   const scopeGrant = facts.setting === "never-ask";
   const evidence = facts.evidence;
-  const evidenceMatches =
-    evidence?.valid === true &&
-    scopes.includes(evidence.scope) &&
-    settings.includes(evidence.setting) &&
-    evidence.scope === facts.scope &&
-    evidence.scopeId === facts.scopeId &&
-    evidence.setting === facts.setting &&
-    Array.isArray(evidence.operations) &&
-    everyPresent(evidence.operations, (operation) =>
-      operations.includes(operation),
-    ) &&
-    (evidence.operations.includes(facts.operation) ||
-      (scopeGrant &&
-        facts.operation === "download" &&
-        evidence.operations.includes("load"))) &&
-    (facts.operation === "search" ||
-      scopeGrant ||
-      evidence.itemId === facts.itemId);
-
-  if (!evidenceMatches) {
+  if (!evidence || !approvalEvidenceCoversOperation(facts, evidence)) {
     return decision(
       "approval-required",
       "No valid approval evidence matches this operation and scope.",
