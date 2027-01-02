@@ -145,6 +145,69 @@ function parseFitsAnswer(
   };
 }
 
+type StageOutcome<T> =
+  { status: "ok"; value: T } | { status: "cancelled" } | { status: "failed" };
+
+const noop = (): void => {};
+
+function awaitStage<T>(
+  start: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<StageOutcome<T>> {
+  if (signal?.aborted) {
+    return Promise.resolve({ status: "cancelled" });
+  }
+
+  let settled: Promise<T>;
+  try {
+    settled = Promise.resolve(start());
+  } catch {
+    return Promise.resolve(
+      signal?.aborted ? { status: "cancelled" } : { status: "failed" },
+    );
+  }
+
+  if (!signal) {
+    return settled.then(
+      (value): StageOutcome<T> => ({ status: "ok", value }),
+      (): StageOutcome<T> => ({ status: "failed" }),
+    );
+  }
+
+  if (signal.aborted) {
+    settled.then(noop, noop);
+    return Promise.resolve({ status: "cancelled" });
+  }
+
+  return new Promise<StageOutcome<T>>((resolve) => {
+    let done = false;
+
+    const finish = (outcome: StageOutcome<T>): void => {
+      if (done) return;
+      done = true;
+      signal.removeEventListener("abort", onAbort);
+      resolve(outcome);
+    };
+
+    const onAbort = (): void => {
+      finish({ status: "cancelled" });
+    };
+
+    signal.addEventListener("abort", onAbort);
+
+    settled.then(
+      (value) => {
+        finish(
+          signal.aborted ? { status: "cancelled" } : { status: "ok", value },
+        );
+      },
+      () => {
+        finish(signal.aborted ? { status: "cancelled" } : { status: "failed" });
+      },
+    );
+  });
+}
+
 export async function pickItem(o: {
   order: readonly string[];
   prepare: () => Promise<PreparedPick>;
@@ -164,19 +227,19 @@ export async function pickItem(o: {
 
   const order = [...o.order];
   if (order.length === 0) return indexResult(order, REASON_EMPTY_ORDER);
-  if (o.model === null) return indexResult(order, REASON_NO_MODEL);
-  if (o.signal?.aborted) return indexResult(order, REASON_CANCELLED);
+  const model = o.model;
+  if (model === null) return indexResult(order, REASON_NO_MODEL);
+  const signal = o.signal;
+  if (signal?.aborted) return indexResult(order, REASON_CANCELLED);
 
-  let prepared: PreparedPick;
-  try {
-    prepared = await o.prepare();
-  } catch {
-    return indexResult(
-      order,
-      o.signal?.aborted ? REASON_CANCELLED : REASON_PREPARE_FAILED,
-    );
+  const preparedStage = await awaitStage(() => o.prepare(), signal);
+  if (preparedStage.status === "cancelled" || signal?.aborted) {
+    return indexResult(order, REASON_CANCELLED);
   }
-  if (o.signal?.aborted) return indexResult(order, REASON_CANCELLED);
+  if (preparedStage.status === "failed") {
+    return indexResult(order, REASON_PREPARE_FAILED);
+  }
+  const prepared = preparedStage.value;
   if (!prepared || !prepared.allowed) {
     return indexResult(order, REASON_NOT_ALLOWED);
   }
@@ -213,23 +276,25 @@ export async function pickItem(o: {
     mappedIds.add(realId);
   }
 
-  let firstResult;
-  try {
-    firstResult = await o.model.ask(
-      {
-        job,
-        options: snapshotOptions.map(cloneOption),
-        questions: [{ type: "amount" }, { type: "best" }],
-      },
-      o.signal,
-    );
-  } catch {
-    return indexResult(
-      order,
-      o.signal?.aborted ? REASON_CANCELLED : REASON_MODEL_FAILED,
-    );
+  const firstStage = await awaitStage(
+    () =>
+      model.ask(
+        {
+          job,
+          options: snapshotOptions.map(cloneOption),
+          questions: [{ type: "amount" }, { type: "best" }],
+        },
+        signal,
+      ),
+    signal,
+  );
+  if (firstStage.status === "cancelled" || signal?.aborted) {
+    return indexResult(order, REASON_CANCELLED);
   }
-  if (o.signal?.aborted) return indexResult(order, REASON_CANCELLED);
+  if (firstStage.status === "failed") {
+    return indexResult(order, REASON_MODEL_FAILED);
+  }
+  const firstResult = firstStage.value;
   if (!firstResult || !firstResult.ok) {
     return indexResult(order, REASON_MODEL_FAILED);
   }
@@ -266,23 +331,25 @@ export async function pickItem(o: {
     return indexResult(order, REASON_LOW_CONFIDENCE);
   }
 
-  let secondResult;
-  try {
-    secondResult = await o.model.ask(
-      {
-        job,
-        options: snapshotOptions.map(cloneOption),
-        questions: [{ type: "fits", option: first.best.option }],
-      },
-      o.signal,
-    );
-  } catch {
-    return indexResult(
-      order,
-      o.signal?.aborted ? REASON_CANCELLED : REASON_MODEL_FAILED,
-    );
+  const secondStage = await awaitStage(
+    () =>
+      model.ask(
+        {
+          job,
+          options: snapshotOptions.map(cloneOption),
+          questions: [{ type: "fits", option: first.best.option }],
+        },
+        signal,
+      ),
+    signal,
+  );
+  if (secondStage.status === "cancelled" || signal?.aborted) {
+    return indexResult(order, REASON_CANCELLED);
   }
-  if (o.signal?.aborted) return indexResult(order, REASON_CANCELLED);
+  if (secondStage.status === "failed") {
+    return indexResult(order, REASON_MODEL_FAILED);
+  }
+  const secondResult = secondStage.value;
   if (!secondResult || !secondResult.ok) {
     return indexResult(order, REASON_MODEL_FAILED);
   }
