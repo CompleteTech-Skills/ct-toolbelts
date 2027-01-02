@@ -80,7 +80,6 @@ export type DescriptionFindActionResult =
     };
 
 type GraphemeEntry = {
-  readonly segment: string;
   readonly origStart: number;
   readonly origEnd: number;
   readonly lowerStart: number;
@@ -91,8 +90,14 @@ function clean(value: string): string {
   return value.replace(UNSAFE_TEXT, "");
 }
 
-function foldCase(value: string): string {
-  return value.toLocaleLowerCase().replace(FINAL_SIGMA, "\u03c3");
+function foldForComparison(value: string): string {
+  // Start with equivalent input for casing, then compose again because
+  // some letters (such as T with diaeresis) compose only in lowercase.
+  return value
+    .normalize("NFC")
+    .toLocaleLowerCase()
+    .replace(FINAL_SIGMA, "\u03c3")
+    .normalize("NFC");
 }
 
 function hasReturnedResults(
@@ -113,20 +118,17 @@ function segmentGraphemes(text: string): {
   lowered: string;
 } {
   const entries: GraphemeEntry[] = [];
-  const lowered = foldCase(text);
-  let lowerOffset = 0;
+  let lowered = "";
   for (const part of GRAPHEME_SEGMENTER.segment(text)) {
-    const lowerStart = lowerOffset;
-    // Context can change a lowercase code point without changing its length.
-    // The complete lowered string above is used for matching; per-grapheme
-    // lowercase lengths only map its positions back to original graphemes.
-    lowerOffset += foldCase(part.segment).length;
+    // Casing and normalization can change UTF-16 length. Record both
+    // boundaries as we append the exact text that will be searched.
+    const lowerStart = lowered.length;
+    lowered += foldForComparison(part.segment);
     entries.push({
-      segment: part.segment,
       origStart: part.index,
       origEnd: part.index + part.segment.length,
       lowerStart,
-      lowerEnd: lowerOffset,
+      lowerEnd: lowered.length,
     });
   }
   return { entries, lowered };
@@ -246,7 +248,7 @@ function buildMatches(
   if (!hasReturnedResults(searchState) || query.length === 0) {
     return Object.freeze([]);
   }
-  const needleLower = foldCase(query);
+  const needleLower = foldForComparison(query);
   const matches: DescriptionFindMatch[] = [];
   for (let i = 0; i < searchState.rows.length; i++) {
     const row = searchState.rows[i];
@@ -269,7 +271,7 @@ export function createDescriptionFindState(
   });
 }
 
-/** Find all literal case-insensitive phrase matches in already returned descriptions. */
+/** Find case-insensitive, canonically equivalent phrases in returned descriptions. */
 export function findInResultDescriptions(
   searchState: SearchState,
   query: string,
@@ -372,11 +374,12 @@ export function refreshDescriptionFind(
     });
   }
 
+  // Only the Unicode representation of the match may change on refresh.
   const preservedIndex = matches.findIndex(
     (entry) =>
       entry.resultId === priorActive.resultId &&
       entry.occurrenceIndex === priorActive.occurrenceIndex &&
-      entry.match === priorActive.match,
+      entry.match.normalize("NFC") === priorActive.match.normalize("NFC"),
   );
 
   if (preservedIndex !== -1) {
