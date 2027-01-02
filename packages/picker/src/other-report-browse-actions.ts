@@ -196,6 +196,28 @@ export function readOtherItemsBrowseAction(
   };
 }
 
+function cloneReport(report: OtherItemsReport): OtherItemsReport {
+  if (!report.supported) {
+    return { supported: false, reason: report.reason };
+  }
+  return {
+    supported: true,
+    items: report.items.map((item) => ({
+      kind: item.kind,
+      name: item.name,
+      tokens: item.tokens,
+    })),
+  };
+}
+
+function cloneSnapshot(snapshot: LoadedSnapshot): LoadedSnapshot {
+  return {
+    loaded: snapshot.loaded.map((row) => ({ ...row })),
+    staying: snapshot.staying.map((row) => ({ ...row })),
+    warning: { ...snapshot.warning },
+  };
+}
+
 /**
  * In-memory controller for browsing the other-items report without mutating
  * Tool Belts load scores, warnings, or loaded/retained rows.
@@ -203,8 +225,8 @@ export function readOtherItemsBrowseAction(
 export function createOtherItemsBrowseController(
   initial: OtherItemsBrowseControllerInput,
 ): OtherItemsBrowseController {
-  let report: OtherItemsReport = initial.report;
-  let snapshot: LoadedSnapshot = initial.snapshot;
+  let report: OtherItemsReport = cloneReport(initial.report);
+  let snapshot: LoadedSnapshot = cloneSnapshot(initial.snapshot);
   let navigation: Required<OtherItemsReportNavigation> = normalizeNavigation(
     initial.navigation,
   );
@@ -212,19 +234,21 @@ export function createOtherItemsBrowseController(
   let wasSupported = report.supported;
 
   function renderResult(
+    targetReport: OtherItemsReport,
+    targetSnapshot: LoadedSnapshot,
     accepted: boolean,
     reason?: OtherItemsBrowseRejectionReason,
     announcementOverride?: string,
     lostSupport = false,
   ): OtherItemsBrowseControllerResult {
-    const filtered = filterOtherItems(report, snapshot);
+    const filtered = filterOtherItems(targetReport, targetSnapshot);
     const totalCount = filtered.supported ? filtered.items.length : null;
     const visibleCount = filtered.supported
       ? countVisibleItems(filtered.items, navigation)
       : null;
     const rendered = otherItemsReportNavigationView(
-      report,
-      snapshot,
+      targetReport,
+      targetSnapshot,
       navigation,
     );
     const announcement =
@@ -256,17 +280,25 @@ export function createOtherItemsBrowseController(
 
   return {
     current(): OtherItemsBrowseControllerResult {
-      return renderResult(true);
+      return renderResult(report, snapshot, true);
     },
 
     handle(values: ActionValues): OtherItemsBrowseControllerResult {
       const parsed = readOtherItemsBrowseAction(values, navigation);
       if (!parsed.ok) {
-        return renderResult(false, parsed.reason, parsed.message);
+        return renderResult(
+          report,
+          snapshot,
+          false,
+          parsed.reason,
+          parsed.message,
+        );
       }
 
       if (!report.supported) {
         return renderResult(
+          report,
+          snapshot,
           false,
           "reporting-unsupported",
           "Other item reporting is not supported.",
@@ -274,21 +306,29 @@ export function createOtherItemsBrowseController(
       }
 
       navigation = parsed.navigation;
-      return renderResult(true);
+      return renderResult(report, snapshot, true);
     },
 
     update(
       input: OtherItemsBrowseControllerUpdate,
     ): OtherItemsBrowseControllerResult {
-      if (input.report !== undefined) {
-        report = input.report;
-      }
-      if (input.snapshot !== undefined) {
-        snapshot = input.snapshot;
-      }
-      const lostSupport = wasSupported && !report.supported;
-      wasSupported = report.supported;
-      return renderResult(true, undefined, undefined, lostSupport);
+      const nextReport =
+        input.report !== undefined ? cloneReport(input.report) : report;
+      const nextSnapshot =
+        input.snapshot !== undefined ? cloneSnapshot(input.snapshot) : snapshot;
+      const lostSupport = wasSupported && !nextReport.supported;
+      const result = renderResult(
+        nextReport,
+        nextSnapshot,
+        true,
+        undefined,
+        undefined,
+        lostSupport,
+      );
+      report = nextReport;
+      snapshot = nextSnapshot;
+      wasSupported = nextReport.supported;
+      return result;
     },
   };
 }
