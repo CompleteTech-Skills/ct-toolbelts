@@ -26,6 +26,23 @@ export const DEFAULT_POOR_SCORES: PoorScoreLimits = {
   poorBelow: 50,
 };
 
+/** Return undefined for unrelated metrics and "invalid" for scores outside the site's scale. */
+export function classifyNumericSecurityScore(
+  source: string,
+  { label, value }: SiteScoreInput["scores"][number],
+  poorBelow = DEFAULT_POOR_SCORES.poorBelow,
+): SiteScoreLine["tone"] | "invalid" | undefined {
+  if (
+    source !== "agentskill.sh" ||
+    typeof value !== "number" ||
+    !label.toLowerCase().includes("security")
+  ) {
+    return undefined;
+  }
+  if (!Number.isFinite(value) || value < 0 || value > 100) return "invalid";
+  return value < poorBelow ? "warning" : "plain";
+}
+
 function siteName(source: string): string {
   if (source === "skills-directory") return "Skills Directory";
   return source;
@@ -99,28 +116,20 @@ export function siteScoreView(
         /^[A-F]$/i.test(shown) &&
         (lowerLabel.includes("security") || lowerLabel.includes("grade"));
 
-      const isAgentSecurityNumber =
-        listing.source === "agentskill.sh" &&
-        typeof score.value === "number" &&
-        score.label.toLowerCase().includes("security");
-      const isSecurity = isGrade || isAgentSecurityNumber;
-
-      if (
-        isAgentSecurityNumber &&
-        (score.value as number) >= 0 &&
-        (score.value as number) <= 100
-      ) {
-        // Valid security score; its published value remains numeric.
-      } else if (isAgentSecurityNumber) {
-        continue;
-      }
+      const numericScore = classifyNumericSecurityScore(
+        listing.source,
+        score,
+        limits.poorBelow,
+      );
+      if (numericScore === "invalid") continue;
+      const isSecurity = isGrade || numericScore !== undefined;
 
       const poor =
         (isGrade &&
           limits.poorGrades.some(
             (grade) => grade.toUpperCase() === shown.toUpperCase(),
           )) ||
-        (isAgentSecurityNumber && (score.value as number) < limits.poorBelow);
+        numericScore === "warning";
       const tone = poor ? "warning" : "plain";
       const text = poor
         ? `${site} reports ${shown} for ${score.label}.${

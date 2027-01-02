@@ -6,6 +6,7 @@ import {
   type ViewNode,
 } from "./picker-view.ts";
 import type { SkippedSource } from "../../core/src/parallel-search.ts";
+import { classifyNumericSecurityScore } from "../../core/src/site-scores.ts";
 import type { SourceScore } from "../../connectors/src/connector-contract.ts";
 
 export type ResultRow = {
@@ -126,7 +127,10 @@ function renderSkipped(skipped: readonly SkippedSource[]): ViewNode {
 
 function renderScore(score: SourceScore & { source: string }): string {
   const base = `${score.source}: ${score.label} ${score.value}`;
-  return score.max === undefined ? base : `${base} / ${score.max}`;
+  const shown = score.max === undefined ? base : `${base} / ${score.max}`;
+  return classifyNumericSecurityScore(score.source, score) === "warning"
+    ? `Warning — ${shown}`
+    : shown;
 }
 
 function renderRow(
