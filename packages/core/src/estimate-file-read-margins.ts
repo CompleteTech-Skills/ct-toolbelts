@@ -1,4 +1,9 @@
-import { contextUsage, type SeenEvent } from "./estimated-usage.ts";
+import {
+  contextUsage,
+  type SeenEvent,
+  type UsageEventTrace,
+} from "./estimated-usage.ts";
+import { accountUsageText } from "./usage-text-accounting.ts";
 
 export type FileReadMarginClassification =
   "expanded" | "absorbed" | "repeated" | "shrunk" | "unchanged";
@@ -47,42 +52,27 @@ export type SkillFileReadMargins = {
   steps: FileReadMarginStep[];
 };
 
-type SkillState = {
-  codePoints: number;
-  lastCodeUnit?: number;
-  represented: Set<string>;
-  parts: Map<string, Set<string>>;
-};
-
-function countCodePoints(text: string): number {
-  let count = 0;
-  for (const _ of text) count += 1;
-  return count;
+function standaloneSkillTokens(event: SeenEvent): number {
+  if (event.text === undefined) return 0;
+  return contextUsage({ events: [event] }).items[0]?.tokens ?? 0;
 }
 
-function appendCodePoints(state: SkillState, text: string): void {
-  state.codePoints += countCodePoints(text);
-  if (text.length === 0) return;
-
-  const first = text.charCodeAt(0);
-  if (
-    state.lastCodeUnit !== undefined &&
-    state.lastCodeUnit >= 0xd800 &&
-    state.lastCodeUnit <= 0xdbff &&
-    first >= 0xdc00 &&
-    first <= 0xdfff
-  ) {
-    state.codePoints -= 1;
+function classifyStep(
+  mode: "current" | "additional",
+  contentEffect: UsageEventTrace["contentEffect"],
+  codePointDelta: number,
+  deltaTokens: number,
+): FileReadMarginClassification {
+  if (mode === "current") {
+    if (deltaTokens < 0) return "shrunk";
+    if (deltaTokens > 0) return "expanded";
+    return "unchanged";
   }
-  state.lastCodeUnit = text.charCodeAt(text.length - 1);
-}
-
-function skillTokens(events: readonly SeenEvent[], name: string): number {
-  return (
-    contextUsage({ events }).items.find(
-      (item) => item.kind === "skill" && item.name === name,
-    )?.tokens ?? 0
-  );
+  if (contentEffect === "none") return "unchanged";
+  if (contentEffect === "repeated") return "repeated";
+  if (deltaTokens > 0) return "expanded";
+  if (codePointDelta > 0) return "absorbed";
+  return "unchanged";
 }
 
 /**
@@ -98,21 +88,22 @@ export function estimateFileReadMargins(
   if (!Array.isArray(events)) {
     throw new TypeError("Events must be an array");
   }
-  // Validate the full event series up front via contextUsage.
-  contextUsage({ events });
+  // Validate the full event series and collect per-event checkpoints in bounded passes.
+  const eventTrace = contextUsage({ events, trace: true }).eventTrace ?? [];
+  const checkpoints = accountUsageText(events).checkpoints;
 
   const output = new Map<string, SkillFileReadMargins>();
-  const states = new Map<string, SkillState>();
-  const prefixes: SeenEvent[] = [];
+  const previousCodePoints = new Map<string, number>();
 
   for (let eventIndex = 0; eventIndex < events.length; eventIndex += 1) {
     const event = events[eventIndex];
-    prefixes.push(event);
     if (event.kind !== "skill") continue;
 
+    const trace = eventTrace[eventIndex];
+    const checkpoint = checkpoints[eventIndex];
+
     let result = output.get(event.name);
-    let state = states.get(event.name);
-    if (result === undefined || state === undefined) {
+    if (result === undefined) {
       result = {
         name: event.name,
         standaloneTotalTokens: 0,
@@ -124,86 +115,30 @@ export function estimateFileReadMargins(
         shrunkEventIndices: [],
         steps: [],
       };
-      state = {
-        codePoints: 0,
-        represented: new Set(),
-        parts: new Map(),
-      };
       output.set(event.name, result);
-      states.set(event.name, state);
     }
+
+    const beforeCodePoints = previousCodePoints.get(event.name) ?? 0;
+    const afterCodePoints = checkpoint.estimatedCodePoints;
+    previousCodePoints.set(event.name, afterCodePoints);
 
     if (event.text === undefined && event.event !== "instructions-read") {
       continue;
     }
 
-    const beforeCodePoints = state.codePoints;
-    const beforeTokens = result.totalTokens;
     const mode: "current" | "additional" =
       event.textMode === "current" ? "current" : "additional";
-    let isRepeated = false;
-
-    if (event.text !== undefined) {
-      const text = event.text;
-      if (mode === "current") {
-        state.codePoints = countCodePoints(text);
-        state.lastCodeUnit =
-          text.length === 0 ? undefined : text.charCodeAt(text.length - 1);
-        state.represented = new Set(
-          [...state.represented].filter((fragment) => text.includes(fragment)),
-        );
-        for (const [part, fragments] of state.parts) {
-          const retained = new Set(
-            [...fragments].filter((fragment) => text.includes(fragment)),
-          );
-          if (retained.size === 0) state.parts.delete(part);
-          else state.parts.set(part, retained);
-        }
-        state.represented.add(text);
-      } else if (event.part !== undefined) {
-        let fragments = state.parts.get(event.part);
-        if (fragments === undefined) {
-          fragments = new Set();
-          state.parts.set(event.part, fragments);
-        }
-        if (fragments.has(text)) {
-          isRepeated = true;
-        } else {
-          appendCodePoints(state, text);
-          fragments.add(text);
-          state.represented.add(text);
-        }
-      } else if (state.represented.has(text)) {
-        isRepeated = true;
-      } else {
-        appendCodePoints(state, text);
-        state.represented.add(text);
-      }
-    }
-
-    const codePointDelta = state.codePoints - beforeCodePoints;
-    const totalTokens = skillTokens(prefixes, event.name);
-    const deltaTokens = totalTokens - beforeTokens;
-    const standaloneTokens =
-      event.text === undefined ? 0 : skillTokens([event], event.name);
+    const codePointDelta = afterCodePoints - beforeCodePoints;
+    const totalTokens = trace.afterTokens;
+    const deltaTokens = trace.tokenDelta;
+    const standaloneTokens = standaloneSkillTokens(event);
     const roundingMarginTokens = standaloneTokens - deltaTokens;
-
-    let classification: FileReadMarginClassification;
-    if (mode === "current") {
-      if (deltaTokens < 0) classification = "shrunk";
-      else if (deltaTokens > 0) classification = "expanded";
-      else classification = "unchanged";
-    } else if (event.text === undefined) {
-      classification = "unchanged";
-    } else if (isRepeated) {
-      classification = "repeated";
-    } else if (deltaTokens > 0) {
-      classification = "expanded";
-    } else if (codePointDelta > 0) {
-      classification = "absorbed";
-    } else {
-      classification = "unchanged";
-    }
+    const classification = classifyStep(
+      mode,
+      trace.contentEffect,
+      codePointDelta,
+      deltaTokens,
+    );
 
     if (classification === "absorbed") {
       result.absorbedEventIndices.push(eventIndex);
