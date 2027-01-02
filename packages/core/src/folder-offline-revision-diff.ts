@@ -1,5 +1,6 @@
 import {
   cacheSkillFolder,
+  canonicalRepository,
   type CachedSkillFolder,
   type SkillFolderIdentity,
 } from "./skill-folder-cache.ts";
@@ -111,6 +112,7 @@ async function listEmptyDirectories(root: string): Promise<Set<string>> {
 
 async function readVerifiedPin(
   cached: CachedSkillFolder,
+  includeEmptyDirectories: boolean,
 ): Promise<VerifiedPin> {
   const manifestPath = join(dirname(cached.path), "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Manifest;
@@ -127,8 +129,28 @@ async function readVerifiedPin(
       executable,
     });
   }
-  const emptyDirectories = await listEmptyDirectories(cached.path);
+  const emptyDirectories = includeEmptyDirectories
+    ? await listEmptyDirectories(cached.path)
+    : new Set<string>();
   return { files, emptyDirectories };
+}
+
+function sameExactPin(
+  left: SkillFolderIdentity,
+  right: SkillFolderIdentity,
+): boolean {
+  try {
+    return (
+      canonicalRepository(left.repository) ===
+        canonicalRepository(right.repository) &&
+      left.folder === right.folder &&
+      typeof left.commit === "string" &&
+      typeof right.commit === "string" &&
+      left.commit.toLowerCase() === right.commit.toLowerCase()
+    );
+  } catch {
+    return false;
+  }
 }
 
 function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
@@ -180,6 +202,7 @@ function diffEmptyDirectories(
 
 async function loadVerifiedPair(
   options: CompareCachedSkillFolderRevisionsOptions,
+  includeEmptyDirectories: boolean,
 ): Promise<
   | {
       complete: false;
@@ -197,16 +220,21 @@ async function loadVerifiedPair(
   const toIdentity = { ...options.to };
   const cacheRoot = options.cacheRoot;
   const identities = { from: fromIdentity, to: toIdentity };
+  const samePin = sameExactPin(fromIdentity, toIdentity);
   const fromCached = await openExactPin(fromIdentity, cacheRoot);
-  const toCached = await openExactPin(toIdentity, cacheRoot);
+  const toCached = samePin
+    ? fromCached
+    : await openExactPin(toIdentity, cacheRoot);
   const missing = [
     ...(fromCached ? [] : [fromIdentity]),
     ...(toCached ? [] : [toIdentity]),
   ];
   if (missing.length) return { complete: false, identities, missing };
 
-  const from = await readVerifiedPin(fromCached!);
-  const to = await readVerifiedPin(toCached!);
+  const from = await readVerifiedPin(fromCached!, includeEmptyDirectories);
+  const to = samePin
+    ? from
+    : await readVerifiedPin(toCached!, includeEmptyDirectories);
   return { complete: true, identities, from, to };
 }
 
@@ -215,7 +243,7 @@ export async function compareCachedSkillFolderRevisions(
 ): Promise<
   CachedSkillFolderRevisionDiff | IncompleteCachedSkillFolderRevisionDiff
 > {
-  const pair = await loadVerifiedPair(options);
+  const pair = await loadVerifiedPair(options, false);
   if (!pair.complete) return pair;
   return {
     complete: true,
@@ -230,7 +258,7 @@ export async function compareCachedSkillFolderRevisionsDetailed(
   | DetailedCachedSkillFolderRevisionDiff
   | IncompleteCachedSkillFolderRevisionDiff
 > {
-  const pair = await loadVerifiedPair(options);
+  const pair = await loadVerifiedPair(options, true);
   if (!pair.complete) return pair;
   return {
     complete: true,
