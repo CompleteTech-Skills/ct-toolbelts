@@ -289,14 +289,14 @@ export function buildSearchSelection(
     for (const match of input.belts.matches) {
       const row = beltRowFromMatch(match, input.trustLabels);
       addRow(row);
-      beltsById.set(row.id, match);
+      beltsById.set(row.id, structuredClone(match));
     }
   }
 
   for (const merged of input.combined.results) {
     const row = skillRowFromMerged(merged, input.trustLabels);
     addRow(row);
-    skillsById.set(row.id, merged);
+    skillsById.set(row.id, structuredClone(merged));
   }
 
   const skipped: SkippedSource[] = input.combined.skipped.map((entry) => ({
