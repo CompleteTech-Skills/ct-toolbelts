@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { retryWindowsFileOperation } from "../../core/src/lock-file.ts";
 
 export type LoadedItem =
   | { kind: "skill"; name: string; shown: string }
@@ -178,12 +179,43 @@ function processExists(pid: number): boolean {
   }
 }
 
+export type SessionLockOptions = {
+  mkdir?: typeof mkdir;
+  rm?: typeof rm;
+  stat?: typeof stat;
+  rename?: typeof rename;
+  readFile?: (path: string) => Promise<string>;
+  platform?: NodeJS.Platform;
+  delay?: (ms: number) => Promise<void>;
+  delayMs?: number;
+  maxTransientAttempts?: number;
+};
+
 export async function withSession<T>(
   root: string,
   sessionId: string,
   fn: (session: Awaited<ReturnType<typeof openSession>>) => Promise<T>,
+  options: SessionLockOptions = {},
 ): Promise<T> {
   await mkdir(root, { recursive: true });
+  const mkdirDir = options.mkdir ?? mkdir;
+  const removeDir = options.rm ?? rm;
+  const statPath = options.stat ?? stat;
+  const renameFile = options.rename ?? rename;
+  const readOwner =
+    options.readFile ?? ((path: string) => readFile(path, "utf8"));
+  const delayMs = options.delayMs ?? 10;
+  const wait =
+    options.delay ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const retryOptions = {
+    platform: options.platform,
+    delay: wait,
+    delayMs,
+    maxTransientAttempts: options.maxTransientAttempts,
+  };
+  const retry = <R>(operation: () => Promise<R>) =>
+    retryWindowsFileOperation(operation, retryOptions);
   const id = createHash("sha256").update(sessionId).digest("hex");
   const lock = join(root, `${id}.lock`);
   const owner: LockOwner = {
@@ -194,17 +226,11 @@ export async function withSession<T>(
   let ownerlessSince: number | undefined;
   for (;;) {
     try {
-      await mkdir(lock);
-      try {
-        await writeLockOwner(lock, owner);
-      } catch (error) {
-        await rm(lock, { recursive: true, force: true });
-        throw error;
-      }
+      await retry(() => mkdirDir(lock));
       break;
     } catch (error) {
-      if (!(await isSessionLockContention(error, lock))) throw error;
-      const current = await readLockOwner(lock);
+      if (!(await isSessionLockContention(error, lock, statPath))) throw error;
+      const current = await readLockOwner(lock, readOwner);
       if (current && !processExists(current.pid)) {
         throw new Error(
           `stale session lock ${lock} owned by pid ${current.pid} since ${current.startedAt}`,
@@ -222,13 +248,21 @@ export async function withSession<T>(
       } else {
         ownerlessSince = undefined;
       }
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await wait(delayMs);
     }
+  }
+  try {
+    await writeLockOwner(lock, owner, renameFile);
+  } catch (error) {
+    await retry(() => removeDir(lock, { recursive: true, force: true }));
+    throw error;
   }
   let heartbeat = Promise.resolve();
   const heartbeatTimer = setInterval(() => {
     heartbeat = heartbeat
-      .then(() => writeLockOwner(lock, { ...owner, heartbeatAt: Date.now() }))
+      .then(() =>
+        writeLockOwner(lock, { ...owner, heartbeatAt: Date.now() }, renameFile),
+      )
       .catch(() => undefined);
   }, 5000);
   try {
@@ -237,7 +271,7 @@ export async function withSession<T>(
     clearInterval(heartbeatTimer);
     await heartbeat;
     try {
-      await rm(lock, { recursive: true, force: true });
+      await retry(() => removeDir(lock, { recursive: true, force: true }));
     } catch (error) {
       throw new Error(`could not release session lock ${lock}`, {
         cause: error,
@@ -249,12 +283,13 @@ export async function withSession<T>(
 export async function isSessionLockContention(
   error: unknown,
   lock: string,
+  statPath: typeof stat = stat,
 ): Promise<boolean> {
   const code = (error as NodeJS.ErrnoException).code;
   if (code === "EEXIST") return true;
   if (code !== "EPERM") return false;
   try {
-    return (await stat(lock)).isDirectory();
+    return (await statPath(lock)).isDirectory();
   } catch {
     return false;
   }
