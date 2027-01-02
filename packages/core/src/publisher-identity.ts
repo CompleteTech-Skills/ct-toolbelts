@@ -147,21 +147,61 @@ function toCanonicalRepo(fullName: string): string {
     : `github.com/${fullName}`;
 }
 
+type ListingInput = {
+  repo?: string;
+  provider?: string;
+  official?: { basis: string };
+};
+
+type ResolveInputSnapshot = {
+  repo: string | undefined;
+  claimedProvider: string | null;
+  official: { basis: string } | undefined;
+  providers: KnownProvider[];
+};
+
+function snapshotProvider(provider: KnownProvider): KnownProvider {
+  return {
+    id: provider.id,
+    name: provider.name,
+    organization: provider.organization,
+    organizationId: provider.organizationId,
+  };
+}
+
+function snapshotResolveInput(
+  listing: ListingInput,
+  providers: readonly KnownProvider[],
+): ResolveInputSnapshot {
+  const claimedProvider =
+    typeof listing.provider === "string" && listing.provider.trim().length > 0
+      ? listing.provider
+      : null;
+  const official =
+    listing.official !== undefined && listing.official !== null
+      ? { basis: listing.official.basis }
+      : undefined;
+
+  return {
+    repo: listing.repo,
+    claimedProvider,
+    official,
+    providers: Array.from(providers, snapshotProvider),
+  };
+}
+
 export async function resolvePublisher(
-  listing: {
-    repo?: string;
-    provider?: string;
-    official?: { basis: string };
-  },
+  listing: ListingInput,
   lookUp: LookUpRepository,
   providers: readonly KnownProvider[] = KNOWN_PROVIDERS,
 ): Promise<PublisherVerdict> {
-  const parsed = parseRepo(listing.repo);
+  const snapshot = snapshotResolveInput(listing, providers);
+  const parsed = parseRepo(snapshot.repo);
   if (parsed === null) {
     return {
       status: "unknown",
       reason:
-        listing.repo === undefined
+        snapshot.repo === undefined
           ? "Listing has no repository."
           : "Listing repository is malformed.",
     };
@@ -215,15 +255,12 @@ export async function resolvePublisher(
     ? null
     : parsed.repo;
 
-  const claimedProvider =
-    typeof listing.provider === "string" && listing.provider.trim().length > 0
-      ? listing.provider
-      : null;
+  const { claimedProvider, official, providers: snapshotProviders } = snapshot;
 
   const organizationMatches =
     ownerResult.ownerKind === "organization"
       ? distinctProviders(
-          providers.filter((provider) =>
+          snapshotProviders.filter((provider) =>
             asciiEqualsIgnoreCase(ownerResult.owner, provider.organization),
           ),
         )
@@ -235,7 +272,7 @@ export async function resolvePublisher(
     claimedProvider === null
       ? []
       : distinctProviders(
-          providers.filter((provider) =>
+          snapshotProviders.filter((provider) =>
             matchesProviderClaim(claimedProvider, provider),
           ),
         );
@@ -280,7 +317,7 @@ export async function resolvePublisher(
   const previousMatches =
     movedFrom !== null
       ? distinctProviders(
-          providers.filter((provider) =>
+          snapshotProviders.filter((provider) =>
             asciiEqualsIgnoreCase(parsed.owner, provider.organization),
           ),
         )
@@ -306,8 +343,8 @@ export async function resolvePublisher(
   if (claimedProvider !== null) {
     reason += ` Listing provider "${claimedProvider}" disagrees with repository owner "${ownerResult.owner}".`;
   }
-  if (listing.official !== undefined) {
-    reason += ` Listing official marker (${listing.official.basis}) disagrees with repository owner "${ownerResult.owner}".`;
+  if (official !== undefined) {
+    reason += ` Listing official marker (${official.basis}) disagrees with repository owner "${ownerResult.owner}".`;
   }
 
   return {

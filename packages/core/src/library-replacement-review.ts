@@ -42,6 +42,34 @@ type ToolChange = {
   to: string;
 };
 
+export type OptionalValueChange<T> =
+  | { readonly status: "added"; readonly to: T }
+  | { readonly status: "removed"; readonly from: T }
+  | { readonly status: "changed"; readonly from: T; readonly to: T };
+
+export type BeltMetadataChange =
+  | {
+      readonly field: "description" | "license" | "category";
+      readonly change: OptionalValueChange<string>;
+    }
+  | {
+      readonly field: "tasks";
+      readonly change: OptionalValueChange<readonly string[]>;
+    };
+
+export type SkillMetadataChange = {
+  readonly repo: string;
+  readonly path: string;
+  readonly name: string;
+  readonly changedName?: { readonly from: string; readonly to: string };
+  readonly foundOn?: OptionalValueChange<readonly string[]>;
+};
+
+export type LibraryMetadataChanges = {
+  readonly belt: readonly BeltMetadataChange[];
+  readonly skills: readonly SkillMetadataChange[];
+};
+
 type ParsedBelt =
   { ok: true; belt: Belt } | { ok: false; problems: readonly unknown[] };
 export type LibraryReplacementReview =
@@ -77,6 +105,7 @@ export type LibraryReplacementReview =
       changedSkills: SkillChange[];
       changedTools: ToolChange[];
       changedServerOrigins: ServerOriginChange[];
+      changedMetadata: LibraryMetadataChanges;
       added: LibraryMember[];
       removed: LibraryMember[];
     };
@@ -140,6 +169,108 @@ function semanticValue(belt: Belt): unknown {
     return aKey.localeCompare(bKey);
   });
   return { ...belt, items };
+}
+
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function optionalStringChange(
+  from: string | undefined,
+  to: string | undefined,
+): OptionalValueChange<string> | undefined {
+  if (from === to) return undefined;
+  if (from === undefined) return Object.freeze({ status: "added", to: to! });
+  if (to === undefined) return Object.freeze({ status: "removed", from });
+  return Object.freeze({ status: "changed", from, to });
+}
+
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function optionalStringArrayChange(
+  from: readonly string[] | undefined,
+  to: readonly string[] | undefined,
+): OptionalValueChange<readonly string[]> | undefined {
+  if (from === undefined && to === undefined) return undefined;
+  if (from === undefined) {
+    return Object.freeze({ status: "added", to: Object.freeze([...to!]) });
+  }
+  if (to === undefined) {
+    return Object.freeze({ status: "removed", from: Object.freeze([...from]) });
+  }
+  if (sameStringArray(from, to)) return undefined;
+  return Object.freeze({
+    status: "changed",
+    from: Object.freeze([...from]),
+    to: Object.freeze([...to]),
+  });
+}
+
+function skillItems(
+  belt: Belt,
+): Map<string, Extract<BeltItem, { kind: "skill" }>> {
+  const result = new Map<string, Extract<BeltItem, { kind: "skill" }>>();
+  for (const item of belt.items) {
+    if (item.kind === "skill") result.set(skillKey(item), item);
+  }
+  return result;
+}
+
+function metadataChanges(
+  oldBelt: Belt,
+  nextBelt: Belt,
+): LibraryMetadataChanges {
+  const belt: BeltMetadataChange[] = [];
+  for (const field of ["description", "license", "category"] as const) {
+    const change = optionalStringChange(oldBelt[field], nextBelt[field]);
+    if (change) belt.push(Object.freeze({ field, change }));
+  }
+  const tasksChange = optionalStringArrayChange(oldBelt.tasks, nextBelt.tasks);
+  if (tasksChange) {
+    belt.push(Object.freeze({ field: "tasks", change: tasksChange }));
+  }
+
+  const skills: SkillMetadataChange[] = [];
+  const oldSkills = skillItems(oldBelt);
+  const nextSkills = skillItems(nextBelt);
+  for (const [key, previous] of oldSkills) {
+    const next = nextSkills.get(key);
+    if (!next) continue;
+    const foundOn = optionalStringArrayChange(previous.found_on, next.found_on);
+    const nameChanged = previous.name !== next.name;
+    if (!foundOn && !nameChanged) continue;
+    const entry: {
+      repo: string;
+      path: string;
+      name: string;
+      changedName?: { readonly from: string; readonly to: string };
+      foundOn?: OptionalValueChange<readonly string[]>;
+    } = {
+      repo: previous.repo,
+      path: previous.path,
+      name: next.name,
+    };
+    if (nameChanged) {
+      entry.changedName = Object.freeze({ from: previous.name, to: next.name });
+    }
+    if (foundOn) entry.foundOn = foundOn;
+    skills.push(Object.freeze(entry));
+  }
+  skills.sort(
+    (a, b) =>
+      compareCodeUnits(a.repo, b.repo) || compareCodeUnits(a.path, b.path),
+  );
+
+  return Object.freeze({
+    belt: Object.freeze(belt),
+    skills: Object.freeze(skills),
+  });
 }
 
 function serverOrigin(item: Extract<BeltItem, { kind: "tool" }>): ServerOrigin {
@@ -307,9 +438,12 @@ export function reviewLibraryReplacement(
   const removed = oldMembers.filter(
     (member) => !proposedMemberKeys.has(memberKey(member)),
   );
+  const changedMetadata = metadataChanges(old.belt, proposed.belt);
   const hasMemberChanges =
     changedSkills.length + changedTools.length + added.length + removed.length >
     0;
+  const hasMetadataChanges =
+    changedMetadata.belt.length + changedMetadata.skills.length > 0;
 
   return {
     status: "preview",
@@ -321,11 +455,13 @@ export function reviewLibraryReplacement(
       old.belt.version === proposed.belt.version &&
       !hasMemberChanges &&
       changedServerOrigins.length === 0 &&
+      !hasMetadataChanges &&
       stableJson(semanticValue(old.belt)) ===
         stableJson(semanticValue(proposed.belt)),
     changedSkills,
     changedTools,
     changedServerOrigins,
+    changedMetadata,
     added,
     removed,
   };
