@@ -114,7 +114,10 @@ test("groups case-equivalent task options across sources and preserves per-resul
   const selected = options.filter((option) => option.selected);
   assert.equal(selected.length, 1);
   assert.equal(selected[0].value, "scan CODE");
-  assert.equal(selected[0].label, "scan CODE");
+  assert.equal(
+    selected[0].label,
+    "scan CODE (some stated by the source, some worked out by Tool Belts)",
+  );
   assert.ok(actualSpellings.has(selected[0].value));
 
   const selectHtml = taskSelectHtml(view);
@@ -130,7 +133,7 @@ test("groups case-equivalent task options across sources and preserves per-resul
     expectedMatches.map((entry) => entry.id),
   );
 
-  const html = renderNodes(view.body);
+  const html = renderNodes(view.body.slice(1));
   assert.match(html, /scan Code \(stated by the source\)/);
   assert.match(html, /scan code \(worked out by Tool Belts\)/);
   assert.match(html, /scan CODE \(stated by the source\)/);

@@ -242,7 +242,10 @@ test("avoids duplicate clear-category controls on empty category results with an
 test("an empty index keeps the selected category without offering to clear it", () => {
   const view = indexFilterView([], { category: "other" });
   const html = renderNodes(view.body);
-  assert.match(html, /<option value="other" selected>other<\/option>/);
+  assert.match(
+    html,
+    /<option value="other" selected>other \(no matching entries\)<\/option>/,
+  );
   assert.match(
     html,
     /Removing filters will not show results until items are indexed\./,
