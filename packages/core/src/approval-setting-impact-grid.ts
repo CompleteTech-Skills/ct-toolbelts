@@ -75,40 +75,70 @@ export type ApprovalSettingImpactGrid = {
   readonly summaries: readonly ApprovalImpactAlternativeSummary[];
 };
 
+function requireNonblankIdentifier(value: unknown, label: string): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new TypeError(`${label} must be a nonblank string.`);
+  }
+  return value;
+}
+
 function indexEvidenceByAlternative(
   input: ApprovalSettingImpactInput,
 ): Map<string, Map<string, ApprovalImpactEvidenceSnapshot>> {
   const operationIds = new Set<string>();
-  for (const operation of input.operations) {
-    if (operationIds.has(operation.id)) {
-      throw new TypeError(`Duplicate operation identifier: "${operation.id}".`);
+  for (let opIndex = 0; opIndex < input.operations.length; opIndex += 1) {
+    const operation = input.operations[opIndex];
+    const operationId = requireNonblankIdentifier(
+      operation?.id,
+      `Operation identifier at operations[${opIndex}]`,
+    );
+    requireNonblankIdentifier(
+      operation?.revisionId,
+      `Revision identifier at operations[${opIndex}]`,
+    );
+    if (operationIds.has(operationId)) {
+      throw new TypeError(`Duplicate operation identifier: "${operationId}".`);
     }
-    operationIds.add(operation.id);
+    operationIds.add(operationId);
   }
 
   const evidenceByAlternative = new Map<
     string,
     Map<string, ApprovalImpactEvidenceSnapshot>
   >();
-  for (const alternative of input.alternatives) {
-    if (evidenceByAlternative.has(alternative.id)) {
+  for (let altIndex = 0; altIndex < input.alternatives.length; altIndex += 1) {
+    const alternative = input.alternatives[altIndex];
+    const alternativeId = requireNonblankIdentifier(
+      alternative?.id,
+      `Alternative identifier at alternatives[${altIndex}]`,
+    );
+    if (evidenceByAlternative.has(alternativeId)) {
       throw new TypeError(
-        `Duplicate alternative identifier: "${alternative.id}".`,
+        `Duplicate alternative identifier: "${alternativeId}".`,
       );
     }
     const snapshotsByOperation = new Map<
       string,
       ApprovalImpactEvidenceSnapshot
     >();
-    for (const snapshot of alternative.evidence) {
-      if (snapshotsByOperation.has(snapshot.operationId)) {
+    for (
+      let snapIndex = 0;
+      snapIndex < alternative.evidence.length;
+      snapIndex += 1
+    ) {
+      const snapshot = alternative.evidence[snapIndex];
+      const snapshotOperationId = requireNonblankIdentifier(
+        snapshot?.operationId,
+        `Snapshot operation identifier at alternatives[${altIndex}].evidence[${snapIndex}]`,
+      );
+      if (snapshotsByOperation.has(snapshotOperationId)) {
         throw new TypeError(
-          `Ambiguous evidence snapshot for alternative "${alternative.id}" and operation "${snapshot.operationId}".`,
+          `Ambiguous evidence snapshot for alternative "${alternativeId}" and operation "${snapshotOperationId}".`,
         );
       }
-      snapshotsByOperation.set(snapshot.operationId, snapshot);
+      snapshotsByOperation.set(snapshotOperationId, snapshot);
     }
-    evidenceByAlternative.set(alternative.id, snapshotsByOperation);
+    evidenceByAlternative.set(alternativeId, snapshotsByOperation);
   }
 
   return evidenceByAlternative;
