@@ -34,6 +34,7 @@ export type LibrarySearchSnapshot = {
 
 const CATEGORY_SET: ReadonlySet<string> = new Set(CATEGORIES);
 const MAX_TASKS = 20;
+const MAX_LABEL_LENGTH = 120;
 
 function isBeltOrigin(value: unknown): value is BeltOrigin {
   return value === "saved" || value === "imported";
@@ -55,15 +56,29 @@ function parseTask(raw: string): Task | undefined {
   return { verb, object };
 }
 
-function parseTasks(values: readonly string[] | undefined): Task[] | undefined {
-  if (!values || values.length === 0) return undefined;
+function projectTasks(values: readonly string[] | undefined): {
+  tasks?: Task[];
+  sourceTags?: string[];
+} {
+  if (!values || values.length === 0) return {};
   const tasks: Task[] = [];
+  const sourceTags: string[] = [];
   for (const value of values) {
-    if (tasks.length >= MAX_TASKS) break;
     const task = parseTask(value);
-    if (task) tasks.push(task);
+    if (task) {
+      if (tasks.length < MAX_TASKS) tasks.push(task);
+    } else if (
+      value.trim().length > 0 &&
+      value.length <= MAX_LABEL_LENGTH &&
+      sourceTags.length < MAX_TASKS
+    ) {
+      sourceTags.push(value);
+    }
   }
-  return tasks.length > 0 ? tasks : undefined;
+  return {
+    ...(tasks.length > 0 ? { tasks } : {}),
+    ...(sourceTags.length > 0 ? { sourceTags } : {}),
+  };
 }
 
 export async function readLibrarySearchSnapshot(
@@ -127,16 +142,26 @@ export async function readLibrarySearchSnapshot(
       candidateEntry.description = belt.description;
     }
 
-    const tasks = parseTasks(belt.tasks);
+    const { tasks, sourceTags } = projectTasks(belt.tasks);
     if (tasks !== undefined) {
       candidateEntry.tasks = { value: tasks, origin: "stated" };
     }
+    if (sourceTags !== undefined) {
+      candidateEntry.sourceTags = sourceTags;
+    }
 
-    if (belt.category !== undefined && CATEGORY_SET.has(belt.category)) {
-      candidateEntry.category = {
-        value: belt.category as Category,
-        origin: "stated",
-      };
+    if (
+      belt.category !== undefined &&
+      belt.category.trim().length > 0 &&
+      belt.category.length <= MAX_LABEL_LENGTH
+    ) {
+      candidateEntry.sourceCategories = [belt.category];
+      if (CATEGORY_SET.has(belt.category)) {
+        candidateEntry.category = {
+          value: belt.category as Category,
+          origin: "stated",
+        };
+      }
     }
 
     try {
