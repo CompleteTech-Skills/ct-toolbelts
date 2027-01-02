@@ -1,5 +1,6 @@
 import type { PutResult } from "./belt-library.ts";
 import type { BeltItem } from "./belt-reader.ts";
+import { saveCandidateKey } from "./individual-save-candidates.ts";
 import { mergeBeltItems } from "./merge-belt-items.ts";
 import type { ItemRef, SessionEvent } from "./session-events.ts";
 
@@ -28,7 +29,7 @@ export type SaveAnswerResult =
 const VALID_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const MAX_SUGGESTED_LENGTH = 40;
 
-function refKey(ref: ItemRef): string {
+function selectionKey(ref: ItemRef): string {
   return `${ref.kind}\0${ref.id}`;
 }
 
@@ -139,7 +140,7 @@ export function buildSaveQuestion(o: {
 }): SaveQuestion {
   const used = new Set<string>();
   for (const event of o.events) {
-    if (event.type === "use") used.add(refKey(event.item));
+    if (event.type === "use") used.add(saveCandidateKey(event.item));
   }
   const labels = skillLabels(o.candidates);
   return {
@@ -147,7 +148,7 @@ export function buildSaveQuestion(o: {
     items: o.candidates.map((candidate, index) => ({
       ref: { kind: candidate.ref.kind, id: candidate.ref.id },
       label: itemLabel(candidate.item, labels.get(index)),
-      checked: used.has(refKey(candidate.ref)),
+      checked: used.has(saveCandidateKey(candidate.ref)),
       item: cloneItem(candidate.item),
     })),
     choices: ["save", "not-now", "never-in-project"],
@@ -176,7 +177,7 @@ export async function answerSaveQuestion(
   const selected = record.selected;
   const known = new Map<string, SaveQuestionItem[]>();
   for (const item of q.items) {
-    const key = refKey(item.ref);
+    const key = selectionKey(item.ref);
     const rows = known.get(key);
     if (rows) rows.push(item);
     else known.set(key, [item]);
@@ -199,7 +200,7 @@ export async function answerSaveQuestion(
         continue;
       }
       const ref = entry as ItemRef;
-      const key = refKey(ref);
+      const key = selectionKey(ref);
       const matches = known.get(key);
       if (!matches) {
         problems.push(`Unknown selected item: ${ref.kind}:${ref.id}`);
