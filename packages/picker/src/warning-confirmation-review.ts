@@ -14,6 +14,11 @@ import {
   type DescribeScoreOptions,
   type ScoreWarning,
 } from "./score-warning.ts";
+import {
+  explainWarningCountVersusSpace,
+  type WarningCountVersusSpace,
+  type WarningCountVersusSpaceOptions,
+} from "./warning-count-versus-space.ts";
 
 export const CONFIRM_LOAD_WARNING_ACTION = "confirm-load-warning";
 export const RETURN_TO_SELECTION_ACTION = "return-to-selection";
@@ -34,6 +39,7 @@ export type WarningReviewInput = {
   readonly proposal: WarningReviewProposal;
   readonly score: LoadScore;
   readonly options: DescribeScoreOptions;
+  readonly scoreExplanation?: WarningCountVersusSpaceOptions;
 };
 
 export type WarningReviewSnapshot = {
@@ -42,6 +48,7 @@ export type WarningReviewSnapshot = {
   readonly items: readonly WarningReviewItem[];
   readonly warning: ScoreWarning;
   readonly personPresent: boolean;
+  readonly scoreExplanation?: WarningCountVersusSpace;
   readonly view: PickerView;
 };
 
@@ -147,11 +154,49 @@ function normalizeItems(
   );
 }
 
+function resolveScoreExplanation(
+  score: LoadScore,
+  warning: ScoreWarning,
+  options: WarningCountVersusSpaceOptions | undefined,
+): WarningCountVersusSpace | null {
+  if (options === undefined) return null;
+  if (
+    options === null ||
+    typeof options !== "object" ||
+    Array.isArray(options)
+  ) {
+    throw new TypeError("scoreExplanation must be an object");
+  }
+  const includeExplanation = options.includeExplanation ?? true;
+  try {
+    const explanation = explainWarningCountVersusSpace(score, warning, {
+      ...options,
+      includeExplanation,
+    });
+    if (
+      explanation.score.itemCount !== score.itemCount ||
+      explanation.score.tokensUsed !== score.tokensUsed ||
+      explanation.score.contextCapacity !== score.contextCapacity ||
+      explanation.score.display !== score.display ||
+      explanation.score.level !== score.level
+    ) {
+      return null;
+    }
+    return Object.freeze(explanation);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return null;
+    }
+    throw error;
+  }
+}
+
 function validateInput(input: WarningReviewInput): {
   proposalId: string;
   items: readonly WarningReviewItem[];
   warning: ScoreWarning;
   personPresent: boolean;
+  scoreExplanation: WarningCountVersusSpace | null;
 } {
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
     throw new TypeError("Review input must be an object");
@@ -182,11 +227,17 @@ function validateInput(input: WarningReviewInput): {
   const warning = Object.freeze({
     ...describeScore(input.score, input.options),
   });
+  const scoreExplanation = resolveScoreExplanation(
+    input.score,
+    warning,
+    input.scoreExplanation,
+  );
   return {
     proposalId: input.proposal.proposalId,
     items,
     warning,
     personPresent: input.options.personPresent === true,
+    scoreExplanation,
   };
 }
 
@@ -261,6 +312,7 @@ function buildView(
   proposalToken: string,
   items: readonly WarningReviewItem[],
   warning: ScoreWarning,
+  scoreExplanation: WarningCountVersusSpace | null,
   notice: string | null,
 ): PickerView {
   const body: ViewNode[] = [];
@@ -293,6 +345,17 @@ function buildView(
 
   if (warning.note !== null) {
     body.push(el("p", {}, warning.note));
+  }
+
+  if (scoreExplanation !== null && scoreExplanation.includeExplanation) {
+    body.push(
+      el(
+        "section",
+        { "aria-label": "Score contribution explanation" },
+        el("h3", {}, "Score breakdown"),
+        ...scoreExplanation.explanationLines.map((line) => el("p", {}, line)),
+      ),
+    );
   }
 
   body.push(el("h3", {}, `Proposed items (${items.length})`));
@@ -369,7 +432,8 @@ export function createWarningConfirmationReview(
   input: WarningReviewInput,
   notice?: string | null,
 ): WarningReviewSnapshot {
-  const { proposalId, items, warning, personPresent } = validateInput(input);
+  const { proposalId, items, warning, personPresent, scoreExplanation } =
+    validateInput(input);
   const proposalToken = computeProposalToken(
     proposalId,
     items,
@@ -381,14 +445,33 @@ export function createWarningConfirmationReview(
       ? notice.trim()
       : null;
 
-  return Object.freeze({
+  const snapshot: {
+    proposalId: string;
+    proposalToken: string;
+    items: readonly WarningReviewItem[];
+    warning: ScoreWarning;
+    personPresent: boolean;
+    scoreExplanation?: WarningCountVersusSpace;
+    view: PickerView;
+  } = {
     proposalId,
     proposalToken,
     items,
     warning,
     personPresent,
-    view: buildView(proposalId, proposalToken, items, warning, cleanNotice),
-  });
+    view: buildView(
+      proposalId,
+      proposalToken,
+      items,
+      warning,
+      scoreExplanation,
+      cleanNotice,
+    ),
+  };
+  if (scoreExplanation !== null) {
+    snapshot.scoreExplanation = scoreExplanation;
+  }
+  return Object.freeze(snapshot);
 }
 
 /**
