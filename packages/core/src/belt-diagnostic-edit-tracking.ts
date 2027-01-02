@@ -14,6 +14,29 @@ export type TrackedBeltDiagnostic = {
   currentLines?: number[];
 };
 
+export type AmbiguousBeltDiagnosticGroup = {
+  field: string;
+  message: string;
+  fix: string;
+  previousLines: number[];
+  currentLines: number[];
+  ambiguousCount: number;
+  disappearedCount: number;
+  addedCount: number;
+};
+
+export type CompactBeltDiagnosticEditSummary = {
+  previousOk: boolean;
+  currentOk: boolean;
+  previousCount: number;
+  currentCount: number;
+  unchanged: TrackedBeltDiagnostic[];
+  moved: TrackedBeltDiagnostic[];
+  disappeared: TrackedBeltDiagnostic[];
+  added: TrackedBeltDiagnostic[];
+  ambiguousGroups: AmbiguousBeltDiagnosticGroup[];
+};
+
 export type BeltDiagnosticEditSummary = {
   previousOk: boolean;
   currentOk: boolean;
@@ -58,6 +81,19 @@ function compareTracked(
   );
 }
 
+function compareAmbiguousGroups(
+  a: AmbiguousBeltDiagnosticGroup,
+  b: AmbiguousBeltDiagnosticGroup,
+): number {
+  return (
+    (a.currentLines[0] ?? 0) - (b.currentLines[0] ?? 0) ||
+    (a.previousLines[0] ?? 0) - (b.previousLines[0] ?? 0) ||
+    compareText(a.field, b.field) ||
+    compareText(a.message, b.message) ||
+    compareText(a.fix, b.fix)
+  );
+}
+
 type IndexedProblem = {
   problem: BeltProblem;
   order: number;
@@ -78,13 +114,13 @@ function sortByLineAndOrder(entries: IndexedProblem[]): void {
 /**
  * Compare two readBelt results across an edit step without reparsing input or
  * returning any partial belt. Matches strictly by field, message, and fix with
- * multiplicity, marking ambiguous line pairings instead of claiming a definite
- * match when repeated diagnostics shift.
+ * multiplicity, returning one compact group per ambiguous repeated signature
+ * without expanding per-occurrence line lists.
  */
-export function trackBeltDiagnosticEdits(
+export function trackCompactBeltDiagnosticEdits(
   previous: ReadBeltResult,
   current: ReadBeltResult,
-): BeltDiagnosticEditSummary {
+): CompactBeltDiagnosticEditSummary {
   const previousProblems = previous.ok
     ? []
     : previous.problems.map(copyProblem);
@@ -118,7 +154,7 @@ export function trackBeltDiagnosticEdits(
   const moved: TrackedBeltDiagnostic[] = [];
   const disappeared: TrackedBeltDiagnostic[] = [];
   const added: TrackedBeltDiagnostic[] = [];
-  const ambiguous: TrackedBeltDiagnostic[] = [];
+  const ambiguousGroups: AmbiguousBeltDiagnosticGroup[] = [];
 
   for (const bucket of buckets.values()) {
     sortByLineAndOrder(bucket.previous);
@@ -200,51 +236,28 @@ export function trackBeltDiagnosticEdits(
     }
 
     // Multiple unmatched diagnostics share the same field and detail across
-    // shifted lines: keep every current line and fix actionable, but do not
-    // claim a definite 1-to-1 previous-to-current line mapping.
+    // shifted lines: store one ordered pair of line lists and one fix.
     const previousLines = prevRem.map((entry) => entry.problem.line);
     const currentLines = currRem.map((entry) => entry.problem.line);
     const ambiguousCount = Math.min(prevRem.length, currRem.length);
 
-    for (let i = 0; i < ambiguousCount; i++) {
-      ambiguous.push({
-        status: "ambiguous",
-        field: bucket.field,
-        message: bucket.message,
-        fix: bucket.fix,
-        line: currRem[i]!.problem.line,
-        previousLines: [...previousLines],
-        currentLines: [...currentLines],
-      });
-    }
-
-    for (let i = ambiguousCount; i < prevRem.length; i++) {
-      disappeared.push({
-        status: "disappeared",
-        field: bucket.field,
-        message: bucket.message,
-        fix: bucket.fix,
-        previousLines: [...previousLines],
-      });
-    }
-
-    for (let i = ambiguousCount; i < currRem.length; i++) {
-      added.push({
-        status: "new",
-        field: bucket.field,
-        message: bucket.message,
-        fix: bucket.fix,
-        line: currRem[i]!.problem.line,
-        currentLines: [...currentLines],
-      });
-    }
+    ambiguousGroups.push({
+      field: bucket.field,
+      message: bucket.message,
+      fix: bucket.fix,
+      previousLines,
+      currentLines,
+      ambiguousCount,
+      disappearedCount: prevRem.length - ambiguousCount,
+      addedCount: currRem.length - ambiguousCount,
+    });
   }
 
   unchanged.sort(compareTracked);
   moved.sort(compareTracked);
   disappeared.sort(compareTracked);
   added.sort(compareTracked);
-  ambiguous.sort(compareTracked);
+  ambiguousGroups.sort(compareAmbiguousGroups);
 
   return {
     previousOk: previous.ok,
@@ -255,12 +268,181 @@ export function trackBeltDiagnosticEdits(
     moved,
     disappeared,
     added,
+    ambiguousGroups,
+  };
+}
+
+/**
+ * Compare two readBelt results across an edit step without reparsing input or
+ * returning any partial belt. Matches strictly by field, message, and fix with
+ * multiplicity, marking ambiguous line pairings instead of claiming a definite
+ * match when repeated diagnostics shift.
+ */
+export function trackBeltDiagnosticEdits(
+  previous: ReadBeltResult,
+  current: ReadBeltResult,
+): BeltDiagnosticEditSummary {
+  const compact = trackCompactBeltDiagnosticEdits(previous, current);
+  const ambiguous: TrackedBeltDiagnostic[] = [];
+  const disappeared = [...compact.disappeared];
+  const added = [...compact.added];
+
+  for (const group of compact.ambiguousGroups) {
+    for (let i = 0; i < group.ambiguousCount; i++) {
+      ambiguous.push({
+        status: "ambiguous",
+        field: group.field,
+        message: group.message,
+        fix: group.fix,
+        line: group.currentLines[i]!,
+        previousLines: [...group.previousLines],
+        currentLines: [...group.currentLines],
+      });
+    }
+
+    for (let i = 0; i < group.disappearedCount; i++) {
+      disappeared.push({
+        status: "disappeared",
+        field: group.field,
+        message: group.message,
+        fix: group.fix,
+        previousLines: [...group.previousLines],
+      });
+    }
+
+    for (let i = 0; i < group.addedCount; i++) {
+      added.push({
+        status: "new",
+        field: group.field,
+        message: group.message,
+        fix: group.fix,
+        line: group.currentLines[group.ambiguousCount + i]!,
+        currentLines: [...group.currentLines],
+      });
+    }
+  }
+
+  disappeared.sort(compareTracked);
+  added.sort(compareTracked);
+  ambiguous.sort(compareTracked);
+
+  return {
+    previousOk: compact.previousOk,
+    currentOk: compact.currentOk,
+    previousCount: compact.previousCount,
+    currentCount: compact.currentCount,
+    unchanged: compact.unchanged,
+    moved: compact.moved,
+    disappeared,
+    added,
     ambiguous,
   };
 }
 
 function formatLineList(lines: number[] | undefined): string {
   return lines && lines.length > 0 ? lines.join(", ") : "unknown";
+}
+
+function formatAmbiguousGroupCounts(
+  group: AmbiguousBeltDiagnosticGroup,
+): string {
+  const parts = [`${group.ambiguousCount} ambiguous`];
+  if (group.disappearedCount > 0) {
+    parts.push(`${group.disappearedCount} disappeared`);
+  }
+  if (group.addedCount > 0) {
+    parts.push(`${group.addedCount} new`);
+  }
+  return parts.join(", ");
+}
+
+/**
+ * Format the comparison between two readBelt results as plain text, grouping
+ * repeated ambiguous diagnostics so each group prints one ordered pair of line
+ * lists and one fix without building the expanded representation first.
+ */
+export function formatCompactBeltDiagnosticEditSummary(
+  previous: ReadBeltResult,
+  current: ReadBeltResult,
+): string {
+  const summary = trackCompactBeltDiagnosticEdits(previous, current);
+
+  if (summary.currentOk) {
+    if (summary.previousOk) {
+      return "No validation problems.";
+    }
+    const lines = [
+      `Document is now valid (${summary.disappeared.length} problem${summary.disappeared.length === 1 ? "" : "s"} disappeared).`,
+    ];
+    for (const item of summary.disappeared) {
+      const where =
+        item.previousLine !== undefined
+          ? `line ${item.previousLine}`
+          : `lines ${formatLineList(item.previousLines)}`;
+      lines.push(`  - ${where} | ${item.field}: ${item.message}`);
+    }
+    return lines.join("\n");
+  }
+
+  const sections: string[] = [];
+
+  if (summary.disappeared.length > 0) {
+    const lines = [`Disappeared (${summary.disappeared.length}):`];
+    for (const item of summary.disappeared) {
+      const where =
+        item.previousLine !== undefined
+          ? `line ${item.previousLine}`
+          : `lines ${formatLineList(item.previousLines)}`;
+      lines.push(`  - ${where} | ${item.field}: ${item.message}`);
+    }
+    sections.push(lines.join("\n"));
+  }
+
+  if (summary.moved.length > 0) {
+    const lines = [`Moved (${summary.moved.length}):`];
+    for (const item of summary.moved) {
+      lines.push(
+        `  - line ${item.previousLine} -> ${item.line} | ${item.field}: ${item.message}`,
+      );
+      lines.push(`    fix: ${item.fix}`);
+    }
+    sections.push(lines.join("\n"));
+  }
+
+  if (summary.ambiguousGroups.length > 0) {
+    const lines = [`Ambiguous groups (${summary.ambiguousGroups.length}):`];
+    for (const group of summary.ambiguousGroups) {
+      lines.push(
+        `  - previous lines ${formatLineList(group.previousLines)} -> current lines ${formatLineList(group.currentLines)} (${formatAmbiguousGroupCounts(group)}) | ${group.field}: ${group.message}`,
+      );
+      lines.push(`    fix: ${group.fix}`);
+    }
+    sections.push(lines.join("\n"));
+  }
+
+  if (summary.unchanged.length > 0) {
+    const lines = [`Unchanged (${summary.unchanged.length}):`];
+    for (const item of summary.unchanged) {
+      lines.push(`  - line ${item.line} | ${item.field}: ${item.message}`);
+      lines.push(`    fix: ${item.fix}`);
+    }
+    sections.push(lines.join("\n"));
+  }
+
+  if (summary.added.length > 0) {
+    const lines = [`New (${summary.added.length}):`];
+    for (const item of summary.added) {
+      lines.push(`  - line ${item.line} | ${item.field}: ${item.message}`);
+      lines.push(`    fix: ${item.fix}`);
+    }
+    sections.push(lines.join("\n"));
+  }
+
+  if (sections.length === 0) {
+    return "Belt validation failed with no reported details.";
+  }
+
+  return sections.join("\n\n");
 }
 
 /**
