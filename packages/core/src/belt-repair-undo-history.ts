@@ -58,6 +58,20 @@ type KeyHistory = {
   lastProblems: BeltProblem[];
 };
 
+type DiagnosticEntry = {
+  key: string;
+  recoveryKeys: string[];
+  problem: BeltProblem;
+  ambiguous?: boolean;
+};
+
+type SkillNameHistory = {
+  byFolder: Map<string, number>;
+  uniqueFolder?: string;
+};
+
+type SkillCommitIdentity = { id: number; ambiguous: boolean };
+
 type ParsedRevision = {
   revision: number;
   text: string;
@@ -122,6 +136,55 @@ function canonicalize(value: unknown): unknown {
 
 function usableIdentity(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
+}
+
+// Track all occurrences, including skills whose commits are already valid.
+function skillCommitIdentities(
+  items: readonly unknown[],
+  history: Map<string, SkillNameHistory>,
+): Map<number, SkillCommitIdentity> {
+  const groups = new Map<string, { index: number; folder: string }[]>();
+  items.forEach((candidate, index) => {
+    const item = candidate as Record<string, unknown> | null;
+    if (item?.kind !== "skill" || !usableIdentity(item.name)) return;
+    const group = groups.get(item.name) ?? [];
+    group.push({ index, folder: JSON.stringify([item.repo, item.path]) });
+    groups.set(item.name, group);
+  });
+
+  const identities = new Map<number, SkillCommitIdentity>();
+  for (const [name, group] of groups) {
+    const previous = history.get(name);
+    const byFolder = previous?.byFolder ?? new Map<string, number>();
+    const current = group.length === 1 ? group[0]!.folder : undefined;
+    // A unique name can follow a repository edit. When namesakes coexist,
+    // keep each folder's identity even across repairs and later removals.
+    if (
+      current !== undefined &&
+      previous?.uniqueFolder !== undefined &&
+      !byFolder.has(current)
+    ) {
+      byFolder.set(current, byFolder.get(previous.uniqueFolder)!);
+      byFolder.delete(previous.uniqueFolder);
+    }
+    history.set(name, { byFolder, uniqueFolder: current });
+
+    const seen = new Map<string, SkillCommitIdentity>();
+    for (const { index, folder } of group) {
+      let identity = seen.get(folder);
+      if (identity) {
+        // All occurrences share this flag, even if only one has an error.
+        identity.ambiguous = true;
+      } else {
+        const id = byFolder.get(folder) ?? byFolder.size;
+        byFolder.set(folder, id);
+        identity = { id, ambiguous: false };
+        seen.set(folder, identity);
+      }
+      identities.set(index, identity);
+    }
+  }
+  return identities;
 }
 
 function serverIdentity(item: Record<string, unknown>): string | null {
@@ -200,55 +263,45 @@ function isSyntaxFailure(
   return false;
 }
 
-function problemKey(
-  problem: BeltProblem,
-  parsed: { ok: true; root: unknown } | { ok: false },
-  prefix: "field:" | "syntax:",
-): string {
-  if (prefix === "syntax:") {
-    return `syntax:${fallbackKey(problem)}`;
-  }
-  if (!parsed.ok) return `field:${fallbackKey(problem)}`;
-  const segments = fieldSegments(problem.field);
-  if (!segments) return `field:${fallbackKey(problem)}`;
-  const items = (parsed.root as Record<string, unknown> | null)?.items;
-  const itemIndex = segments[1];
-  if (
-    !Array.isArray(items) ||
-    typeof itemIndex !== "number" ||
-    !items[itemIndex]
-  ) {
-    return `field:${fallbackKey(problem)}`;
-  }
-  const context = diagnosticContext(items[itemIndex], segments);
-  return `field:${JSON.stringify([
-    normalizedField(problem.field),
-    problem.message,
-    canonicalize(context),
-  ])}`;
-}
+function fieldEntries(
+  problems: readonly BeltProblem[],
+  root: unknown,
+  skillHistory: Map<string, SkillNameHistory>,
+): DiagnosticEntry[] {
+  const source = (root as Record<string, unknown> | null)?.items;
+  const items = Array.isArray(source) ? source : [];
+  const skills = skillCommitIdentities(items, skillHistory);
+  return problems.map((problem) => {
+    const segments = fieldSegments(problem.field);
+    const index = segments?.[1];
+    if (!segments || typeof index !== "number" || !items[index]) {
+      return {
+        key: `field:${fallbackKey(problem)}`,
+        problem,
+        recoveryKeys: [],
+      };
+    }
 
-function countKeys(entries: readonly { key: string }[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const entry of entries) {
-    counts.set(entry.key, (counts.get(entry.key) ?? 0) + 1);
-  }
-  return counts;
+    const item = items[index];
+    const field = normalizedField(problem.field);
+    const skill = field === "items[].commit" ? skills.get(index) : undefined;
+    const context = skill
+      ? [item.kind, item.name, "folder", skill.id]
+      : diagnosticContext(item, segments);
+    return {
+      key: `field:${JSON.stringify([field, problem.message, canonicalize(context)])}`,
+      recoveryKeys: recoveryKeys(problem, item, segments),
+      ambiguous: skill?.ambiguous,
+      problem,
+    };
+  });
 }
 
 function recoveryKeys(
   problem: BeltProblem,
-  parsed: { ok: true; root: unknown } | { ok: false },
+  item: Record<string, unknown>,
+  segments: (string | number)[],
 ): string[] {
-  if (!parsed.ok) return [];
-  const segments = fieldSegments(problem.field);
-  const items = (parsed.root as Record<string, unknown> | null)?.items;
-  const itemIndex = segments?.[1];
-  if (!segments || !Array.isArray(items) || typeof itemIndex !== "number")
-    return [];
-  const item = items[itemIndex] as Record<string, unknown> | undefined;
-  if (!item) return [];
-
   // Missing values serialize as null in arrays and cannot identify a rename.
   const prefix = [normalizedField(problem.field), problem.message, item.kind];
   if (
@@ -309,11 +362,7 @@ function toolIdentityStillPresent(key: string, root: unknown): boolean {
 }
 
 function classifyAndRecord(
-  entries: readonly {
-    key: string;
-    recoveryKeys: string[];
-    problem: BeltProblem;
-  }[],
+  entries: readonly DiagnosticEntry[],
   historyMap: Map<string, KeyHistory>,
   revision: number,
   options: { preserveUnseenActive: boolean; currentRoot?: unknown },
@@ -322,13 +371,20 @@ function classifyAndRecord(
   resolved: BeltProblem[];
   deferred: BeltProblem[];
 } {
+  const presentKeys = new Set<string>();
+  const ambiguousKeys = new Set<string>();
+  for (const { key, ambiguous } of entries) {
+    if (ambiguous || presentKeys.has(key)) ambiguousKeys.add(key);
+    presentKeys.add(key);
+  }
+
   const oldByRecovery = new Map<string, Set<string>>();
   const newByRecovery = new Map<string, Set<string>>();
   for (const [key, state] of historyMap) {
     if (
       state.active &&
       state.recoveryKeys.length > 0 &&
-      !entries.some((entry) => entry.key === key)
+      !presentKeys.has(key)
     ) {
       for (const candidate of state.recoveryKeys) {
         const list = oldByRecovery.get(candidate) ?? new Set<string>();
@@ -376,8 +432,6 @@ function classifyAndRecord(
     historyMap.delete(oldKey);
     historyMap.set(newKey, state);
   }
-  const counts = countKeys(entries);
-  const presentKeys = new Set(counts.keys());
   const resolved: BeltProblem[] = [];
   const deferred: BeltProblem[] = [];
 
@@ -409,9 +463,7 @@ function classifyAndRecord(
     nextProblemsByKey.set(key, group);
 
     const state = historyMap.get(key);
-    const count = counts.get(key) ?? 1;
-
-    if (count > 1) {
+    if (ambiguousKeys.has(key)) {
       const diag: BeltRepairHistoryDiagnostic = {
         status: "ambiguous",
         field: copied.field,
@@ -476,7 +528,6 @@ function classifyAndRecord(
   }
 
   for (const [key, { problems, recoveryKeys }] of nextProblemsByKey) {
-    const count = counts.get(key) ?? 1;
     const state = historyMap.get(key);
     if (!state) {
       historyMap.set(key, {
@@ -484,7 +535,7 @@ function classifyAndRecord(
         active: true,
         lastActiveRevision: revision,
         revisions: [revision],
-        everAmbiguous: count > 1,
+        everAmbiguous: ambiguousKeys.has(key),
         lastProblems: problems,
       });
     } else {
@@ -494,7 +545,7 @@ function classifyAndRecord(
       if (state.revisions.at(-1) !== revision) {
         state.revisions.push(revision);
       }
-      if (count > 1) {
+      if (ambiguousKeys.has(key)) {
         state.everAmbiguous = true;
       }
       state.lastProblems = problems;
@@ -529,6 +580,7 @@ export function buildBeltRepairUndoHistory(
 
   const fieldHistory = new Map<string, KeyHistory>();
   const syntaxHistory = new Map<string, KeyHistory>();
+  const skillHistory = new Map<string, SkillNameHistory>();
   const historyRevisions: BeltRepairHistoryRevision[] = [];
 
   let previousRevision: ParsedRevision | undefined;
@@ -538,7 +590,7 @@ export function buildBeltRepairUndoHistory(
     const text = revisions[revision]!;
     const result = readBelt(text, mode);
     const parsed = result.ok
-      ? { ok: true as const, root: null }
+      ? { ok: true as const, root: result.belt }
       : parseRoot(text);
     const syntaxFailure = isSyntaxFailure(result, parsed);
     const editSummary = previousRevision
@@ -549,7 +601,7 @@ export function buildBeltRepairUndoHistory(
       const syntaxEntries = result.ok
         ? []
         : result.problems.map((problem) => ({
-            key: problemKey(problem, parsed, "syntax:"),
+            key: `syntax:${fallbackKey(problem)}`,
             problem,
             recoveryKeys: [],
           }));
@@ -599,20 +651,14 @@ export function buildBeltRepairUndoHistory(
       preserveUnseenActive: false,
     });
 
-    const fieldEntries = result.ok
-      ? []
-      : result.problems.map((problem) => ({
-          key: problemKey(problem, parsed, "field:"),
-          problem,
-          recoveryKeys: recoveryKeys(problem, parsed),
-        }));
+    const currentRoot = parsed.ok ? parsed.root : undefined;
     const fieldUpdate = classifyAndRecord(
-      fieldEntries,
+      fieldEntries(result.ok ? [] : result.problems, currentRoot, skillHistory),
       fieldHistory,
       revision,
       {
         preserveUnseenActive: false,
-        currentRoot: parsed.ok ? parsed.root : undefined,
+        currentRoot,
       },
     );
 
